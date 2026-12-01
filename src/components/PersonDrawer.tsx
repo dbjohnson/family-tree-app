@@ -2274,7 +2274,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
               </div>
             </div>
 
-            <div className={historyPrintView ? 'mx-auto w-full max-w-[8.5in] px-4 py-8 sm:px-6' : ''}>
+            <div className={historyPrintView ? 'history-print-sheet-wrap mx-auto w-full max-w-[8.5in] px-4 py-8 sm:px-6' : 'history-print-sheet-wrap'}>
               <article className="history-print-document mx-auto rounded-lg border border-[#D8D0C2] bg-white px-8 py-10 shadow-lg sm:px-12 sm:py-12">
                 <header className="mb-6 border-b-2 border-[#D8D0C2] pb-4">
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
