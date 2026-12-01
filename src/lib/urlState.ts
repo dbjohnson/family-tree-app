@@ -1,0 +1,212 @@
+import type { FamilyTreeData } from '../types/familyTree.ts';
+import type { TreeViewMode } from './treeLayout.ts';
+import { getPersonSlug, resolvePersonFromParam } from './personLinks.ts';
+
+export type ActiveSection = 'tree' | 'people' | 'media' | 'sources' | 'stats';
+export type DrawerTab = 'overview' | 'timeline' | 'media' | 'edit';
+
+export interface CanvasViewportState {
+  zoom?: number | 'fit';
+  center?: { x: number; y: number };
+}
+
+export interface ParsedUiState {
+  rootPersonId?: string;
+  focusPersonId?: string;
+  selectedPersonId?: string | null;
+  hasExplicitSelected: boolean;
+  drawerTab: DrawerTab;
+  section: ActiveSection;
+  viewMode: TreeViewMode;
+  ancestorDepth: number;
+  descendantDepth: number;
+  viewport: CanvasViewportState;
+}
+
+export interface LinkableUiState {
+  section: ActiveSection;
+  rootPersonId: string;
+  focusPersonId: string;
+  selectedPersonId: string | null;
+  drawerTab: DrawerTab;
+  viewMode: TreeViewMode;
+  ancestorDepth: number;
+  descendantDepth: number;
+  viewport: CanvasViewportState;
+}
+
+export const DEFAULT_VIEW_MODE: TreeViewMode = 'horizontal';
+export const DEFAULT_ANCESTOR_DEPTH = 4;
+export const DEFAULT_DESCENDANT_DEPTH = 2;
+export const DEFAULT_ZOOM = 'fit' as const;
+export const MIN_ZOOM = 0.18;
+export const MAX_ZOOM = 2.2;
+
+const VALID_SECTIONS = new Set<ActiveSection>(['tree', 'people', 'media', 'sources', 'stats']);
+const VALID_DRAWER_TABS = new Set<DrawerTab>(['overview', 'timeline', 'media', 'edit']);
+
+function parseViewMode(raw: string | null): TreeViewMode {
+  const val = (raw || '').trim().toLowerCase();
+  if (val === 'vertical' || val === 'hourglass' || val === 'descendants') return 'vertical';
+  return DEFAULT_VIEW_MODE;
+}
+
+function parseClampedInt(raw: string | null, min: number, max: number, fallback: number): number {
+  if (!raw) return fallback;
+  const n = Number.parseInt(raw, 10);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+function parseZoom(raw: string | null): number | 'fit' | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim().toLowerCase();
+  if (trimmed === 'fit') return 'fit';
+  let num: number;
+  if (trimmed.endsWith('%')) {
+    num = Number.parseFloat(trimmed.slice(0, -1)) / 100;
+  } else {
+    num = Number.parseFloat(trimmed);
+  }
+  if (!Number.isFinite(num) || num <= 0) return undefined;
+  return Number(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, num)).toFixed(2));
+}
+
+function parseCenter(raw: string | null): { x: number; y: number } | undefined {
+  if (!raw) return undefined;
+  const parts = raw.split(',');
+  if (parts.length !== 2) return undefined;
+  const x = Number.parseFloat(parts[0]);
+  const y = Number.parseFloat(parts[1]);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return undefined;
+  return { x: Math.round(x), y: Math.round(y) };
+}
+
+export function parseUiStateFromSearch(data: FamilyTreeData, search: string): ParsedUiState {
+  const params = new URLSearchParams(search);
+
+  const rootPersonId =
+    resolvePersonFromParam(data, params.get('root') || params.get('person')) ?? undefined;
+  const focusPersonId = resolvePersonFromParam(data, params.get('focus')) ?? undefined;
+
+  const rawSelected = params.get('selected');
+  let selectedPersonId: string | null | undefined;
+  let hasExplicitSelected = false;
+  if (rawSelected !== null) {
+    if (rawSelected.trim().toLowerCase() === 'none') {
+      selectedPersonId = null;
+      hasExplicitSelected = true;
+    } else {
+      const resolved = resolvePersonFromParam(data, rawSelected);
+      if (resolved) {
+        selectedPersonId = resolved;
+        hasExplicitSelected = true;
+      }
+    }
+  }
+
+  const rawSection = (params.get('section') || '').trim().toLowerCase() as ActiveSection;
+  const section: ActiveSection = VALID_SECTIONS.has(rawSection) ? rawSection : 'tree';
+
+  const rawLayout = (params.get('layout') || params.get('view') || '').trim().toLowerCase();
+  const viewMode = parseViewMode(rawLayout);
+
+  const defaultAnc = rawLayout === 'descendants' ? 0 : DEFAULT_ANCESTOR_DEPTH;
+  const ancestorDepth = parseClampedInt(params.get('anc'), 0, 6, defaultAnc);
+  const descendantDepth = parseClampedInt(params.get('desc'), 0, 7, DEFAULT_DESCENDANT_DEPTH);
+
+  const rawTab = (params.get('tab') || '').trim().toLowerCase() as DrawerTab;
+  const drawerTab: DrawerTab = VALID_DRAWER_TABS.has(rawTab) ? rawTab : 'overview';
+
+  const zoom = parseZoom(params.get('zoom')) ?? DEFAULT_ZOOM;
+  const center = zoom === 'fit' ? undefined : parseCenter(params.get('center'));
+
+  return {
+    rootPersonId,
+    focusPersonId,
+    selectedPersonId: hasExplicitSelected ? selectedPersonId : null,
+    hasExplicitSelected,
+    drawerTab,
+    section,
+    viewMode,
+    ancestorDepth,
+    descendantDepth,
+    viewport: {
+      zoom,
+      ...(center !== undefined ? { center } : {}),
+    },
+  };
+}
+
+export function buildUiStateUrl(
+  data: FamilyTreeData,
+  state: LinkableUiState,
+  baseHref: string,
+  options: { defaultRootPersonId?: string; alwaysIncludeRoot?: boolean } = {},
+): string {
+  const url = new URL(baseHref);
+  const p = url.searchParams;
+
+  // Clear managed params and aliases first
+  for (const key of [
+    'root',
+    'person',
+    'focus',
+    'selected',
+    'tab',
+    'section',
+    'layout',
+    'view',
+    'anc',
+    'desc',
+    'zoom',
+    'center',
+  ]) {
+    p.delete(key);
+  }
+
+  const includeRoot =
+    Boolean(state.rootPersonId) &&
+    (options.alwaysIncludeRoot || state.rootPersonId !== options.defaultRootPersonId);
+  if (includeRoot) {
+    p.set('root', getPersonSlug(data, state.rootPersonId));
+  }
+
+  if (state.focusPersonId && state.focusPersonId !== state.rootPersonId) {
+    p.set('focus', getPersonSlug(data, state.focusPersonId));
+  }
+
+  if (state.selectedPersonId) {
+    p.set('selected', getPersonSlug(data, state.selectedPersonId));
+  }
+
+  if (state.selectedPersonId !== null && state.drawerTab !== 'overview') {
+    p.set('tab', state.drawerTab);
+  }
+
+  if (state.section !== 'tree') {
+    p.set('section', state.section);
+  }
+
+  if (state.viewMode !== DEFAULT_VIEW_MODE) {
+    p.set('layout', state.viewMode);
+  }
+
+  if (state.ancestorDepth !== DEFAULT_ANCESTOR_DEPTH) {
+    p.set('anc', String(state.ancestorDepth));
+  }
+
+  if (state.descendantDepth !== DEFAULT_DESCENDANT_DEPTH) {
+    p.set('desc', String(state.descendantDepth));
+  }
+
+  if (typeof state.viewport.zoom === 'number' && Number.isFinite(state.viewport.zoom)) {
+    const clamped = Number(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, state.viewport.zoom)).toFixed(2));
+    p.set('zoom', String(clamped));
+    if (state.viewport.center) {
+      p.set('center', `${Math.round(state.viewport.center.x)},${Math.round(state.viewport.center.y)}`);
+    }
+  }
+
+  return url.toString();
+}

@@ -1,0 +1,507 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-serif: "Cormorant Garamond", Georgia, serif;
+    --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, monospace;
+    --tree-edge-spouse: #b36841;
+    --tree-edge-placeholder: #c8bfb0;
+    --tree-edge-line: #9ba69e;
+    --mig-map-bg: #e7eff2;
+    --mig-state-fill: #f6f1e6;
+    --mig-state-stroke: #c9bfa9;
+    --mig-state-label: #7a827c;
+    --mig-river: rgba(46, 106, 138, 0.34);
+    --mig-label-text: #1e2420;
+    --mig-label-halo: #f6f1e6;
+    --mig-line-pat-gf: #2c5b46;
+    --mig-line-pat-gm: #2e6a8a;
+    --mig-line-mat-gf: #b87324;
+    --mig-line-mat-gm: #a94a42;
+    --mig-line-combined: #634f94;
+    --mig-reg-frmd: #a94a42;
+    --mig-reg-va: #2e6a8a;
+    --mig-reg-ncsc: #b87324;
+    --mig-reg-tn: #2c5b46;
+    --mig-reg-other: #634f94;
+  }
+
+  :root.dark {
+    color-scheme: dark;
+    --tree-edge-spouse: #d4885f;
+    --tree-edge-placeholder: #4d5952;
+    --tree-edge-line: #5b6961;
+    --mig-map-bg: #11181c;
+    --mig-state-fill: #1f2723;
+    --mig-state-stroke: #38463f;
+    --mig-state-label: #7e8a83;
+    --mig-river: rgba(104, 180, 220, 0.34);
+    --mig-label-text: #eceae3;
+    --mig-label-halo: #1f2723;
+    --mig-line-pat-gf: #6fc29a;
+    --mig-line-pat-gm: #68b4dc;
+    --mig-line-mat-gf: #e5a952;
+    --mig-line-mat-gm: #e58980;
+    --mig-line-combined: #b39ee8;
+    --mig-reg-frmd: #d4756d;
+    --mig-reg-va: #5ea9d1;
+    --mig-reg-ncsc: #dda049;
+    --mig-reg-tn: #5eb58c;
+    --mig-reg-other: #a38fde;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: #f6f2ea;
+    color: #1e2420;
+    overflow: hidden;
+  }
+
+  .dark body {
+    background-color: #141816;
+    color: #eceae3;
+  }
+}
+
+::selection {
+  background-color: rgba(44, 91, 70, 0.24);
+  color: #1e2420;
+}
+
+.dark ::selection {
+  background-color: #2f7052;
+  color: #f6f4ee;
+}
+
+.font-display {
+  font-family: var(--font-serif);
+}
+
+.font-mono-code {
+  font-family: var(--font-mono);
+}
+
+/* Subtle archival dot-grid background for the interactive tree canvas */
+.tree-canvas-bg {
+  background-color: #f6f2ea;
+  background-image: radial-gradient(rgba(44, 91, 70, 0.14) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.dark .tree-canvas-bg {
+  background-color: #141816;
+  background-image: radial-gradient(rgba(143, 206, 174, 0.14) 1px, transparent 1px);
+}
+
+/* Styled historical document typography inside the .htm document reader */
+.archival-doc {
+  color: #1e2420;
+  line-height: 1.75;
+}
+.archival-doc * {
+  color: inherit !important;
+  background-color: transparent !important;
+}
+.archival-doc p {
+  margin-bottom: 0.9rem;
+  line-height: 1.75;
+}
+.archival-doc ol,
+.archival-doc ul {
+  margin: 0.6rem 0 0.9rem 1.4rem;
+}
+.archival-doc ol {
+  list-style-type: decimal;
+}
+.archival-doc ul {
+  list-style-type: disc;
+}
+.archival-doc li {
+  margin-bottom: 0.35rem;
+}
+.archival-doc h1,
+.archival-doc h2,
+.archival-doc h3 {
+  font-family: var(--font-serif);
+  font-weight: 600;
+  margin-top: 1.2rem;
+  margin-bottom: 0.5rem;
+  color: #1e2420 !important;
+}
+.archival-doc a,
+.archival-doc a * {
+  color: #2c5b46 !important;
+  text-decoration: underline;
+}
+
+.dark .archival-doc {
+  color: #e6e3da;
+}
+.dark .archival-doc h1,
+.dark .archival-doc h2,
+.dark .archival-doc h3 {
+  color: #f3f1ea !important;
+}
+.dark .archival-doc a,
+.dark .archival-doc a * {
+  color: #7ccca5 !important;
+}
+.dark .archival-doc ::selection {
+  background-color: #2f7052 !important;
+  color: #f6f4ee !important;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(30, 36, 32, 0.16);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(30, 36, 32, 0.28);
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(236, 234, 227, 0.18);
+}
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(236, 234, 227, 0.32);
+}
+
+/* Archival dark theme palette mapping */
+.dark .bg-\[\#F6F2EA\] { background-color: #141816; }
+.dark .bg-\[\#FFFDF9\] { background-color: #1c221f; }
+.dark .bg-\[\#FAF6EE\] { background-color: #191f1c; }
+.dark .bg-\[\#FCF9F3\] { background-color: #1f2622; }
+.dark .bg-white { background-color: #222925; }
+.dark .bg-white\/95 { background-color: rgba(28, 34, 31, 0.95); }
+.dark .bg-\[\#FFFDF9\]\/95 { background-color: rgba(28, 34, 31, 0.95); }
+.dark .bg-\[\#FFFDF9\]\/80 { background-color: rgba(28, 34, 31, 0.85); }
+.dark .bg-\[\#F3EEE4\] { background-color: #242c28; }
+.dark .bg-\[\#EFE9DC\],
+.dark .bg-\[\#EFEAE0\] { background-color: #262f2a; }
+.dark .bg-\[\#F1ECE2\] { background-color: #181d1a; }
+.dark .bg-\[\#ECE5D8\] { background-color: #2c3530; }
+.dark .bg-\[\#E3DCCF\],
+.dark .bg-\[\#E2DACB\] { background-color: #2e3832; }
+.dark .bg-\[\#E5DDD0\] { background-color: #2e3832; }
+.dark .bg-\[\#DFD7C8\] { background-color: #34403a; }
+.dark .bg-\[\#F5ECE4\] { background-color: #2c231e; }
+.dark .bg-\[\#FDF8EC\] { background-color: #26241c; }
+.dark .bg-\[\#FAF7F0\]\/80 { background-color: rgba(30, 37, 33, 0.85); }
+.dark .bg-\[\#FFF8F2\] { background-color: #2c211b; }
+.dark .bg-\[\#2C5B46\]\/10 { background-color: rgba(111, 194, 154, 0.16); }
+.dark .bg-\[\#2C5B46\]\/12 { background-color: rgba(111, 194, 154, 0.18); }
+.dark .bg-\[\#2C5B46\]\/15 { background-color: rgba(111, 194, 154, 0.2); }
+
+/* Gender avatar pastels in dark mode */
+.dark .bg-\[\#E8F0F4\] { background-color: #213440; }
+.dark .text-\[\#35566B\] { color: #9ac5de; }
+.dark .bg-\[\#F6E9E7\] { background-color: #3b2423; }
+.dark .text-\[\#8E4740\] { color: #e5a39c; }
+.dark .bg-\[\#ECEAE4\] { background-color: #2b312d; }
+.dark .text-\[\#5D5850\] { color: #c4c1b8; }
+
+/* Hover surfaces in dark mode */
+.dark .hover\:bg-white:hover { background-color: #2a332e; }
+.dark .hover\:bg-\[\#FFFDF9\]:hover { background-color: #262f2a; }
+.dark .hover\:bg-\[\#FAF6EE\]:hover,
+.dark .hover\:bg-\[\#FAF7F0\]:hover,
+.dark .hover\:bg-\[\#F7F3EA\]:hover { background-color: #252e29; }
+.dark .hover\:bg-\[\#F5F0E6\]:hover { background-color: #27302b; }
+.dark .hover\:bg-\[\#F3EEE4\]:hover { background-color: #2c3631; }
+.dark .hover\:bg-\[\#EFE9DC\]:hover { background-color: #2f3a34; }
+.dark .hover\:bg-\[\#ECE5D8\]:hover { background-color: #323e38; }
+.dark .hover\:bg-\[\#E4DCCB\]:hover { background-color: #37443d; }
+
+/* Borders and dividers in dark mode */
+.dark .border-\[\#FFFDF9\] { border-color: #1c221f; }
+.dark .border-\[\#E7E0D3\],
+.dark .border-\[\#E6DFD2\],
+.dark .border-\[\#E5DDD0\],
+.dark .border-\[\#E5DEC9\],
+.dark .border-\[\#E2DACB\],
+.dark .border-\[\#ECE6DA\],
+.dark .border-\[\#ECE5D8\],
+.dark .border-\[\#E8DEC9\],
+.dark .border-\[\#E8DEC9\]\/80,
+.dark .border-\[\#E8E1D5\],
+.dark .border-\[\#EAE2D4\],
+.dark .border-\[\#EFE8DC\] { border-color: #2b342f; }
+
+.dark .border-\[\#DDD5C7\],
+.dark .border-\[\#DED6C8\],
+.dark .border-\[\#DFD7C8\],
+.dark .border-\[\#D9D0C1\],
+.dark .border-\[\#D8D0C2\],
+.dark .border-\[\#D4CBB9\] { border-color: #35413b; }
+
+.dark .border-\[\#C7BEB0\],
+.dark .border-\[\#C9C1B2\],
+.dark .border-\[\#B9AF9E\] { border-color: #48564f; }
+.dark .border-\[\#DFC4B3\] { border-color: #6c4633; }
+.dark .border-\[\#2C5B46\] { border-color: #5eb58c; }
+.dark .border-\[\#2C5B46\]\/70 { border-color: rgba(94, 181, 140, 0.7); }
+.dark .ring-\[\#DDD5C7\] { --tw-ring-color: #35413b; }
+.dark .ring-\[\#2C5B46\]\/25 { --tw-ring-color: rgba(94, 181, 140, 0.35); }
+.dark .hover\:border-\[\#DDD5C7\]:hover { border-color: #48564f; }
+.dark .hover\:border-\[\#B9AF9E\]:hover { border-color: #56665d; }
+.dark .hover\:border-\[\#2C5B46\]:hover { border-color: #5eb58c; }
+.dark .focus\:border-\[\#2C5B46\]:focus { border-color: #5eb58c; }
+
+.dark .divide-\[\#EFE9DD\] > :not(:last-child),
+.dark .divide-\[\#ECE5D8\] > :not(:last-child) { border-color: #27302b; }
+
+/* Typography colors in dark mode */
+.dark .text-\[\#1E2420\]:not(.bg-amber-400),
+.dark .text-\[\#282E2A\],
+.dark .text-\[\#2D3530\],
+.dark .text-\[\#2E3631\],
+.dark .text-\[\#37403A\],
+.dark .text-\[\#383F3A\],
+.dark .text-\[\#3B443E\],
+.dark .text-\[\#3C453F\] { color: #eceae3; }
+
+.dark .text-\[\#454E48\],
+.dark .text-\[\#464E49\],
+.dark .text-\[\#464F49\],
+.dark .text-\[\#4A534D\],
+.dark .text-\[\#4C554F\],
+.dark .text-\[\#4E5751\],
+.dark .text-\[\#555E58\],
+.dark .text-\[\#59625C\],
+.dark .text-\[\#5A635D\],
+.dark .text-\[\#5B645E\],
+.dark .text-\[\#5C655F\],
+.dark .text-\[\#5D6660\],
+.dark .text-\[\#5E6761\] { color: #bcc4bf; }
+
+.dark .text-\[\#646D67\],
+.dark .text-\[\#666E68\],
+.dark .text-\[\#6B736D\],
+.dark .text-\[\#6C756F\],
+.dark .text-\[\#6F7872\],
+.dark .text-\[\#727A74\],
+.dark .text-\[\#756F65\],
+.dark .text-\[\#7A827C\],
+.dark .text-\[\#7B837D\],
+.dark .text-\[\#7C847E\],
+.dark .text-\[\#7D847E\],
+.dark .text-\[\#868F89\],
+.dark .text-\[\#8A918B\],
+.dark .text-\[\#8D938E\],
+.dark .text-\[\#999F9A\] { color: #96a09a; }
+
+.dark .text-\[\#2C5B46\] { color: #6fc29a; }
+.dark .hover\:text-\[\#1E2420\]:hover { color: #f5f3ec; }
+.dark .hover\:text-\[\#2C5B46\]:hover,
+.dark .hover\:text-\[\#1D4030\]:hover { color: #96e0bc; }
+.dark .text-\[\#7A543E\],
+.dark .text-\[\#8B532B\],
+.dark .text-\[\#8C4D2D\],
+.dark .text-\[\#8C5B2D\],
+.dark .text-\[\#8E4A28\],
+.dark .text-\[\#9B4D38\],
+.dark .text-\[\#B36841\] { color: #e29b76; }
+.dark .hover\:text-\[\#6B3D1B\]:hover { color: #f0b594; }
+
+/* Semantic status badges and warnings in dark mode */
+.dark .bg-amber-50\/80,
+.dark .bg-amber-50\/70 { background-color: rgba(180, 83, 9, 0.16); }
+.dark .bg-amber-100 { background-color: rgba(217, 119, 6, 0.22); }
+.dark .border-amber-200 { border-color: rgba(245, 158, 11, 0.35); }
+.dark .text-amber-800,
+.dark .text-amber-900,
+.dark .text-amber-950 { color: #fcd34d; }
+.dark .text-amber-700 { color: #fbbf24; }
+.dark .hover\:bg-amber-100:hover,
+.dark .hover\:bg-amber-200:hover { background-color: rgba(217, 119, 6, 0.32); }
+
+.dark .bg-red-50,
+.dark .bg-red-50\/70,
+.dark .bg-red-50\/40 { background-color: rgba(220, 38, 38, 0.16); }
+.dark .hover\:bg-red-50:hover { background-color: rgba(220, 38, 38, 0.22); }
+.dark .border-red-200 { border-color: rgba(248, 113, 113, 0.35); }
+.dark .text-red-600,
+.dark .text-red-700,
+.dark .text-red-800,
+.dark .text-red-900,
+.dark .text-red-950 { color: #fca5a5; }
+
+/* Printable Ancestor History sheet: always light archival paper, even in dark mode */
+.history-print-document {
+  background-color: #ffffff !important;
+  color: #1a1f1c !important;
+  color-scheme: light;
+}
+.history-print-document .text-\[\#1E2420\],
+.history-print-document .text-\[\#2E3631\],
+.history-print-document .text-\[\#383F3A\],
+.history-print-document .text-\[\#2A312C\],
+.history-print-document .text-\[\#1A1F1C\] {
+  color: #1a1f1c !important;
+}
+.history-print-document .text-\[\#4E5650\],
+.history-print-document .text-\[\#4E5751\],
+.history-print-document .text-\[\#5C655F\],
+.history-print-document .text-\[\#6B736D\],
+.history-print-document .text-\[\#4A4338\] {
+  color: #4a4338 !important;
+}
+.history-print-document .text-\[\#2C5B46\] {
+  color: #234b39 !important;
+}
+.history-print-document .bg-\[\#FAF8F4\],
+.history-print-document .bg-\[\#FAF6EE\] {
+  background-color: #faf8f4 !important;
+}
+.history-print-document .bg-\[\#F3EEE4\] {
+  background-color: #f4f1ea !important;
+}
+.history-print-document .bg-white,
+.history-print-document .bg-\[\#FCF9F3\] {
+  background-color: #ffffff !important;
+}
+.history-print-document .bg-\[\#EFE9DC\] {
+  background-color: #f3efe7 !important;
+}
+.history-print-document .border-\[\#D9D2C5\],
+.history-print-document .border-\[\#E5DDD0\],
+.history-print-document .border-\[\#D8D0C2\] {
+  border-color: #d8d0c2 !important;
+}
+.history-print-document .divide-\[\#ECE5D8\] > :not(:last-child) {
+  border-color: #e7e1d5 !important;
+}
+.history-print-document .history-print-map,
+.history-print-document .history-print-doc {
+  border-color: #cfc6b6 !important;
+  background-color: #faf6ee !important;
+  box-shadow: none !important;
+}
+.history-print-document .history-print-doc-mat {
+  background-color: #f4efe4 !important;
+}
+.history-print-document .history-print-doc figcaption {
+  background-color: #faf8f4 !important;
+  border-color: #d8d0c2 !important;
+}
+.history-print-document .grandparent-line-chip {
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
+}
+.history-print-document .grandparent-line-chip[data-line-slot="paternal-grandfather"] {
+  border-color: #c4dacd !important;
+  background-color: #e8f1ec !important;
+  color: #23523d !important;
+}
+.history-print-document .grandparent-line-chip[data-line-slot="paternal-grandmother"] {
+  border-color: #c4d7e4 !important;
+  background-color: #e8f0f5 !important;
+  color: #2c5269 !important;
+}
+.history-print-document .grandparent-line-chip[data-line-slot="maternal-grandfather"] {
+  border-color: #e3cfaf !important;
+  background-color: #f6eee0 !important;
+  color: #7a5120 !important;
+}
+.history-print-document .grandparent-line-chip[data-line-slot="maternal-grandmother"] {
+  border-color: #e4c7c3 !important;
+  background-color: #f6e9e7 !important;
+  color: #844139 !important;
+}
+
+/* Off-screen print portal stays hidden on screen unless previewing Print View */
+.history-print-portal[data-preview="false"] {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: letter;
+    margin: 0.6in 0.65in;
+  }
+
+  html,
+  body {
+    overflow: visible !important;
+    height: auto !important;
+    background-color: #ffffff !important;
+    color: #1a1f1c !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.has-history-print #root {
+    display: none !important;
+  }
+
+  body.has-history-print .history-print-portal {
+    display: block !important;
+    position: static !important;
+    inset: auto !important;
+    overflow: visible !important;
+    height: auto !important;
+    width: 100% !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+  }
+
+  .history-print-toolbar {
+    display: none !important;
+  }
+
+  .history-print-document {
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
+
+  .history-print-heading {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .history-print-map,
+  .history-print-doc,
+  .history-print-legend,
+  .history-print-toc {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .history-print-doc img {
+    max-height: 7.2in;
+    object-fit: contain;
+  }
+
+  .history-print-table {
+    overflow: visible !important;
+  }
+
+  .history-print-table thead {
+    display: table-header-group;
+  }
+
+  .history-print-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .history-print-document p,
+  .history-print-document li {
+    orphans: 3;
+    widows: 3;
+  }
+}

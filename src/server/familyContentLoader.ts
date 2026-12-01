@@ -1,0 +1,202 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { buildDefaultMigrationConfig, BASE_WIKI_TOPICS } from '../lib/familyContent.ts';
+import type {
+  FamilyConfig,
+  FamilyContentBundle,
+  HistoryDocumentsBundle,
+  HistoryInsetMapsBundle,
+  MigrationConfig,
+  WikiLinksBundle,
+} from '../types/familyContent.ts';
+
+function readJsonIfExists<T>(filePath: string): T | null {
+  if (!fs.existsSync(filePath)) return null;
+  const raw = fs.readFileSync(filePath, 'utf-8').trim();
+  if (!raw) return null;
+  return JSON.parse(raw) as T;
+}
+
+function readTextIfExists(filePath: string): string | null {
+  if (!fs.existsSync(filePath)) return null;
+  const raw = fs.readFileSync(filePath, 'utf-8').trim();
+  return raw ? raw : null;
+}
+
+export function loadFamilyConfigFromDisk(familyDir: string): FamilyConfig {
+  const configPath = path.join(familyDir, 'family.config.json');
+  const fromConfig = readJsonIfExists<Partial<FamilyConfig>>(configPath);
+  const metaPath = path.join(familyDir, 'data', 'meta.json');
+  const fromMeta = readJsonIfExists<{ title?: string; sourceFile?: string }>(metaPath);
+
+  const dirSlug = path.basename(path.resolve(familyDir)).toLowerCase().replace(/[^a-z0-9-]+/g, '-') || 'family-tree';
+  const title = fromConfig?.title || fromMeta?.title || 'Family Tree';
+  const slug = fromConfig?.slug || dirSlug;
+
+  return {
+    slug,
+    title,
+    r2Bucket: fromConfig?.r2Bucket || slug,
+    r2Worker: fromConfig?.r2Worker || fromConfig?.r2Bucket || slug,
+    ...(fromConfig?.defaultSeedFile ? { defaultSeedFile: fromConfig.defaultSeedFile } : {}),
+    historyTracks: fromConfig?.historyTracks || [],
+  };
+}
+
+function mergeDocuments(target: HistoryDocumentsBundle, incoming: Partial<HistoryDocumentsBundle> | null, trackId?: string): void {
+  if (!incoming) return;
+  if (incoming.plates) {
+    for (const [id, spec] of Object.entries(incoming.plates)) {
+      target.plates[id] = trackId && !spec.track ? { ...spec, track: trackId } : spec;
+    }
+  }
+  if (incoming.headingRules) {
+    for (const rule of incoming.headingRules) {
+      target.headingRules.push(trackId && !rule.track ? { ...rule, track: trackId } : rule);
+    }
+  }
+}
+
+function mergeInsetMaps(target: HistoryInsetMapsBundle, incoming: Partial<HistoryInsetMapsBundle> | null, trackId?: string): void {
+  if (!incoming) return;
+  if (incoming.lineColors) {
+    Object.assign(target.lineColors, incoming.lineColors);
+  }
+  if (incoming.maps) {
+    for (const [id, spec] of Object.entries(incoming.maps)) {
+      target.maps[id] = trackId && !spec.track ? { ...spec, track: trackId } : spec;
+    }
+  }
+  if (incoming.headingRules) {
+    for (const rule of incoming.headingRules) {
+      target.headingRules.push(trackId && !rule.track ? { ...rule, track: trackId } : rule);
+    }
+  }
+}
+
+function mergeWikiLinks(target: WikiLinksBundle, incoming: Partial<WikiLinksBundle> | null): void {
+  if (!incoming) return;
+  if (incoming.topics) {
+    Object.assign(target.topics, incoming.topics);
+  }
+  if (incoming.autoLinkRules) {
+    target.autoLinkRules.push(...incoming.autoLinkRules);
+  }
+}
+
+function mergeMigration(target: MigrationConfig, incoming: Partial<MigrationConfig> | null): void {
+  if (!incoming) return;
+  if (incoming.hubs) {
+    Object.assign(target.hubs, incoming.hubs);
+  }
+  if (incoming.placeRules) {
+    target.placeRules.push(...incoming.placeRules);
+  }
+  if (incoming.regions && incoming.regions.length > 0) {
+    const existingIds = new Set(target.regions.map((r) => r.id));
+    for (const reg of incoming.regions) {
+      if (!existingIds.has(reg.id)) {
+        target.regions.push(reg);
+        existingIds.add(reg.id);
+      }
+    }
+  }
+  if (incoming.regionRules && incoming.regionRules.length > 0) {
+    target.regionRules = [...(target.regionRules || []), ...incoming.regionRules];
+  }
+  if (incoming.eraBuckets && incoming.eraBuckets.length > 0) {
+    target.eraBuckets = incoming.eraBuckets;
+  }
+  if (incoming.eraDescriptions && incoming.eraDescriptions.length > 0) {
+    target.eraDescriptions = incoming.eraDescriptions;
+  }
+  if (incoming.dashedFromHubs && incoming.dashedFromHubs.length > 0) {
+    target.dashedFromHubs = [...new Set([...(target.dashedFromHubs || []), ...incoming.dashedFromHubs])];
+  }
+  if (incoming.dashedToHubs && incoming.dashedToHubs.length > 0) {
+    target.dashedToHubs = [...new Set([...(target.dashedToHubs || []), ...incoming.dashedToHubs])];
+  }
+  if (incoming.routeCurves) {
+    target.routeCurves = { ...(target.routeCurves || {}), ...incoming.routeCurves };
+  }
+  if (incoming.preYearStateGuards && incoming.preYearStateGuards.length > 0) {
+    target.preYearStateGuards = [...(target.preYearStateGuards || []), ...incoming.preYearStateGuards];
+  }
+  if (incoming.riverOverlay && incoming.riverOverlay.length > 0) {
+    target.riverOverlay = incoming.riverOverlay;
+  }
+  if (incoming.projection) {
+    target.projection = incoming.projection;
+  }
+}
+
+/**
+ * Load a family archive's declarative content bundle from `family.config.json` and `history/**`.
+ * Supports both root-level `history/*.json` files and per-track subdirectories such as
+ * `history/paternal/` and `history/maternal/`.
+ */
+export function loadFamilyContentFromDisk(familyDir: string): FamilyContentBundle {
+  const resolvedDir = path.resolve(familyDir);
+  const config = loadFamilyConfigFromDisk(resolvedDir);
+  const historyDir = path.join(resolvedDir, 'history');
+
+  const documents: HistoryDocumentsBundle = { plates: {}, headingRules: [] };
+  const insetMaps: HistoryInsetMapsBundle = { lineColors: {}, maps: {}, headingRules: [] };
+  const wikiLinks: WikiLinksBundle = { topics: { ...BASE_WIKI_TOPICS }, autoLinkRules: [] };
+  const migration: MigrationConfig = { hubs: {}, placeRules: [], regions: [] };
+  const narratives: Record<string, string> = {};
+
+  if (fs.existsSync(historyDir)) {
+    mergeDocuments(documents, readJsonIfExists<Partial<HistoryDocumentsBundle>>(path.join(historyDir, 'documents.json')));
+    mergeInsetMaps(insetMaps, readJsonIfExists<Partial<HistoryInsetMapsBundle>>(path.join(historyDir, 'inset-maps.json')));
+    mergeWikiLinks(wikiLinks, readJsonIfExists<Partial<WikiLinksBundle>>(path.join(historyDir, 'wiki-links.json')));
+    mergeMigration(migration, readJsonIfExists<Partial<MigrationConfig>>(path.join(historyDir, 'migration.json')));
+
+    const rootNarrative = readTextIfExists(path.join(historyDir, 'narrative.md'));
+    if (rootNarrative) {
+      narratives.all = rootNarrative;
+    }
+
+    for (const track of config.historyTracks || []) {
+      const subDirName = track.dir || track.id;
+      const trackDir = path.join(historyDir, subDirName);
+      if (!fs.existsSync(trackDir)) continue;
+
+      mergeDocuments(
+        documents,
+        readJsonIfExists<Partial<HistoryDocumentsBundle>>(path.join(trackDir, 'documents.json')),
+        track.id,
+      );
+      mergeInsetMaps(
+        insetMaps,
+        readJsonIfExists<Partial<HistoryInsetMapsBundle>>(path.join(trackDir, 'inset-maps.json')),
+        track.id,
+      );
+      mergeWikiLinks(
+        wikiLinks,
+        readJsonIfExists<Partial<WikiLinksBundle>>(path.join(trackDir, 'wiki-links.json')),
+      );
+      mergeMigration(
+        migration,
+        readJsonIfExists<Partial<MigrationConfig>>(path.join(trackDir, 'migration.json')),
+      );
+
+      const trackNarrative = readTextIfExists(path.join(trackDir, 'narrative.md'));
+      if (trackNarrative) {
+        narratives[track.id] = trackNarrative;
+      }
+    }
+  }
+
+  const hasCustomMigration =
+    Object.keys(migration.hubs).length > 0 && migration.placeRules.length > 0;
+
+  return {
+    config,
+    documents,
+    insetMaps,
+    migration: hasCustomMigration ? migration : buildDefaultMigrationConfig(),
+    wikiLinks,
+    narratives,
+  };
+}

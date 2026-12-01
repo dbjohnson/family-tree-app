@@ -1,0 +1,1064 @@
+/**
+ * Cloudflare Worker for Family Tree App (editable password-protected mode).
+ *
+ * Serves the static SPA shell publicly, enforces password authentication on all
+ * tree data and media endpoints via an HttpOnly session cookie (or Bearer token),
+ * persists edits to R2 with optimistic concurrency (ETag / If-Match) and automatic
+ * `_history/` snapshots, and streams media uploads and HTTP Range video playback
+ * directly against the bound R2 bucket.
+ *
+ * Required bindings:
+ *   - BUCKET (R2Bucket)
+ *   - AUTH_HASH (secret: SHA-256 hex of the PBKDF2-derived 32-char hex token)
+ *   - AUTH_SALT (text: hex salt used by the client for PBKDF2-SHA256)
+ *   - AUTH_ITERATIONS (text, optional, default "100000")
+ *   - SITE_TITLE (text, optional, default "Family Tree")
+ *   - SLUG_PREFIX (text, optional, e.g. "" or "family-tree/")
+ */
+
+const SESSION_COOKIE = 'ft_session';
+const VIDEO_EXTS = new Set(['mp4', 'm4v', 'mov', 'webm', 'ogv', 'ogg', 'mkv', 'avi']);
+const DOC_EXTS = new Set(['htm', 'html', 'pdf', 'txt']);
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.htm': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.webm': 'video/webm',
+  '.ogv': 'video/ogg',
+  '.ogg': 'video/ogg',
+  '.mkv': 'video/x-matroska',
+  '.avi': 'video/x-msvideo',
+  '.pdf': 'application/pdf',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+function getMimeType(filename) {
+  const dot = filename.lastIndexOf('.');
+  if (dot < 0) return 'application/octet-stream';
+  return MIME_TYPES[filename.slice(dot).toLowerCase()] || 'application/octet-stream';
+}
+
+function normalizePrefix(raw) {
+  const clean = String(raw || '').replace(/^\/+|\/+$/g, '');
+  return clean ? `${clean}/` : '';
+}
+
+function jsonResponse(payload, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      ...extraHeaders,
+    },
+  });
+}
+
+async function sha256Hex(text) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function timingSafeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function parseCookies(cookieHeader) {
+  const map = new Map();
+  if (!cookieHeader) return map;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx < 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k) map.set(k, v);
+  }
+  return map;
+}
+
+function extractRequestToken(request) {
+  const auth = request.headers.get('Authorization') || '';
+  if (auth.startsWith('Bearer ')) {
+    const t = auth.slice(7).trim();
+    if (t) return t;
+  }
+  const cookies = parseCookies(request.headers.get('Cookie'));
+  return cookies.get(SESSION_COOKIE) || '';
+}
+
+async function verifyToken(token, env) {
+  if (!env.AUTH_HASH) return true; // unprotected mode if AUTH_HASH is unset
+  if (!token) return false;
+  const hashed = await sha256Hex(token);
+  return timingSafeEqual(hashed, String(env.AUTH_HASH).trim().toLowerCase());
+}
+
+async function requireAuth(request, env) {
+  const token = extractRequestToken(request);
+  const ok = await verifyToken(token, env);
+  if (!ok) {
+    return jsonResponse({ error: 'Unauthorized' }, 401);
+  }
+  return null;
+}
+
+function sanitizeFilename(raw) {
+  const base = String(raw || '')
+    .replace(/\\/g, '/')
+    .split('/')
+    .pop();
+  const safe = (base || '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim();
+  return safe || `upload-${Date.now()}.bin`;
+}
+
+function nextMediaId(mediaMap) {
+  let max = 0;
+  for (const key of Object.keys(mediaMap || {})) {
+    const n = Number(key.replace(/^\D+/, ''));
+    if (!Number.isNaN(n) && n > max) max = n;
+  }
+  return `M${max + 1}`;
+}
+
+async function allocateUniqueFilename(bucket, prefix, rawName) {
+  const safeName = sanitizeFilename(rawName);
+  const dotIdx = safeName.lastIndexOf('.');
+  const stem = dotIdx > 0 ? safeName.slice(0, dotIdx) : safeName;
+  const ext = dotIdx > 0 ? safeName.slice(dotIdx) : '';
+
+  let filename = safeName;
+  let counter = 2;
+  while (await bucket.head(`${prefix}media/${filename}`)) {
+    filename = `${stem}-${counter}${ext}`;
+    counter += 1;
+  }
+  return { filename, ext, stem };
+}
+
+function computeMetaStats(tree) {
+  return {
+    ...tree.meta,
+    updatedAt: new Date().toISOString(),
+    mediaDir: './media',
+    stats: {
+      peopleCount: Object.keys(tree.people || {}).length,
+      familiesCount: Object.keys(tree.families || {}).length,
+      sourcesCount: Object.keys(tree.sources || {}).length,
+      repositoriesCount: Object.keys(tree.repositories || {}).length,
+      mediaCount: Object.keys(tree.media || {}).length,
+      unresolvedMediaRefs: Object.values(tree.media || {}).filter((m) => m && m.missing).length,
+    },
+  };
+}
+
+function normalizeEtag(etag) {
+  if (!etag) return '';
+  return String(etag).trim().replace(/^W\//i, '').replace(/^"|"$/g, '');
+}
+
+async function backupHistorySnapshot(bucket, prefix, previousText) {
+  if (!previousText) return;
+  try {
+    const ts = new Date().toISOString().replace(/[:.]/g, '-');
+    const rand = Math.random().toString(36).slice(2, 6);
+    await bucket.put(`${prefix}_history/${ts}-${rand}.json`, previousText, {
+      httpMetadata: { contentType: 'application/json; charset=utf-8' },
+    });
+  } catch {
+    // History snapshots are best-effort and must not block a valid save
+  }
+}
+
+async function registerUploadedMediaInTree(bucket, prefix, filename, title, sizeBytes) {
+  const treeKey = `${prefix}tree.json`;
+  const dotIdx = filename.lastIndexOf('.');
+  const ext = dotIdx > 0 ? filename.slice(dotIdx).toLowerCase() : '';
+  const fmt = ext.replace(/^\./, '') || 'bin';
+  const stem = dotIdx > 0 ? filename.slice(0, dotIdx) : filename;
+  const type = DOC_EXTS.has(fmt) ? 'DOCUMENT' : VIDEO_EXTS.has(fmt) ? 'VIDEO' : 'PHOTO';
+
+  // Retry up to 4 times in case another family member saves tree.json during upload
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const currentObj = await bucket.get(treeKey);
+    if (!currentObj) {
+      throw new Error('tree.json not found in R2');
+    }
+    const currentText = await currentObj.text();
+    const tree = JSON.parse(currentText);
+    const id = nextMediaId(tree.media);
+    const item = {
+      id,
+      file: `./media/${filename}`,
+      filename,
+      format: fmt,
+      type,
+      title: (title || stem).trim() || stem,
+      sizeBytes,
+    };
+    tree.media = { ...(tree.media || {}), [id]: item };
+    tree.meta = computeMetaStats(tree);
+
+    const putRes = await bucket.put(treeKey, JSON.stringify(tree), {
+      httpMetadata: { contentType: 'application/json; charset=utf-8' },
+      onlyIf: { etagMatches: currentObj.etag },
+    });
+    if (putRes) {
+      await backupHistorySnapshot(bucket, prefix, currentText);
+      return { item, meta: tree.meta, etag: putRes.httpEtag || `"${putRes.etag}"` };
+    }
+  }
+  throw new Error('Concurrent modification while registering uploaded media');
+}
+
+function parseByteRange(rangeHeader, totalSize) {
+  if (!rangeHeader || !rangeHeader.startsWith('bytes=')) return null;
+  const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+  if (!match) return { invalid: true };
+  let start = match[1] ? Number(match[1]) : 0;
+  let end = match[2] ? Number(match[2]) : totalSize - 1;
+  if (!match[1] && match[2]) {
+    // Suffix range: bytes=-500
+    const suffix = Number(match[2]);
+    start = Math.max(0, totalSize - suffix);
+    end = totalSize - 1;
+  }
+  if (
+    Number.isNaN(start) ||
+    Number.isNaN(end) ||
+    start < 0 ||
+    start >= totalSize ||
+    end < start
+  ) {
+    return { invalid: true };
+  }
+  end = Math.min(end, totalSize - 1);
+  return { offset: start, length: end - start + 1, start, end };
+}
+
+async function serveR2File(bucket, key, request, cacheControl, contentTypeOverride) {
+  if (request.method === 'HEAD') {
+    const head = await bucket.head(key);
+    if (!head) return new Response('Not found', { status: 404 });
+    return new Response(null, {
+      status: 200,
+      headers: {
+        'Content-Type': contentTypeOverride || head.httpMetadata?.contentType || getMimeType(key),
+        'Content-Length': String(head.size),
+        'Accept-Ranges': 'bytes',
+        ETag: head.httpEtag || `"${head.etag}"`,
+        'Cache-Control': cacheControl,
+      },
+    });
+  }
+
+  const rangeHeader = request.headers.get('Range');
+  if (rangeHeader) {
+    const head = await bucket.head(key);
+    if (!head) return new Response('Not found', { status: 404 });
+    const parsed = parseByteRange(rangeHeader, head.size);
+    if (parsed && parsed.invalid) {
+      return new Response('Range Not Satisfiable', {
+        status: 416,
+        headers: { 'Content-Range': `bytes */${head.size}` },
+      });
+    }
+    if (parsed) {
+      const rangedObj = await bucket.get(key, {
+        range: { offset: parsed.offset, length: parsed.length },
+      });
+      if (!rangedObj) return new Response('Not found', { status: 404 });
+      return new Response(rangedObj.body, {
+        status: 206,
+        headers: {
+          'Content-Type':
+            contentTypeOverride || rangedObj.httpMetadata?.contentType || getMimeType(key),
+          'Content-Length': String(parsed.length),
+          'Content-Range': `bytes ${parsed.start}-${parsed.end}/${head.size}`,
+          'Accept-Ranges': 'bytes',
+          ETag: rangedObj.httpEtag || `"${rangedObj.etag}"`,
+          'Cache-Control': cacheControl,
+        },
+      });
+    }
+  }
+
+  const obj = await bucket.get(key);
+  if (!obj) return new Response('Not found', { status: 404 });
+  const etag = obj.httpEtag || `"${obj.etag}"`;
+  const ifNoneMatch = request.headers.get('If-None-Match');
+  if (ifNoneMatch && normalizeEtag(ifNoneMatch) === normalizeEtag(etag)) {
+    return new Response(null, {
+      status: 304,
+      headers: { ETag: etag, 'Cache-Control': cacheControl },
+    });
+  }
+  return new Response(obj.body, {
+    status: 200,
+    headers: {
+      'Content-Type': contentTypeOverride || obj.httpMetadata?.contentType || getMimeType(key),
+      'Content-Length': String(obj.size),
+      'Accept-Ranges': 'bytes',
+      ETag: etag,
+      'Cache-Control': cacheControl,
+    },
+  });
+}
+
+function isSafeRelativeMediaPath(rel) {
+  if (!rel || rel.startsWith('/') || rel.includes('\0')) return false;
+  const parts = rel.split('/');
+  return parts.every((seg) => seg && seg !== '.' && seg !== '..');
+}
+
+// -------- Streaming GEDCOM 5.5.1 + ZIP Export (constant memory) --------
+
+const CRC_TABLE = new Uint32Array(256);
+for (let i = 0; i < 256; i++) {
+  let c = i;
+  for (let k = 0; k < 8; k++) {
+    c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  }
+  CRC_TABLE[i] = c >>> 0;
+}
+
+function crc32Update(crc, chunk) {
+  let c = crc ^ 0xffffffff;
+  for (let i = 0; i < chunk.length; i++) {
+    c = CRC_TABLE[(c ^ chunk[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function dosDateTime(date) {
+  const year = Math.max(1980, date.getFullYear());
+  return {
+    dosTime:
+      ((date.getHours() & 0x1f) << 11) |
+      ((date.getMinutes() & 0x3f) << 5) |
+      ((date.getSeconds() >> 1) & 0x1f),
+    dosDate:
+      (((year - 1980) & 0x7f) << 9) |
+      (((date.getMonth() + 1) & 0x0f) << 5) |
+      (date.getDate() & 0x1f),
+  };
+}
+
+function pushGedMultiline(lines, level, tag, value) {
+  const parts = String(value).replace(/\r\n/g, '\n').split('\n');
+  parts.forEach((part, idx) => {
+    const currentTag = idx === 0 ? tag : 'CONT';
+    const currentLevel = idx === 0 ? level : level + 1;
+    if (part.length <= 200) {
+      lines.push(part ? `${currentLevel} ${currentTag} ${part}` : `${currentLevel} ${currentTag}`);
+    } else {
+      for (let offset = 0; offset < part.length; offset += 200) {
+        const chunk = part.slice(offset, offset + 200);
+        lines.push(offset === 0 ? `${currentLevel} ${currentTag} ${chunk}` : `${level + 1} CONC ${chunk}`);
+      }
+    }
+  });
+}
+
+function pushGedMediaRef(lines, level, ref, mediaCatalog, mediaPathPrefix) {
+  const item = mediaCatalog?.[ref.mediaId];
+  if (!item) return;
+  const rel = String(item.file || '').replace(/^\.\/media\//, '').replace(/^media\//, '');
+  const filePath = mediaPathPrefix ? `${mediaPathPrefix}${rel}` : item.file;
+  lines.push(`${level} OBJE`);
+  lines.push(`${level + 1} FILE ${filePath}`);
+  if (item.format) lines.push(`${level + 1} FORM ${item.format}`);
+  const title = ref.title || item.title;
+  if (title) lines.push(`${level + 1} TITL ${title}`);
+  const date = ref.date || item.date;
+  if (date) lines.push(`${level + 1} _DATE ${date}`);
+  const note = ref.note || item.note;
+  if (note) pushGedMultiline(lines, level + 1, 'NOTE', note);
+  if (item.type) lines.push(`${level + 1} _TYPE ${item.type}`);
+  lines.push(`${level + 1} _SCBK ${ref.scrapbook ? 'Y' : 'N'}`);
+  lines.push(`${level + 1} _PRIM ${ref.isPrimary ? 'Y' : 'N'}`);
+}
+
+function pushGedCitations(lines, level, citations, mediaCatalog, mediaPathPrefix) {
+  if (!citations) return;
+  for (const c of citations) {
+    lines.push(`${level} SOUR @${c.sourceId}@`);
+    if (c.page) pushGedMultiline(lines, level + 1, 'PAGE', c.page);
+    if (c.name) pushGedMultiline(lines, level + 1, 'NAME', c.name);
+    if (c.note) pushGedMultiline(lines, level + 1, 'NOTE', c.note);
+    if (c.text) {
+      lines.push(`${level + 1} DATA`);
+      pushGedMultiline(lines, level + 2, 'TEXT', c.text);
+    }
+    if (c.webTags) {
+      for (const wt of c.webTags) {
+        lines.push(`${level + 1} _WEBTAG`);
+        if (wt.name) lines.push(`${level + 2} NAME ${wt.name}`);
+        lines.push(`${level + 2} URL ${wt.url}`);
+      }
+    }
+    if (c.mediaRefs) {
+      for (const m of c.mediaRefs) pushGedMediaRef(lines, level + 1, m, mediaCatalog, mediaPathPrefix);
+    }
+  }
+}
+
+function pushGedEvent(lines, tag, ev, mediaCatalog, flagY, mediaPathPrefix) {
+  const hasDetail = Boolean(ev.date || ev.place || ev.cause || ev.citations?.length || ev.mediaRefs?.length);
+  lines.push(flagY && !hasDetail ? `1 ${tag} Y` : `1 ${tag}`);
+  if (ev.date) lines.push(`2 DATE ${ev.date}`);
+  if (ev.place) lines.push(`2 PLAC ${ev.place}`);
+  if (ev.cause) lines.push(`2 CAUS ${ev.cause}`);
+  if (ev.mediaRefs) {
+    for (const m of ev.mediaRefs) pushGedMediaRef(lines, 2, m, mediaCatalog, mediaPathPrefix);
+  }
+  pushGedCitations(lines, 2, ev.citations, mediaCatalog, mediaPathPrefix);
+}
+
+function sortNumericIds(a, b) {
+  const na = Number(a.replace(/^\D+/, ''));
+  const nb = Number(b.replace(/^\D+/, ''));
+  if (!Number.isNaN(na) && !Number.isNaN(nb) && na !== nb) return na - nb;
+  return a.localeCompare(b);
+}
+
+function serializeGedcom(data, mediaPathPrefix) {
+  const lines = [];
+  const today = new Date();
+  const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+  const gedDate = `${today.getDate()} ${months[today.getMonth()]} ${today.getFullYear()}`;
+  const media = data.media || {};
+
+  lines.push('0 HEAD');
+  lines.push('1 SOUR FamilyTreeApp');
+  lines.push(`2 NAME ${data.meta?.title || 'Family Tree'} Editor`);
+  lines.push(`1 DATE ${gedDate}`);
+  lines.push(`1 FILE ${data.meta?.sourceFile || 'family-tree.ged'}`);
+  lines.push('1 GEDC');
+  lines.push(`2 VERS ${data.meta?.gedcomVersion || '5.5.1'}`);
+  lines.push('2 FORM LINEAGE-LINKED');
+  lines.push('1 CHAR UTF-8');
+
+  for (const id of Object.keys(data.people || {}).sort(sortNumericIds)) {
+    const p = data.people[id];
+    lines.push(`0 @${p.id}@ INDI`);
+    lines.push(`1 NAME ${`${p.givenName || ''} /${p.surname || ''}/`.trim()}`);
+    if (p.givenName) lines.push(`2 GIVN ${p.givenName}`);
+    if (p.surname) lines.push(`2 SURN ${p.surname}`);
+    pushGedCitations(lines, 2, p.nameCitations, media, mediaPathPrefix);
+    if (p.sex && p.sex !== 'U') lines.push(`1 SEX ${p.sex}`);
+    if (p.uid) lines.push(`1 _UID ${p.uid}`);
+    if (p.amtid) lines.push(`1 _AMTID ${p.amtid}`);
+    if (p.changedDate) {
+      lines.push('1 CHAN');
+      lines.push(`2 DATE ${p.changedDate}`);
+    }
+    if (p.birth) pushGedEvent(lines, 'BIRT', p.birth, media, false, mediaPathPrefix);
+    if (p.death?.deceased) pushGedEvent(lines, 'DEAT', p.death, media, true, mediaPathPrefix);
+    if (p.burial) pushGedEvent(lines, 'BURI', p.burial, media, false, mediaPathPrefix);
+    for (const resi of p.residences || []) pushGedEvent(lines, 'RESI', resi, media, false, mediaPathPrefix);
+    for (const ev of p.events || []) {
+      lines.push(ev.description ? `1 EVEN ${ev.description}` : '1 EVEN');
+      if (ev.type) lines.push(`2 TYPE ${ev.type}`);
+      if (ev.date) lines.push(`2 DATE ${ev.date}`);
+      if (ev.place) lines.push(`2 PLAC ${ev.place}`);
+      pushGedCitations(lines, 2, ev.citations, media, mediaPathPrefix);
+    }
+    for (const note of p.notes || []) pushGedMultiline(lines, 1, 'NOTE', note);
+    pushGedCitations(lines, 1, p.citations, media, mediaPathPrefix);
+    for (const m of p.media || []) pushGedMediaRef(lines, 1, m, media, mediaPathPrefix);
+    for (const fid of p.familyAsSpouseIds || []) lines.push(`1 FAMS @${fid}@`);
+    for (const fid of p.familyAsChildIds || []) lines.push(`1 FAMC @${fid}@`);
+  }
+
+  for (const id of Object.keys(data.families || {}).sort(sortNumericIds)) {
+    const f = data.families[id];
+    lines.push(`0 @${f.id}@ FAM`);
+    if (f.husbandId) lines.push(`1 HUSB @${f.husbandId}@`);
+    if (f.wifeId) lines.push(`1 WIFE @${f.wifeId}@`);
+    for (const cid of f.childIds || []) lines.push(`1 CHIL @${cid}@`);
+    if (f.marriage) pushGedEvent(lines, 'MARR', f.marriage, media, false, mediaPathPrefix);
+  }
+
+  for (const id of Object.keys(data.sources || {}).sort(sortNumericIds)) {
+    const s = data.sources[id];
+    lines.push(`0 @${s.id}@ SOUR`);
+    if (s.abbr) pushGedMultiline(lines, 1, 'ABBR', s.abbr);
+    if (s.title) pushGedMultiline(lines, 1, 'TITL', s.title);
+    if (s.shortTitle) pushGedMultiline(lines, 1, '_SUBQ', s.shortTitle);
+    if (s.bibliography) pushGedMultiline(lines, 1, '_BIBL', s.bibliography);
+    if (s.text) pushGedMultiline(lines, 1, 'TEXT', s.text);
+    if (s.refn) lines.push(`1 REFN ${s.refn}`);
+    if (s.repositoryId) lines.push(`1 REPO @${s.repositoryId}@`);
+  }
+
+  for (const id of Object.keys(data.repositories || {}).sort(sortNumericIds)) {
+    const r = data.repositories[id];
+    lines.push(`0 @${r.id}@ REPO`);
+    lines.push(`1 NAME ${r.name}`);
+    if (r.address) {
+      lines.push(`1 ADDR ${r.address}`);
+      if (r.note) lines.push(`2 NOTE ${r.note}`);
+    }
+  }
+
+  lines.push('0 TRLR');
+  return `${lines.join('\n')}\n`;
+}
+
+async function* generateWorkerZip(entries) {
+  const encoder = new TextEncoder();
+  const centralEntries = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const cleanName = entry.name.replace(/^\/+/, '').replace(/\\/g, '/');
+    const nameBytes = encoder.encode(cleanName);
+    const { dosTime, dosDate } = dosDateTime(entry.mtime || new Date());
+    const localOffset = offset;
+
+    const localHeader = new Uint8Array(30 + nameBytes.length);
+    const lhv = new DataView(localHeader.buffer);
+    lhv.setUint32(0, 0x04034b50, true);
+    lhv.setUint16(4, 20, true);
+    lhv.setUint16(6, 0x0808, true);
+    lhv.setUint16(8, 0, true);
+    lhv.setUint16(10, dosTime, true);
+    lhv.setUint16(12, dosDate, true);
+    lhv.setUint16(26, nameBytes.length, true);
+    localHeader.set(nameBytes, 30);
+
+    yield localHeader;
+    offset += localHeader.length;
+
+    let crc = 0;
+    let size = 0;
+    for await (const chunk of entry.readChunks()) {
+      if (!chunk || chunk.length === 0) continue;
+      const bytes = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+      crc = crc32Update(crc, bytes);
+      size += bytes.length;
+      yield bytes;
+      offset += bytes.length;
+    }
+
+    const descriptor = new Uint8Array(16);
+    const dv = new DataView(descriptor.buffer);
+    dv.setUint32(0, 0x08074b50, true);
+    dv.setUint32(4, crc >>> 0, true);
+    dv.setUint32(8, size >>> 0, true);
+    dv.setUint32(12, size >>> 0, true);
+    yield descriptor;
+    offset += descriptor.length;
+
+    centralEntries.push({
+      nameBytes,
+      crc: crc >>> 0,
+      size: size >>> 0,
+      offset: localOffset >>> 0,
+      dosTime,
+      dosDate,
+    });
+  }
+
+  const centralStart = offset;
+  let centralSize = 0;
+  for (const rec of centralEntries) {
+    const cd = new Uint8Array(46 + rec.nameBytes.length);
+    const cdv = new DataView(cd.buffer);
+    cdv.setUint32(0, 0x02014b50, true);
+    cdv.setUint16(4, 20, true);
+    cdv.setUint16(6, 20, true);
+    cdv.setUint16(8, 0x0808, true);
+    cdv.setUint16(10, 0, true);
+    cdv.setUint16(12, rec.dosTime, true);
+    cdv.setUint16(14, rec.dosDate, true);
+    cdv.setUint32(16, rec.crc, true);
+    cdv.setUint32(20, rec.size, true);
+    cdv.setUint32(24, rec.size, true);
+    cdv.setUint16(28, rec.nameBytes.length, true);
+    cdv.setUint32(42, rec.offset, true);
+    cd.set(rec.nameBytes, 46);
+    yield cd;
+    centralSize += cd.length;
+    offset += cd.length;
+  }
+
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, centralEntries.length, true);
+  ev.setUint16(10, centralEntries.length, true);
+  ev.setUint32(12, centralSize >>> 0, true);
+  ev.setUint32(16, centralStart >>> 0, true);
+  yield eocd;
+}
+
+function asyncIterableToWebStream(gen) {
+  return new ReadableStream({
+    async pull(controller) {
+      try {
+        const { value, done } = await gen.next();
+        if (done) {
+          controller.close();
+        } else {
+          controller.enqueue(value);
+        }
+      } catch (err) {
+        controller.error(err);
+      }
+    },
+    async cancel() {
+      if (gen.return) await gen.return();
+    },
+  });
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const pathname = url.pathname;
+    const prefix = normalizePrefix(env.SLUG_PREFIX);
+    const bucket = env.BUCKET;
+
+    if (!bucket) {
+      return jsonResponse({ error: 'R2 BUCKET binding is not configured' }, 500);
+    }
+
+    // 1. Public site configuration (unlock screen metadata)
+    if (pathname === '/site-config.json' && request.method === 'GET') {
+      return jsonResponse({
+        protected: Boolean(env.AUTH_HASH),
+        editable: true,
+        salt: env.AUTH_SALT || undefined,
+        iterations: Number(env.AUTH_ITERATIONS || 100_000),
+        title: env.SITE_TITLE || 'Family Tree',
+      });
+    }
+
+    // 2. Authentication endpoints
+    if (pathname === '/api/auth/login' && request.method === 'POST') {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse({ error: 'Invalid JSON' }, 400);
+      }
+      const token = typeof body?.token === 'string' ? body.token.trim() : '';
+      const ok = await verifyToken(token, env);
+      if (!ok) {
+        return jsonResponse({ error: 'Incorrect password' }, 401);
+      }
+      const secureFlag = url.protocol === 'https:' ? '; Secure' : '';
+      return jsonResponse(
+        { ok: true },
+        200,
+        {
+          'Set-Cookie': `${SESSION_COOKIE}=${token}; Path=/; HttpOnly${secureFlag}; SameSite=Lax; Max-Age=2592000`,
+        },
+      );
+    }
+
+    if (pathname === '/api/auth/logout' && request.method === 'POST') {
+      const secureFlag = url.protocol === 'https:' ? '; Secure' : '';
+      return jsonResponse(
+        { ok: true },
+        200,
+        {
+          'Set-Cookie': `${SESSION_COOKIE}=; Path=/; HttpOnly${secureFlag}; SameSite=Lax; Max-Age=0`,
+        },
+      );
+    }
+
+    if (pathname === '/api/auth/check' && request.method === 'GET') {
+      const ok = await verifyToken(extractRequestToken(request), env);
+      return jsonResponse({ authenticated: ok });
+    }
+
+    // 3. Public SPA static shell (index.html, JS/CSS assets, favicon)
+    if (
+      (request.method === 'GET' || request.method === 'HEAD') &&
+      (pathname === '/' ||
+        pathname === '/index.html' ||
+        pathname === '/favicon.svg' ||
+        pathname.startsWith('/assets/'))
+    ) {
+      const relKey = pathname === '/' ? 'index.html' : pathname.slice(1);
+      if (!isSafeRelativeMediaPath(relKey)) {
+        return new Response('Forbidden', { status: 403 });
+      }
+      const cacheControl = pathname.startsWith('/assets/')
+        ? 'public, max-age=31536000, immutable'
+        : 'no-cache';
+      return serveR2File(bucket, `${prefix}${relKey}`, request, cacheControl);
+    }
+
+    // 4. Everything below requires valid password authentication
+    const authErr = await requireAuth(request, env);
+    if (authErr) return authErr;
+
+    // GET /api/tree
+    if (pathname === '/api/tree' && request.method === 'GET') {
+      const obj = await bucket.get(`${prefix}tree.json`);
+      if (!obj) return jsonResponse({ error: 'tree.json not found' }, 404);
+      const etag = obj.httpEtag || `"${obj.etag}"`;
+      return new Response(obj.body, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+          ETag: etag,
+          'X-Tree-Etag': etag,
+        },
+      });
+    }
+
+    // PUT /api/tree (with optimistic concurrency via If-Match + _history backup)
+    if (pathname === '/api/tree' && request.method === 'PUT') {
+      let incoming;
+      try {
+        incoming = await request.json();
+      } catch {
+        return jsonResponse({ error: 'Invalid JSON payload' }, 400);
+      }
+      if (!incoming || !incoming.people || !incoming.families || !incoming.media || !incoming.meta) {
+        return jsonResponse({ error: 'Invalid FamilyTreeData payload' }, 400);
+      }
+
+      const treeKey = `${prefix}tree.json`;
+      const currentObj = await bucket.get(treeKey);
+      const currentText = currentObj ? await currentObj.text() : null;
+      const ifMatch = request.headers.get('If-Match');
+
+      if (ifMatch && currentObj && normalizeEtag(ifMatch) !== normalizeEtag(currentObj.etag)) {
+        return jsonResponse(
+          {
+            error: 'conflict',
+            message: 'Someone else saved changes while you were editing.',
+            etag: currentObj.httpEtag || `"${currentObj.etag}"`,
+            tree: currentText ? JSON.parse(currentText) : null,
+          },
+          409,
+        );
+      }
+
+      const updated = {
+        ...incoming,
+        meta: computeMetaStats(incoming),
+      };
+
+      const putOptions = {
+        httpMetadata: { contentType: 'application/json; charset=utf-8' },
+        ...(ifMatch && currentObj ? { onlyIf: { etagMatches: currentObj.etag } } : {}),
+      };
+      const putRes = await bucket.put(treeKey, JSON.stringify(updated), putOptions);
+      if (!putRes) {
+        const latestObj = await bucket.get(treeKey);
+        const latestText = latestObj ? await latestObj.text() : null;
+        return jsonResponse(
+          {
+            error: 'conflict',
+            message: 'Someone else saved changes while you were editing.',
+            etag: latestObj ? latestObj.httpEtag || `"${latestObj.etag}"` : '',
+            tree: latestText ? JSON.parse(latestText) : null,
+          },
+          409,
+        );
+      }
+
+      if (currentText) {
+        await backupHistorySnapshot(bucket, prefix, currentText);
+      }
+
+      const nextEtag = putRes.httpEtag || `"${putRes.etag}"`;
+      return jsonResponse({ ok: true, meta: updated.meta, etag: nextEtag }, 200, {
+        ETag: nextEtag,
+        'X-Tree-Etag': nextEtag,
+      });
+    }
+
+    // POST /api/media/upload (streaming single-request upload, up to ~95 MB)
+    if (pathname === '/api/media/upload' && request.method === 'POST') {
+      const rawName = url.searchParams.get('filename') || `upload-${Date.now()}.bin`;
+      const rawTitle = url.searchParams.get('title') || '';
+      const { filename } = await allocateUniqueFilename(bucket, prefix, rawName);
+      const key = `${prefix}media/${filename}`;
+      const contentType = request.headers.get('Content-Type') || getMimeType(filename);
+
+      if (!request.body) {
+        return jsonResponse({ error: 'Empty upload body' }, 400);
+      }
+
+      const putRes = await bucket.put(key, request.body, {
+        httpMetadata: { contentType },
+      });
+      if (!putRes) {
+        return jsonResponse({ error: 'Failed to store uploaded file' }, 500);
+      }
+
+      const registered = await registerUploadedMediaInTree(
+        bucket,
+        prefix,
+        filename,
+        rawTitle,
+        putRes.size,
+      );
+      return jsonResponse(registered, 201, {
+        ETag: registered.etag,
+        'X-Tree-Etag': registered.etag,
+      });
+    }
+
+    // Chunked multipart upload endpoints for large videos (> 80 MB)
+    if (pathname === '/api/media/upload/init' && request.method === 'POST') {
+      const rawName = url.searchParams.get('filename') || `upload-${Date.now()}.bin`;
+      const rawTitle = url.searchParams.get('title') || '';
+      const contentType = url.searchParams.get('contentType') || getMimeType(rawName);
+      const { filename, stem } = await allocateUniqueFilename(bucket, prefix, rawName);
+      const key = `${prefix}media/${filename}`;
+      const upload = await bucket.createMultipartUpload(key, {
+        httpMetadata: { contentType },
+      });
+      return jsonResponse({
+        uploadId: upload.uploadId,
+        key,
+        filename,
+        title: rawTitle || stem,
+      });
+    }
+
+    if (pathname === '/api/media/upload/part' && request.method === 'PUT') {
+      const uploadId = url.searchParams.get('uploadId') || '';
+      const key = url.searchParams.get('key') || '';
+      const partNumber = Number(url.searchParams.get('partNumber'));
+      if (!uploadId || !key.startsWith(`${prefix}media/`) || !Number.isInteger(partNumber) || partNumber < 1) {
+        return jsonResponse({ error: 'Invalid multipart parameters' }, 400);
+      }
+      if (!request.body) {
+        return jsonResponse({ error: 'Empty part body' }, 400);
+      }
+      const upload = bucket.resumeMultipartUpload(key, uploadId);
+      const uploadedPart = await upload.uploadPart(partNumber, request.body);
+      return jsonResponse({ partNumber: uploadedPart.partNumber, etag: uploadedPart.etag });
+    }
+
+    if (pathname === '/api/media/upload/complete' && request.method === 'POST') {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse({ error: 'Invalid JSON' }, 400);
+      }
+      const { uploadId, key, filename, title, parts } = body || {};
+      if (!uploadId || !key || !key.startsWith(`${prefix}media/`) || !filename || !Array.isArray(parts)) {
+        return jsonResponse({ error: 'Invalid multipart completion payload' }, 400);
+      }
+      const upload = bucket.resumeMultipartUpload(key, uploadId);
+      const completed = await upload.complete(parts);
+      const head = await bucket.head(key);
+      const sizeBytes = head ? head.size : completed.size || 0;
+      const registered = await registerUploadedMediaInTree(
+        bucket,
+        prefix,
+        filename,
+        title || '',
+        sizeBytes,
+      );
+      return jsonResponse(registered, 201, {
+        ETag: registered.etag,
+        'X-Tree-Etag': registered.etag,
+      });
+    }
+
+    if (pathname === '/api/media/upload/abort' && request.method === 'POST') {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse({ error: 'Invalid JSON' }, 400);
+      }
+      const { uploadId, key } = body || {};
+      if (uploadId && key && key.startsWith(`${prefix}media/`)) {
+        try {
+          const upload = bucket.resumeMultipartUpload(key, uploadId);
+          await upload.abort();
+        } catch {
+          // Ignore abort failures
+        }
+      }
+      return jsonResponse({ ok: true });
+    }
+
+    // GET /api/media/document?file=<filename>
+    if (pathname === '/api/media/document' && request.method === 'GET') {
+      const fileParam = url.searchParams.get('file') || '';
+      const rel = fileParam.replace(/^\.\/media\//, '').replace(/^media\//, '');
+      if (!isSafeRelativeMediaPath(rel)) {
+        return jsonResponse({ error: 'Invalid file parameter' }, 400);
+      }
+      const obj = await bucket.get(`${prefix}media/${rel}`);
+      if (!obj) return jsonResponse({ error: 'Document not found' }, 404);
+      const html = await obj.text();
+      return jsonResponse({ file: rel, html });
+    }
+
+    // GET /api/media/cached/:mediaId
+    if (pathname.startsWith('/api/media/cached/') && (request.method === 'GET' || request.method === 'HEAD')) {
+      const mediaId = decodeURIComponent(pathname.slice('/api/media/cached/'.length));
+      const treeObj = await bucket.get(`${prefix}tree.json`);
+      if (!treeObj) return new Response('Not found', { status: 404 });
+      const tree = JSON.parse(await treeObj.text());
+      const item = tree.media?.[mediaId];
+      if (!item) return new Response('Media not found', { status: 404 });
+
+      if (!item.remoteUrl) {
+        const rel = String(item.file || '').replace(/^\.\/media\//, '');
+        if (!isSafeRelativeMediaPath(rel)) return new Response('Forbidden', { status: 403 });
+        return serveR2File(bucket, `${prefix}media/${rel}`, request, 'private, no-cache');
+      }
+
+      const ext = String(item.format || 'jpg')
+        .replace(/[^a-z0-9]/gi, '')
+        .toLowerCase() || 'jpg';
+      const cacheKey = `${prefix}cached/${mediaId}.${ext}`;
+      const cachedHead = await bucket.head(cacheKey);
+      if (cachedHead) {
+        return serveR2File(bucket, cacheKey, request, 'private, max-age=86400');
+      }
+
+      const upstream = await fetch(item.remoteUrl, {
+        headers: { 'User-Agent': 'FamilyTreeApp/1.0' },
+        redirect: 'follow',
+      });
+      if (!upstream.ok) {
+        return new Response(`Failed to fetch upstream media (HTTP ${upstream.status})`, { status: 502 });
+      }
+      const buf = await upstream.arrayBuffer();
+      const contentType = getMimeType(`.${ext}`);
+      await bucket.put(cacheKey, buf, { httpMetadata: { contentType } });
+      return new Response(buf, {
+        status: 200,
+        headers: {
+          'Content-Type': contentType,
+          'Cache-Control': 'private, max-age=86400',
+        },
+      });
+    }
+
+    // GET /api/export/gedcom
+    if (pathname === '/api/export/gedcom' && request.method === 'GET') {
+      const obj = await bucket.get(`${prefix}tree.json`);
+      if (!obj) return jsonResponse({ error: 'tree.json not found' }, 404);
+      const tree = JSON.parse(await obj.text());
+      const gedcom = serializeGedcom(tree);
+      const fileName = (tree.meta?.sourceFile || 'family-tree.ged').replace(/[^A-Za-z0-9._-]/g, '_');
+      return new Response(gedcom, {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'Content-Disposition': `attachment; filename="${fileName}"`,
+        },
+      });
+    }
+
+    // GET /api/export/gedcom-zip (?includeVideos=1 default, or 0)
+    if (pathname === '/api/export/gedcom-zip' && request.method === 'GET') {
+      const obj = await bucket.get(`${prefix}tree.json`);
+      if (!obj) return jsonResponse({ error: 'tree.json not found' }, 404);
+      const tree = JSON.parse(await obj.text());
+      const includeVideos = url.searchParams.get('includeVideos') !== '0';
+      const gedFileName = (tree.meta?.sourceFile || 'family-tree.ged').replace(/[^A-Za-z0-9._-]/g, '_');
+      const stem = gedFileName.replace(/\.ged$/i, '') || 'family-tree';
+      const zipName = includeVideos ? `${stem}-with-media.zip` : `${stem}-with-photos.zip`;
+
+      const gedcomBytes = new TextEncoder().encode(serializeGedcom(tree, 'media/'));
+      const entries = [
+        {
+          name: gedFileName,
+          async *readChunks() {
+            yield gedcomBytes;
+          },
+        },
+      ];
+
+      const seenNames = new Set([gedFileName.toLowerCase()]);
+      for (const item of Object.values(tree.media || {})) {
+        const ext = String(item.format || '').replace(/[^a-z0-9]/gi, '').toLowerCase();
+        if (!includeVideos && (item.type === 'VIDEO' || VIDEO_EXTS.has(ext))) continue;
+
+        const rel = String(item.file || '').replace(/^\.\/media\//, '').replace(/^media\//, '');
+        if (!isSafeRelativeMediaPath(rel)) continue;
+
+        const r2Key = item.remoteUrl
+          ? `${prefix}cached/${item.id}.${ext || 'jpg'}`
+          : `${prefix}media/${rel}`;
+
+        const entryName = `media/${rel}`;
+        if (seenNames.has(entryName.toLowerCase())) continue;
+
+        const head = await bucket.head(r2Key);
+        if (!head) continue;
+        seenNames.add(entryName.toLowerCase());
+
+        entries.push({
+          name: entryName,
+          mtime: head.uploaded ? new Date(head.uploaded) : new Date(),
+          async *readChunks() {
+            const mediaObj = await bucket.get(r2Key);
+            if (!mediaObj || !mediaObj.body) return;
+            const reader = mediaObj.body.getReader();
+            try {
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                if (value) yield value;
+              }
+            } finally {
+              reader.releaseLock();
+            }
+          },
+        });
+      }
+
+      const stream = asyncIterableToWebStream(generateWorkerZip(entries));
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/zip',
+          'Cache-Control': 'no-store',
+          'Content-Disposition': `attachment; filename="${zipName}"`,
+        },
+      });
+    }
+
+    // GET / HEAD /media/*
+    if (pathname.startsWith('/media/') && (request.method === 'GET' || request.method === 'HEAD')) {
+      const rel = decodeURIComponent(pathname.slice('/media/'.length));
+      if (!isSafeRelativeMediaPath(rel)) {
+        return new Response('Forbidden', { status: 403 });
+      }
+      return serveR2File(bucket, `${prefix}media/${rel}`, request, 'private, no-cache');
+    }
+
+    return new Response('Not found', { status: 404 });
+  },
+};

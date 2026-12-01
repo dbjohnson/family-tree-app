@@ -1,0 +1,44 @@
+# Family Tree App
+
+Shared web application, GEDCOM 5.5.1 engine, local dev/API server, and Cloudflare R2 + Workers publishing pipeline used by standalone family archive repositories (such as `johnson-family-tree` and `orlandi-family-tree`).
+
+## Architecture
+
+This repository contains only reusable code and base map geometry (US states and Europe GeoJSON). All family data, seed GEDCOM files, media, historical narratives, document plates, inset maps, migration hubs, documentaries, and Cloudflare credentials live in each family's separate archive repository.
+
+Each family archive points at this repository by setting `FAMILY_DIR` to its own directory.
+
+## Expected family archive layout
+
+```text
+<surname>-family-tree/
+├── family.config.json            # Title, slug, R2 bucket/worker, historyTracks
+├── package.json                  # Thin scripts delegating to ../family-tree-app
+├── .env                          # Family-specific Cloudflare token & password (gitignored)
+├── seeds/                        # Immutable original .ged seed files + provenance README.md
+├── data/                         # Active unpacked JSON tree (meta, people, families, sources, media)
+├── media/                        # Family photos, archival scans, videos
+├── history/                      # Declarative JSON + Markdown content
+│   ├── paternal/                 # Optional per-line track (narrative.md, documents.json, inset-maps.json, migration.json)
+│   ├── maternal/                 # Optional per-line track
+│   └── wiki-links.json           # Family-specific Wikipedia hover summaries & auto-link rules
+├── video/                        # Optional documentary pipelines
+└── exports/                      # Gitignored generated .ged exports
+```
+
+## Development commands
+
+Run inside this repo:
+
+```bash
+pnpm install
+pnpm typecheck
+pnpm test
+```
+
+Run against a specific family archive (or use the wrapper scripts inside that archive repo):
+
+```bash
+FAMILY_DIR=../johnson-family-tree pnpm dev
+FAMILY_DIR=../orlandi-family-tree pnpm dev
+```
