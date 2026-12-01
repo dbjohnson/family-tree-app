@@ -183,8 +183,18 @@
 .dark .bg-\[\#FCF9F3\] { background-color: #1f2622; }
 .dark .bg-white { background-color: #222925; }
 .dark .bg-white\/95 { background-color: rgba(28, 34, 31, 0.95); }
+.dark .bg-white\/90 { background-color: rgba(34, 41, 37, 0.92); }
+.dark .bg-white\/80 { background-color: rgba(34, 41, 37, 0.85); }
 .dark .bg-\[\#FFFDF9\]\/95 { background-color: rgba(28, 34, 31, 0.95); }
+.dark .bg-\[\#FFFDF9\]\/92,
+.dark .bg-\[\#FFFDF9\]\/90 { background-color: rgba(28, 34, 31, 0.92); }
 .dark .bg-\[\#FFFDF9\]\/80 { background-color: rgba(28, 34, 31, 0.85); }
+.dark .bg-\[\#FAF8F4\] { background-color: #1b211e; }
+.dark .bg-\[\#FAF6EE\]\/60 { background-color: rgba(25, 31, 28, 0.65); }
+.dark .bg-\[\#FAF6EE\]\/50 { background-color: rgba(25, 31, 28, 0.55); }
+.dark .bg-\[\#F6FAF7\] { background-color: #1a241f; }
+.dark .bg-\[\#EAF2ED\] { background-color: #20362b; }
+.dark .bg-\[\#F2ECE0\] { background-color: #222a26; }
 .dark .bg-\[\#F3EEE4\] { background-color: #242c28; }
 .dark .bg-\[\#EFE9DC\],
 .dark .bg-\[\#EFEAE0\] { background-color: #262f2a; }
@@ -235,14 +245,20 @@
 .dark .border-\[\#E8DEC9\]\/80,
 .dark .border-\[\#E8E1D5\],
 .dark .border-\[\#EAE2D4\],
-.dark .border-\[\#EFE8DC\] { border-color: #2b342f; }
+.dark .border-\[\#EFE8DC\],
+.dark .border-\[\#EFE9DC\] { border-color: #2b342f; }
+
+.dark .border-\[\#DCE5DF\],
+.dark .border-\[\#DFE7E2\] { border-color: #2c3e35; }
 
 .dark .border-\[\#DDD5C7\],
 .dark .border-\[\#DED6C8\],
 .dark .border-\[\#DFD7C8\],
+.dark .border-\[\#D9D2C5\],
 .dark .border-\[\#D9D0C1\],
 .dark .border-\[\#D8D0C2\],
-.dark .border-\[\#D4CBB9\] { border-color: #35413b; }
+.dark .border-\[\#D4CBB9\],
+.dark .border-\[\#CFC6B6\] { border-color: #35413b; }
 
 .dark .border-\[\#C7BEB0\],
 .dark .border-\[\#C9C1B2\],
@@ -292,6 +308,7 @@
 .dark .text-\[\#727A74\],
 .dark .text-\[\#756F65\],
 .dark .text-\[\#7A827C\],
+.dark .text-\[\#7A847D\],
 .dark .text-\[\#7B837D\],
 .dark .text-\[\#7C847E\],
 .dark .text-\[\#7D847E\],
@@ -303,7 +320,8 @@
 .dark .text-\[\#2C5B46\] { color: #6fc29a; }
 .dark .hover\:text-\[\#1E2420\]:hover { color: #f5f3ec; }
 .dark .hover\:text-\[\#2C5B46\]:hover,
-.dark .hover\:text-\[\#1D4030\]:hover { color: #96e0bc; }
+.dark .hover\:text-\[\#1D4030\]:hover,
+.dark .group:hover .group-hover\:text-\[\#2C5B46\] { color: #96e0bc; }
 .dark .text-\[\#7A543E\],
 .dark .text-\[\#8B532B\],
 .dark .text-\[\#8C4D2D\],
