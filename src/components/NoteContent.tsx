@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { BookOpen, Calendar, ExternalLink, FileText, Globe, List, MapPin } from 'lucide-react';
+import { BookOpen, Calendar, ExternalLink, FileText, Film, Globe, List, MapPin } from 'lucide-react';
 import type { FamilyTreeData, MediaItem, Person } from '../types/familyTree.ts';
-import { formatLifespan, formatShortPlace } from '../lib/dates.ts';
+import { formatLifespan, formatShortPlace, isVideoMedia } from '../lib/dates.ts';
 import { getNoteBody, parseNoteBlocks, type InlineToken } from '../lib/noteFormat.ts';
 import {
   buildGrandparentalLineIndex,
@@ -411,8 +411,9 @@ function renderTokens(
         if (tok.url.startsWith('media:')) {
           const mediaId = tok.url.slice('media:'.length);
           const targetMedia = opts.mediaById?.[mediaId];
+          const isVideo = Boolean(targetMedia && isVideoMedia(targetMedia));
           const title = targetMedia
-            ? `View archive record: ${targetMedia.title || targetMedia.filename}`
+            ? `${isVideo ? 'Play video' : 'View archive record'}: ${targetMedia.title || targetMedia.filename}`
             : `View record: ${tok.label}`;
           if (opts.onOpenMediaById) {
             return (
@@ -424,11 +425,17 @@ function renderTokens(
                   e.stopPropagation();
                   opts.onOpenMediaById?.(mediaId);
                 }}
-                className={`inline-flex cursor-pointer items-baseline gap-1 text-left text-[#8B532B] underline decoration-[#8B532B]/40 underline-offset-2 transition hover:text-[#6B3D1B] hover:decoration-[#8B532B] ${
-                  tok.bold ? 'font-semibold' : 'font-medium'
-                }`}
+                className={`inline-flex cursor-pointer items-baseline gap-1 text-left ${
+                  isVideo
+                    ? 'text-[#2C5B46] underline decoration-[#2C5B46]/45 underline-offset-2 transition hover:text-[#1F4232] hover:decoration-[#2C5B46]'
+                    : 'text-[#8B532B] underline decoration-[#8B532B]/40 underline-offset-2 transition hover:text-[#6B3D1B] hover:decoration-[#8B532B]'
+                } ${tok.bold ? 'font-semibold' : 'font-medium'}`}
               >
-                <FileText className="inline h-3 w-3 shrink-0 translate-y-[1.5px]" />
+                {isVideo ? (
+                  <Film className="inline h-3 w-3 shrink-0 translate-y-[1.5px]" />
+                ) : (
+                  <FileText className="inline h-3 w-3 shrink-0 translate-y-[1.5px]" />
+                )}
                 <span>{tok.label}</span>
               </button>
             );

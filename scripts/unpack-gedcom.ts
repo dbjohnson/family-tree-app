@@ -65,6 +65,9 @@ const tree = unpackGedcom(gedText, {
 if (config.title) {
   tree.meta.title = config.title;
 }
+if (config.defaultRootPersonId && tree.people[config.defaultRootPersonId]) {
+  tree.meta.rootPersonId = config.defaultRootPersonId;
+}
 
 fs.mkdirSync(dataDir, { recursive: true });
 

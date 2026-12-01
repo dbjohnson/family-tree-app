@@ -917,6 +917,29 @@ function isSafeHttpUrl(url?: string): url is string {
   }
 }
 
+function isPrivateOrPhotoLibraryLink(url: string, label?: string): boolean {
+  if (label && /^family photo library\b/i.test(label.trim())) {
+    return true;
+  }
+  try {
+    const host = new URL(url.trim()).hostname.toLowerCase();
+    if (
+      host.endsWith('.ts.net') ||
+      host.endsWith('.local') ||
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+    ) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 export function getPersonResearchLinks(
   data: FamilyTreeData,
   personId: string,
@@ -928,6 +951,7 @@ export function getPersonResearchLinks(
 
   const addLink = (rawUrl: string | undefined, rawLabel: string | undefined, context: string) => {
     if (!isSafeHttpUrl(rawUrl)) return;
+    if (isPrivateOrPhotoLibraryLink(rawUrl, rawLabel)) return;
     const url = rawUrl.trim();
     const key = url.replace(/\/+$/, '');
     const provider = getLinkProvider(url);

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { buildFaviconSvg } from './src/lib/favicon.ts';
 import { loadFamilyContentFromDisk } from './src/server/familyContentLoader.ts';
 import { createTreeMiddleware } from './src/server/treeApi.ts';
 
@@ -17,26 +18,18 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
-function buildFaviconSvg(title: string, palette: string): { svg: string; letter: string } {
-  const match = (title || '').match(/[A-Za-z0-9]/);
-  const letter = (match ? match[0] : 'F').toUpperCase();
-  const isIndigo = palette === 'indigo';
-  const fill = isIndigo ? '#1A3B7C' : '#2C5B46';
-  const textFill = isIndigo ? '#EEF4FF' : '#FAF6EE';
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="${fill}" />
-  <text
-    x="32"
-    y="47"
-    text-anchor="middle"
-    font-family="Georgia, 'Times New Roman', serif"
-    font-size="44"
-    font-weight="700"
-    fill="${textFill}"
-  >${escapeHtml(letter)}</text>
-</svg>
-`;
-  return { svg, letter };
+function renderFamilyFavicon(familyDir: string): { svg: string; letter: string; palette: string; title: string } {
+  const bundle = loadFamilyContentFromDisk(familyDir);
+  const title = bundle.config.title || 'Family Tree';
+  const palette = bundle.config.theme || 'forest';
+  const { svg, letter } = buildFaviconSvg({
+    title,
+    slug: bundle.config.slug,
+    faviconLetter: bundle.config.faviconLetter,
+    envLetter: process.env.FAVICON_LETTER || process.env.VITE_FAVICON_LETTER,
+    palette,
+  });
+  return { svg, letter, palette, title };
 }
 
 function familyContentPlugin(familyDir: string): Plugin {
@@ -54,9 +47,7 @@ function familyContentPlugin(familyDir: string): Plugin {
       return null;
     },
     transformIndexHtml(html) {
-      const bundle = loadFamilyContentFromDisk(familyDir);
-      const palette = bundle.config.theme || 'forest';
-      const { letter } = buildFaviconSvg(bundle.config.title || 'Family Tree', palette);
+      const { letter, palette, title } = renderFamilyFavicon(familyDir);
       const faviconHref =
         process.env.VITE_STATIC_EXPORT === '1'
           ? `./favicon.svg?p=${encodeURIComponent(`${palette}-${letter}`)}`
@@ -66,13 +57,11 @@ function familyContentPlugin(familyDir: string): Plugin {
         .replace(/href="\/favicon\.svg"/i, `href="${faviconHref}"`)
         .replace(
           /<title>[^<]*<\/title>/i,
-          `<title>${escapeHtml(bundle.config.title || 'Family Tree')}</title>`,
+          `<title>${escapeHtml(title)}</title>`,
         );
     },
     generateBundle() {
-      const bundle = loadFamilyContentFromDisk(familyDir);
-      const palette = bundle.config.theme || 'forest';
-      const { svg } = buildFaviconSvg(bundle.config.title || 'Family Tree', palette);
+      const { svg } = renderFamilyFavicon(familyDir);
       this.emitFile({
         type: 'asset',
         fileName: 'favicon.svg',
@@ -83,9 +72,7 @@ function familyContentPlugin(familyDir: string): Plugin {
       server.middlewares.use((req, res, next) => {
         const pathname = new URL(req.url || '/', 'http://localhost').pathname;
         if (pathname === '/favicon.svg') {
-          const bundle = loadFamilyContentFromDisk(familyDir);
-          const palette = bundle.config.theme || 'forest';
-          const { svg } = buildFaviconSvg(bundle.config.title || 'Family Tree', palette);
+          const { svg } = renderFamilyFavicon(familyDir);
           res.statusCode = 200;
           res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
           res.setHeader('Cache-Control', 'no-store');

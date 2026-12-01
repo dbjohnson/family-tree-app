@@ -1,14 +1,25 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { FileText, Film, Image as ImageIcon, Play, Search, Tag, Upload, Users } from 'lucide-react';
+import { FileText, Film, Image as ImageIcon, Play, Search, Tag, Upload, Users, X } from 'lucide-react';
 import type { FamilyTreeData, MediaItem } from '../types/familyTree.ts';
 import { formatBytes, getMediaAssetUrl, isDocumentMedia, isVideoMedia } from '../lib/dates.ts';
+import {
+  extractDroppedFiles,
+  formatUploadBatchError,
+  formatUploadButtonLabel,
+  hasDraggedFiles,
+  type MediaUploadBatchResult,
+  type MediaUploadProgress,
+} from '../lib/mediaUpload.ts';
 import { getMediaBacklinks } from '../lib/treeOps.ts';
 import type { LightboxMediaEntry } from './MediaLightbox.tsx';
 
 interface MediaGalleryProps {
   data: FamilyTreeData;
   onOpenMedia: (item: MediaItem, gallery?: LightboxMediaEntry[]) => void;
-  onUploadStandaloneMedia?: (file: File) => Promise<void>;
+  onUploadStandaloneMedia?: (
+    files: File[],
+    onProgress?: (progress: MediaUploadProgress) => void,
+  ) => Promise<MediaUploadBatchResult>;
 }
 
 export const MediaGallery: React.FC<MediaGalleryProps> = ({
@@ -19,6 +30,10 @@ export const MediaGallery: React.FC<MediaGalleryProps> = ({
   const [search, setSearch] = useState('');
   const [kind, setKind] = useState<'all' | 'photos' | 'videos' | 'documents'>('all');
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<MediaUploadProgress | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const dragDepthRef = useRef(0);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const backlinks = useMemo(() => getMediaBacklinks(data), [data]);
@@ -48,16 +63,59 @@ export const MediaGallery: React.FC<MediaGalleryProps> = ({
   const totalVideos = allValues.filter((m) => isVideoMedia(m)).length;
   const totalPhotos = allValues.length - totalDocs - totalVideos;
 
-  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !onUploadStandaloneMedia) return;
+  const startUpload = async (files: File[]) => {
+    if (files.length === 0 || !onUploadStandaloneMedia || uploading) return;
     setUploading(true);
+    setUploadError(null);
+    setUploadProgress({ completed: 0, total: files.length, currentFile: files[0].name });
     try {
-      await onUploadStandaloneMedia(file);
+      const result = await onUploadStandaloneMedia(files, setUploadProgress);
+      const errMsg = formatUploadBatchError(result);
+      if (errMsg) setUploadError(errMsg);
+    } catch (err) {
+      setUploadError(err instanceof Error && err.message ? err.message : 'Upload failed');
     } finally {
       setUploading(false);
-      e.target.value = '';
+      setUploadProgress(null);
     }
+  };
+
+  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    await startUpload(files);
+  };
+
+  const handleDragEnter = (e: React.DragEvent) => {
+    if (!onUploadStandaloneMedia || uploading || !hasDraggedFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    dragDepthRef.current += 1;
+    setIsDragOver(true);
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    if (!onUploadStandaloneMedia || uploading || !hasDraggedFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  };
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    if (!onUploadStandaloneMedia || !isDragOver) return;
+    e.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDragOver(false);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    if (!onUploadStandaloneMedia || !hasDraggedFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    dragDepthRef.current = 0;
+    setIsDragOver(false);
+    if (uploading) return;
+    const files = extractDroppedFiles(e.dataTransfer);
+    void startUpload(files);
   };
 
   const imageGallery: LightboxMediaEntry[] = useMemo(
@@ -69,7 +127,22 @@ export const MediaGallery: React.FC<MediaGalleryProps> = ({
   );
 
   return (
-    <div className="flex h-full flex-col bg-[#F6F2EA]">
+    <div
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+      className="relative flex h-full flex-col bg-[#F6F2EA]"
+    >
+      {isDragOver && (
+        <div className="pointer-events-none absolute inset-3 z-20 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#2C5B46] bg-[#FAF6EE]/90 text-[#2C5B46] backdrop-blur-xs">
+          <Upload className="mb-2 h-8 w-8" />
+          <div className="font-display text-lg font-semibold">Drop files to upload</div>
+          <p className="mt-1 text-xs text-[#5A635D]">
+            Photos, videos, and documents will be added to the Media Archive
+          </p>
+        </div>
+      )}
       <div className="border-b border-[#E2DACB] bg-[#FAF6EE] px-6 py-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -83,6 +156,7 @@ export const MediaGallery: React.FC<MediaGalleryProps> = ({
               <input
                 ref={fileRef}
                 type="file"
+                multiple
                 accept="image/*,video/*,.htm,.html,.pdf,.txt"
                 onChange={handleUpload}
                 className="hidden"
@@ -91,14 +165,29 @@ export const MediaGallery: React.FC<MediaGalleryProps> = ({
                 type="button"
                 disabled={uploading}
                 onClick={() => fileRef.current?.click()}
+                title="Upload one or more photos, videos, or documents"
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#2C5B46] px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#224837] disabled:opacity-50"
               >
                 <Upload className="h-4 w-4" />
-                {uploading ? 'Uploading...' : 'Upload'}
+                {formatUploadButtonLabel(uploading, uploadProgress)}
               </button>
             </div>
           )}
         </div>
+
+        {uploadError && (
+          <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+            <span>{uploadError}</span>
+            <button
+              type="button"
+              onClick={() => setUploadError(null)}
+              aria-label="Dismiss upload error"
+              className="rounded p-0.5 text-red-600 hover:bg-red-100"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
 
         <div className="mt-3 flex flex-wrap items-center gap-2.5">
           <div className="flex min-w-[240px] flex-1 items-center gap-2 rounded-lg border border-[#D8D0C2] bg-white px-3 py-1.5">

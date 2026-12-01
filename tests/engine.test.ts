@@ -14,6 +14,7 @@ import {
   resetActiveFamilyContent,
   setActiveFamilyContent,
 } from '../src/lib/familyContent.ts';
+import { buildFaviconSvg, resolveFaviconLetter } from '../src/lib/favicon.ts';
 import { packGedcom, unpackGedcom } from '../src/lib/gedcom.ts';
 import {
   getHistoryDocumentPlates,
@@ -31,6 +32,12 @@ import {
   resolveRawPlace,
   US_STATES_GEO,
 } from '../src/lib/migration.ts';
+import {
+  formatUploadBatchError,
+  formatUploadButtonLabel,
+  runMediaUploadBatch,
+  type MediaUploadProgress,
+} from '../src/lib/mediaUpload.ts';
 import { cleanupTreeData, normalizePlace } from '../src/lib/normalize.ts';
 import { parseNoteBlocks } from '../src/lib/noteFormat.ts';
 import { resolvePersonFromParam } from '../src/lib/personLinks.ts';
@@ -44,9 +51,19 @@ import {
   addChildToFamily,
   addParentToPerson,
   createPerson,
+  getPersonResearchLinks,
   updatePerson,
 } from '../src/lib/treeOps.ts';
 import { mergeTrees } from '../src/lib/treeSync.ts';
+import {
+  buildUiStateUrl,
+  DEFAULT_ANCESTOR_DEPTH,
+  DEFAULT_DESCENDANT_DEPTH,
+  DEFAULT_VIEW_MODE,
+  getDefaultDescendantDepth,
+  getDefaultRootPersonId,
+  parseUiStateFromSearch,
+} from '../src/lib/urlState.ts';
 import {
   getLocalWikiFallback,
   linkWikipediaTopicsInMarkdown,
@@ -513,4 +530,279 @@ test('FAMILY_THEME env var overrides default palette and normalizes aliases', ()
     else process.env.FAMILY_THEME = prevTheme;
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('FamilyConfig defaultRootPersonId and defaultDescendantDepth (including 0) wire through urlState cleanly', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-defaults-'));
+  try {
+    const tree = makeSyntheticTree();
+
+    // Unconfigured fallback matches Johnson defaults (desc = 2, root = meta.rootPersonId)
+    resetActiveFamilyContent();
+    assert.equal(getDefaultDescendantDepth(), DEFAULT_DESCENDANT_DEPTH);
+    assert.equal(getDefaultRootPersonId(tree), 'I1');
+    assert.equal(parseUiStateFromSearch(tree, '').descendantDepth, DEFAULT_DESCENDANT_DEPTH);
+
+    // Configured with defaultDescendantDepth: 0 and defaultRootPersonId: 'I2'
+    fs.writeFileSync(
+      path.join(tmpDir, 'family.config.json'),
+      JSON.stringify({
+        slug: 'orlandi-family-tree',
+        title: 'Orlandi Family Tree',
+        defaultRootPersonId: 'I2',
+        defaultDescendantDepth: 0,
+      }),
+    );
+    const bundle = loadFamilyContentFromDisk(tmpDir);
+    assert.equal(bundle.config.defaultRootPersonId, 'I2');
+    assert.equal(bundle.config.defaultDescendantDepth, 0);
+
+    setActiveFamilyContent(bundle);
+    assert.equal(getDefaultDescendantDepth(), 0);
+    assert.equal(getDefaultRootPersonId(tree), 'I2');
+
+    // Empty search string defaults to desc = 0; explicit ?desc=1 overrides cleanly
+    assert.equal(parseUiStateFromSearch(tree, '').descendantDepth, 0);
+    assert.equal(parseUiStateFromSearch(tree, '?desc=1').descendantDepth, 1);
+
+    // buildUiStateUrl omits ?desc= when at configured default (0), includes ?desc=2 when toggled
+    const cleanUrl = buildUiStateUrl(
+      tree,
+      {
+        section: 'tree',
+        rootPersonId: 'I2',
+        focusPersonId: 'I2',
+        selectedPersonId: null,
+        drawerTab: 'overview',
+        viewMode: DEFAULT_VIEW_MODE,
+        ancestorDepth: DEFAULT_ANCESTOR_DEPTH,
+        descendantDepth: 0,
+        viewport: { zoom: 'fit' },
+      },
+      'http://localhost:5175/',
+      { defaultRootPersonId: 'I2' },
+    );
+    assert.equal(cleanUrl, 'http://localhost:5175/');
+
+    const toggledUrl = buildUiStateUrl(
+      tree,
+      {
+        section: 'tree',
+        rootPersonId: 'I2',
+        focusPersonId: 'I2',
+        selectedPersonId: null,
+        drawerTab: 'overview',
+        viewMode: DEFAULT_VIEW_MODE,
+        ancestorDepth: DEFAULT_ANCESTOR_DEPTH,
+        descendantDepth: 2,
+        viewport: { zoom: 'fit' },
+      },
+      'http://localhost:5175/',
+      { defaultRootPersonId: 'I2' },
+    );
+    assert.equal(toggledUrl, 'http://localhost:5175/?desc=2');
+
+    // Invalid configured defaultRootPersonId falls back safely to meta.rootPersonId
+    setActiveFamilyContent({
+      ...bundle,
+      config: { ...bundle.config, defaultRootPersonId: 'I9999' },
+    });
+    assert.equal(getDefaultRootPersonId(tree), 'I1');
+  } finally {
+    resetActiveFamilyContent();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('dynamic favicon resolves family initial, strips leading "The ", and honors config and FAVICON_LETTER env overrides', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-favicon-'));
+  const prevFavicon = process.env.FAVICON_LETTER;
+  try {
+    delete process.env.FAVICON_LETTER;
+
+    assert.equal(resolveFaviconLetter({ title: 'Orlandi Family Tree' }), 'O');
+    assert.equal(resolveFaviconLetter({ title: 'The Orlandi Family Tree' }), 'O');
+    assert.equal(resolveFaviconLetter({ title: 'Johnson Family Tree' }), 'J');
+    assert.equal(resolveFaviconLetter({ title: '---', slug: 'orlandi-family-tree' }), 'O');
+    assert.equal(resolveFaviconLetter({ title: '---', slug: '---' }), 'F');
+    assert.equal(
+      resolveFaviconLetter({ title: 'Orlandi Family Tree', faviconLetter: 'r' }),
+      'R',
+    );
+    assert.equal(
+      resolveFaviconLetter({ title: 'Orlandi Family Tree', faviconLetter: 'r', envLetter: ' z ' }),
+      'Z',
+    );
+
+    const { svg, letter } = buildFaviconSvg({ title: 'The Orlandi Family Tree', palette: 'indigo' });
+    assert.equal(letter, 'O');
+    assert.match(svg, /fill="#1A3B7C"/);
+    assert.match(svg, />O<\/text>/);
+
+    fs.writeFileSync(
+      path.join(tmpDir, 'family.config.json'),
+      JSON.stringify({ slug: 'orlandi-family-tree', title: 'Orlandi Family Tree', faviconLetter: 'r' }),
+    );
+    assert.equal(loadFamilyContentFromDisk(tmpDir).config.faviconLetter, 'R');
+
+    process.env.FAVICON_LETTER = 'd';
+    assert.equal(loadFamilyContentFromDisk(tmpDir).config.faviconLetter, 'D');
+  } finally {
+    if (prevFavicon === undefined) delete process.env.FAVICON_LETTER;
+    else process.env.FAVICON_LETTER = prevFavicon;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('runMediaUploadBatch uploads files sequentially, reports progress, handles partial failures, and halts on auth errors', async () => {
+  const tree = makeSyntheticTree();
+  const f1 = new File(['aaa'], 'one.jpg', { type: 'image/jpeg' });
+  const f2 = new File(['bbb'], 'two.jpg', { type: 'image/jpeg' });
+  const f3 = new File(['ccc'], 'three.jpg', { type: 'image/jpeg' });
+
+  const progressEvents: MediaUploadProgress[] = [];
+  const uploadedIds: string[] = [];
+  let seq = 0;
+
+  const partial = await runMediaUploadBatch(
+    [f1, f2, f3],
+    async (file) => {
+      if (file.name === 'two.jpg') throw new Error('Corrupt file');
+      seq += 1;
+      return {
+        item: {
+          id: `M${seq}`,
+          file: `./media/${file.name}`,
+          filename: file.name,
+          format: 'jpg',
+          type: 'PHOTO',
+          title: file.name.replace(/\.jpg$/, ''),
+          sizeBytes: file.size,
+        },
+        meta: {
+          ...tree.meta,
+          stats: { ...tree.meta.stats, mediaCount: seq },
+        },
+        etag: `"etag-${seq}"`,
+      };
+    },
+    {
+      onProgress: (p) => progressEvents.push(p),
+      onFileUploaded: (res) => uploadedIds.push(res.item.id),
+    },
+  );
+
+  assert.deepEqual(
+    partial.uploaded.map((m) => m.filename),
+    ['one.jpg', 'three.jpg'],
+  );
+  assert.deepEqual(uploadedIds, ['M1', 'M2']);
+  assert.equal(partial.latestEtag, '"etag-2"');
+  assert.equal(partial.latestMeta?.stats.mediaCount, 2);
+  assert.deepEqual(partial.failed, [{ filename: 'two.jpg', error: 'Corrupt file' }]);
+  assert.equal(formatUploadBatchError(partial), 'Failed to upload two.jpg: Corrupt file');
+  assert.equal(progressEvents.length, 4);
+  assert.deepEqual(progressEvents[0], { completed: 0, total: 3, currentFile: 'one.jpg' });
+  assert.deepEqual(progressEvents[3], { completed: 3, total: 3, currentFile: '' });
+
+  assert.equal(formatUploadButtonLabel(false, null), 'Upload');
+  assert.equal(formatUploadButtonLabel(true, { completed: 0, total: 1, currentFile: 'a.jpg' }), 'Uploading...');
+  assert.equal(formatUploadButtonLabel(true, { completed: 1, total: 4, currentFile: 'b.jpg' }), 'Uploading 2/4...');
+
+  class AuthErr extends Error {}
+  const attempted: string[] = [];
+  const authStop = await runMediaUploadBatch(
+    [f1, f2, f3],
+    async (file) => {
+      attempted.push(file.name);
+      throw new AuthErr('Authentication required');
+    },
+    { isUnauthorizedError: (err) => err instanceof AuthErr },
+  );
+  assert.equal(authStop.unauthorized, true);
+  assert.deepEqual(attempted, ['one.jpg']);
+});
+
+test('POST /api/media/upload handles multiple concurrent uploads and duplicate filenames without colliding', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-multi-upload-'));
+  try {
+    const tree = makeSyntheticTree();
+    saveTreeToDisk(tmpDir, tree);
+    const mw = createTreeMiddleware(tmpDir);
+    const server = http.createServer((req, res) => {
+      void mw(req, res, () => {
+        res.statusCode = 404;
+        res.end('not found');
+      });
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    assert.ok(addr && typeof addr === 'object');
+    try {
+      const uploads = [
+        { filename: 'reunion.jpg', body: 'photo-1' },
+        { filename: 'reunion.jpg', body: 'photo-2' },
+        { filename: 'reunion.jpg', body: 'photo-3' },
+        { filename: 'clip.mp4', body: 'video-1' },
+      ];
+      const responses = await Promise.all(
+        uploads.map(async (u) => {
+          const params = new URLSearchParams({ filename: u.filename });
+          const res = await fetch(`http://127.0.0.1:${addr.port}/api/media/upload?${params.toString()}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/octet-stream' },
+            body: u.body,
+          });
+          assert.equal(res.status, 201);
+          return (await res.json()) as { item: { id: string; filename: string; type: string } };
+        }),
+      );
+
+      const ids = new Set(responses.map((r) => r.item.id));
+      const filenames = responses.map((r) => r.item.filename).sort();
+      assert.equal(ids.size, 4);
+      assert.deepEqual(filenames, ['clip.mp4', 'reunion-2.jpg', 'reunion-3.jpg', 'reunion.jpg']);
+
+      const reloaded = loadTreeFromDisk(tmpDir);
+      assert.equal(Object.keys(reloaded.media).length, 4);
+      assert.equal(reloaded.meta.stats.mediaCount, 4);
+      for (const name of filenames) {
+        assert.ok(fs.existsSync(path.join(tmpDir, 'media', name)), `Expected media/${name} on disk`);
+      }
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('getPersonResearchLinks excludes private Tailscale and Family Photo Library links', () => {
+  const tree = makeSyntheticTree();
+  tree.media.M1 = {
+    id: 'M1',
+    file: './media/portrait.jpg',
+    filename: 'portrait.jpg',
+    format: 'jpg',
+    type: 'PHOTO',
+    title: 'Portrait',
+    sourceUrl: 'https://nas.tail54747.ts.net:8670/people/Elena',
+    sourceLabel: 'Family Photo Library: Elena',
+  };
+  tree.media.M2 = {
+    id: 'M2',
+    file: './media/census.jpg',
+    filename: 'census.jpg',
+    format: 'jpg',
+    type: 'PHOTO',
+    title: '1950 Census',
+    sourceUrl: 'https://archive.org/details/1950-census',
+    sourceLabel: '1950 U.S. Census (Internet Archive)',
+  };
+  tree.people.I1.media = [{ mediaId: 'M1' }, { mediaId: 'M2' }];
+
+  const links = getPersonResearchLinks(tree, 'I1');
+  assert.equal(links.length, 1);
+  assert.equal(links[0].url, 'https://archive.org/details/1950-census');
 });

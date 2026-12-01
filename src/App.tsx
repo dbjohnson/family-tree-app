@@ -49,9 +49,10 @@ import { packGedcom } from './lib/gedcom.ts';
 import {
   buildUiStateUrl,
   DEFAULT_ANCESTOR_DEPTH,
-  DEFAULT_DESCENDANT_DEPTH,
   DEFAULT_VIEW_MODE,
   DEFAULT_ZOOM,
+  getDefaultDescendantDepth,
+  getDefaultRootPersonId,
   parseUiStateFromSearch,
   type ActiveSection,
   type CanvasViewportState,
@@ -71,13 +72,38 @@ import {
 } from './lib/staticSite.ts';
 import { SearchCommandModal } from './components/SearchCommandModal.tsx';
 import { getActiveFamilyContent } from './lib/familyContent.ts';
+import {
+  runMediaUploadBatch,
+  type MediaUploadBatchResult,
+  type MediaUploadProgress,
+  type MediaUploadSingleResult,
+} from './lib/mediaUpload.ts';
 
 const MULTIPART_UPLOAD_THRESHOLD = 80 * 1024 * 1024; // 80 MB (Cloudflare Workers free plan limit is 100 MB)
 const MULTIPART_CHUNK_BYTES = 32 * 1024 * 1024; // 32 MB per chunk
 
+class UploadUnauthorizedError extends Error {
+  constructor() {
+    super('Authentication required');
+    this.name = 'UploadUnauthorizedError';
+  }
+}
+
+async function readUploadErrorMessage(res: Response, fallback: string): Promise<string> {
+  try {
+    const json = (await res.json()) as { error?: string };
+    if (json?.error) return json.error;
+  } catch {
+    // Ignore non-JSON error bodies
+  }
+  return fallback;
+}
+
 export function App() {
   const isHostedBuild = isStaticMode();
   const [data, setData] = useState<FamilyTreeData | null>(null);
+  const dataRef = useRef<FamilyTreeData | null>(null);
+  dataRef.current = data;
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
   const [siteConfig, setSiteConfig] = useState<StaticSiteConfig | null>(null);
@@ -125,7 +151,7 @@ export function App() {
   // Tree view controls
   const [viewMode, setViewMode] = useState<TreeViewMode>(DEFAULT_VIEW_MODE);
   const [ancestorDepth, setAncestorDepth] = useState(DEFAULT_ANCESTOR_DEPTH);
-  const [descendantDepth, setDescendantDepth] = useState(DEFAULT_DESCENDANT_DEPTH);
+  const [descendantDepth, setDescendantDepth] = useState(() => getDefaultDescendantDepth());
   const [viewportState, setViewportState] = useState<CanvasViewportState>({ zoom: DEFAULT_ZOOM });
   const [viewportCommand, setViewportCommand] = useState<ViewportCommand | null>(null);
   const viewportCommandSeqRef = useRef(0);
@@ -151,9 +177,9 @@ export function App() {
 
   const applyParsedUrlState = useCallback((loaded: FamilyTreeData, search: string, isInitial: boolean) => {
     if (isInitial) {
-      defaultRootPersonIdRef.current = loaded.meta.rootPersonId || Object.keys(loaded.people)[0] || '';
+      defaultRootPersonIdRef.current = getDefaultRootPersonId(loaded);
     }
-    const defaultRoot = defaultRootPersonIdRef.current || loaded.meta.rootPersonId || Object.keys(loaded.people)[0] || '';
+    const defaultRoot = defaultRootPersonIdRef.current || getDefaultRootPersonId(loaded);
     const parsed = parseUiStateFromSearch(loaded, search);
     const root = parsed.rootPersonId || defaultRoot;
     const focus = parsed.focusPersonId || root;
@@ -497,6 +523,7 @@ export function App() {
 
   const commitChange = useCallback(
     (nextData: FamilyTreeData) => {
+      dataRef.current = nextData;
       setData((prev) => {
         if (prev) {
           setPast((p) => [...p.slice(-29), prev]);
@@ -504,7 +531,7 @@ export function App() {
         }
         return nextData;
       });
-      void persistToDisk(nextData);
+      return persistToDisk(nextData);
     },
     [persistToDisk],
   );
@@ -598,11 +625,9 @@ export function App() {
     [data],
   );
 
-  const handleUploadMedia = async (file: File, attachToPersonId?: string) => {
-    if (!data) return;
+  const uploadSingleMediaFile = async (file: File): Promise<MediaUploadSingleResult> => {
     const title = file.name.replace(/\.[^.]+$/, '');
     const authHeaders = getRemoteAuthHeaders();
-    let json: { item: MediaItem; meta: FamilyTreeData['meta']; etag?: string };
 
     if (siteConfig?.editable && file.size > MULTIPART_UPLOAD_THRESHOLD) {
       // Chunked R2 multipart upload via Worker so large videos bypass the 100 MB single-request limit
@@ -616,7 +641,10 @@ export function App() {
         headers: authHeaders,
         credentials: 'same-origin',
       });
-      if (!initRes.ok) throw new Error('Failed to start multipart upload');
+      if (initRes.status === 401 && siteConfig?.protected) throw new UploadUnauthorizedError();
+      if (!initRes.ok) {
+        throw new Error(await readUploadErrorMessage(initRes, 'Failed to start multipart upload'));
+      }
       const init = (await initRes.json()) as {
         uploadId: string;
         key: string;
@@ -640,7 +668,10 @@ export function App() {
             credentials: 'same-origin',
             body: chunk,
           });
-          if (!partRes.ok) throw new Error(`Failed uploading part ${partNumber}`);
+          if (partRes.status === 401 && siteConfig?.protected) throw new UploadUnauthorizedError();
+          if (!partRes.ok) {
+            throw new Error(await readUploadErrorMessage(partRes, `Failed uploading part ${partNumber}`));
+          }
           parts.push((await partRes.json()) as { partNumber: number; etag: string });
           partNumber += 1;
         }
@@ -650,12 +681,11 @@ export function App() {
           credentials: 'same-origin',
           body: JSON.stringify({ ...init, parts }),
         });
-        if (!completeRes.ok) throw new Error('Failed to finalize upload');
-        json = (await completeRes.json()) as {
-          item: MediaItem;
-          meta: FamilyTreeData['meta'];
-          etag?: string;
-        };
+        if (completeRes.status === 401 && siteConfig?.protected) throw new UploadUnauthorizedError();
+        if (!completeRes.ok) {
+          throw new Error(await readUploadErrorMessage(completeRes, 'Failed to finalize upload'));
+        }
+        return (await completeRes.json()) as MediaUploadSingleResult;
       } catch (err) {
         void fetch('/api/media/upload/abort', {
           method: 'POST',
@@ -665,38 +695,77 @@ export function App() {
         }).catch(() => {});
         throw err;
       }
-    } else {
-      const params = new URLSearchParams({ filename: file.name, title });
-      const res = await fetch(`/api/media/upload?${params.toString()}`, {
-        method: 'POST',
-        headers: { 'Content-Type': file.type || 'application/octet-stream', ...authHeaders },
-        credentials: 'same-origin',
-        body: file,
-      });
-      if (!res.ok) throw new Error('Upload failed');
-      json = (await res.json()) as {
-        item: MediaItem;
-        meta: FamilyTreeData['meta'];
-        etag?: string;
+    }
+
+    const params = new URLSearchParams({ filename: file.name, title });
+    const res = await fetch(`/api/media/upload?${params.toString()}`, {
+      method: 'POST',
+      headers: { 'Content-Type': file.type || 'application/octet-stream', ...authHeaders },
+      credentials: 'same-origin',
+      body: file,
+    });
+    if (res.status === 401 && siteConfig?.protected) throw new UploadUnauthorizedError();
+    if (!res.ok) {
+      throw new Error(await readUploadErrorMessage(res, 'Upload failed'));
+    }
+    return (await res.json()) as MediaUploadSingleResult;
+  };
+
+  const handleUploadMedia = async (
+    files: File[],
+    attachToPersonId?: string,
+    onProgress?: (progress: MediaUploadProgress) => void,
+  ): Promise<MediaUploadBatchResult> => {
+    if (!dataRef.current || files.length === 0) {
+      return { uploaded: [], failed: [] };
+    }
+
+    const result = await runMediaUploadBatch(files, uploadSingleMediaFile, {
+      onProgress,
+      onFileUploaded: (uploaded) => {
+        if (uploaded.etag) treeEtagRef.current = uploaded.etag;
+        setData((cur) => {
+          if (!cur) return cur;
+          const next: FamilyTreeData = {
+            ...cur,
+            meta: uploaded.meta,
+            media: { ...cur.media, [uploaded.item.id]: uploaded.item },
+          };
+          dataRef.current = next;
+          return next;
+        });
+      },
+      isUnauthorizedError: (err) => err instanceof UploadUnauthorizedError,
+    });
+
+    if (result.unauthorized && siteConfig?.protected) {
+      setNeedsPassword(true);
+    }
+
+    if (attachToPersonId && result.uploaded.length > 0 && dataRef.current) {
+      const base = dataRef.current;
+      let next: FamilyTreeData = {
+        ...base,
+        meta: result.latestMeta ?? base.meta,
+        media: { ...base.media },
       };
+      for (const item of result.uploaded) {
+        next.media[item.id] = item;
+      }
+      if (next.people[attachToPersonId]) {
+        const uploadedIds = result.uploaded.map((item) => item.id);
+        next = updatePerson(next, attachToPersonId, (p) => {
+          const existing = new Set(p.media.map((m) => m.mediaId));
+          const added = uploadedIds
+            .filter((id) => !existing.has(id))
+            .map((mediaId) => ({ mediaId }));
+          return added.length > 0 ? { ...p, media: [...p.media, ...added] } : p;
+        });
+        await commitChange(next);
+      }
     }
 
-    if (json.etag) treeEtagRef.current = json.etag;
-
-    let next: FamilyTreeData = {
-      ...data,
-      meta: json.meta,
-      media: { ...data.media, [json.item.id]: json.item },
-    };
-    if (attachToPersonId && next.people[attachToPersonId]) {
-      next = updatePerson(next, attachToPersonId, (p) => ({
-        ...p,
-        media: [...p.media, { mediaId: json.item.id }],
-      }));
-      commitChange(next);
-    } else {
-      setData(next);
-    }
+    return result;
   };
 
   const handleImportGedcom = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -712,8 +781,13 @@ export function App() {
       });
       if (!res.ok) throw new Error('Import failed');
       const imported = (await res.json()) as FamilyTreeData;
-      setData(imported);
-      const root = imported.meta.rootPersonId || Object.keys(imported.people)[0] || '';
+      const root = getDefaultRootPersonId(imported);
+      const effectiveImported: FamilyTreeData =
+        root && root !== imported.meta.rootPersonId
+          ? { ...imported, meta: { ...imported.meta, rootPersonId: root } }
+          : imported;
+      setData(effectiveImported);
+      defaultRootPersonIdRef.current = root;
       setFocusPersonId(root);
       setSelectedPersonId(root);
       setPast([]);
@@ -1074,7 +1148,9 @@ export function App() {
             <MediaGallery
               data={data}
               onOpenMedia={(item, gallery) => setLightboxState({ item, gallery })}
-              onUploadStandaloneMedia={readOnly ? undefined : (file) => handleUploadMedia(file)}
+              onUploadStandaloneMedia={
+                readOnly ? undefined : (files, onProgress) => handleUploadMedia(files, undefined, onProgress)
+              }
             />
           )}
 
@@ -1177,7 +1253,9 @@ export function App() {
             onOpenMedia={(item, contextNote, gallery) =>
               setLightboxState({ item, contextNote, gallery })
             }
-            onUploadMediaForPerson={(pid, file) => handleUploadMedia(file, pid)}
+            onUploadMediaForPerson={(pid, files, onProgress) =>
+              handleUploadMedia(files, pid, onProgress)
+            }
             onUpdateMediaCrop={
               readOnly
                 ? undefined

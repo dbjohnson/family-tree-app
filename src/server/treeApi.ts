@@ -186,6 +186,16 @@ function sanitizeFilename(raw: string): string {
 export function createTreeMiddleware(rootDir: string) {
   const mediaDir = path.join(rootDir, 'media');
   const cacheDir = path.join(rootDir, '.cache', 'media');
+  let uploadCommitQueue: Promise<void> = Promise.resolve();
+
+  const runSerializedUploadCommit = <T,>(fn: () => T): Promise<T> => {
+    const next = uploadCommitQueue.then(fn, fn);
+    uploadCommitQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  };
 
   return async function treeMiddleware(
     req: IncomingMessage,
@@ -434,6 +444,13 @@ export function createTreeMiddleware(rootDir: string) {
           sourceFileName: body.fileName || 'imported.ged',
           mediaFiles,
         });
+        const cfg = loadFamilyConfigFromDisk(rootDir);
+        if (cfg.title) {
+          unpacked.meta.title = cfg.title;
+        }
+        if (cfg.defaultRootPersonId && unpacked.people[cfg.defaultRootPersonId]) {
+          unpacked.meta.rootPersonId = cfg.defaultRootPersonId;
+        }
         const saved = saveTreeToDisk(rootDir, unpacked);
         sendJson(res, 200, saved);
         return;
@@ -448,17 +465,20 @@ export function createTreeMiddleware(rootDir: string) {
         let dateParam = '';
         let noteParam = '';
         let sizeBytes = 0;
-        let safeName = '';
-        let targetPath = '';
+        let jsonFileBuf: Buffer | null = null;
+        let tmpPath: string | null = null;
 
         const chooseTargetPath = (name: string) => {
-          let candidate = sanitizeFilename(name);
+          const safe = sanitizeFilename(name);
+          const ext = path.extname(safe);
+          const stem = safe.slice(0, safe.length - ext.length);
+          let candidate = safe;
           let fullPath = path.join(mediaDir, candidate);
-          if (fs.existsSync(fullPath)) {
-            const ext = path.extname(candidate);
-            const stem = candidate.slice(0, candidate.length - ext.length);
-            candidate = `${stem}-${Date.now()}${ext}`;
+          let counter = 2;
+          while (fs.existsSync(fullPath)) {
+            candidate = `${stem}-${counter}${ext}`;
             fullPath = path.join(mediaDir, candidate);
+            counter += 1;
           }
           return { candidate, fullPath };
         };
@@ -476,22 +496,18 @@ export function createTreeMiddleware(rootDir: string) {
           titleParam = body.title?.trim() || '';
           dateParam = body.date?.trim() || '';
           noteParam = body.note?.trim() || '';
-          const chosen = chooseTargetPath(rawFilename);
-          safeName = chosen.candidate;
-          targetPath = chosen.fullPath;
-          const fileBuf = Buffer.from(body.contentBase64, 'base64');
-          fs.writeFileSync(targetPath, fileBuf);
-          sizeBytes = fileBuf.length;
+          jsonFileBuf = Buffer.from(body.contentBase64, 'base64');
+          sizeBytes = jsonFileBuf.length;
         } else {
           // Raw binary streaming upload so large videos do not require base64 buffering in memory
           rawFilename = urlObj.searchParams.get('filename') || `upload-${Date.now()}.bin`;
           titleParam = (urlObj.searchParams.get('title') || '').trim();
           dateParam = (urlObj.searchParams.get('date') || '').trim();
           noteParam = (urlObj.searchParams.get('note') || '').trim();
-          const chosen = chooseTargetPath(rawFilename);
-          safeName = chosen.candidate;
-          targetPath = chosen.fullPath;
-          const tmpPath = `${targetPath}.tmp-${process.pid}-${Date.now()}`;
+          tmpPath = path.join(
+            mediaDir,
+            `.upload-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`,
+          );
           const ws = fs.createWriteStream(tmpPath);
           try {
             for await (const chunk of req) {
@@ -511,7 +527,6 @@ export function createTreeMiddleware(rootDir: string) {
               ws.once('error', reject);
               ws.end(() => resolve());
             });
-            fs.renameSync(tmpPath, targetPath);
           } catch (uploadErr) {
             ws.destroy();
             if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
@@ -519,28 +534,46 @@ export function createTreeMiddleware(rootDir: string) {
           }
         }
 
-        const data = loadTreeFromDisk(rootDir);
-        const existingNums = Object.keys(data.media)
-          .map((id) => Number(id.replace(/^\D+/, '')))
-          .filter((n) => !Number.isNaN(n));
-        const nextId = `M${(existingNums.length ? Math.max(...existingNums) : 0) + 1}`;
-        const ext = path.extname(safeName).replace(/^\./, '').toLowerCase();
-        const type = DOC_EXTS.has(ext) ? 'DOCUMENT' : VIDEO_EXTS.has(ext) ? 'VIDEO' : 'PHOTO';
+        const committed = await runSerializedUploadCommit(() => {
+          try {
+            const { candidate: safeName, fullPath: targetPath } = chooseTargetPath(rawFilename);
+            if (jsonFileBuf !== null) {
+              fs.writeFileSync(targetPath, jsonFileBuf);
+            } else if (tmpPath !== null) {
+              fs.renameSync(tmpPath, targetPath);
+              tmpPath = null;
+            }
 
-        const item: MediaItem = {
-          id: nextId,
-          file: `./media/${safeName}`,
-          filename: safeName,
-          format: ext || 'bin',
-          type,
-          title: titleParam || safeName.replace(/\.[^.]+$/, ''),
-          ...(dateParam ? { date: dateParam } : {}),
-          ...(noteParam ? { note: noteParam } : {}),
-          sizeBytes,
-        };
-        data.media[nextId] = item;
-        const saved = saveTreeToDisk(rootDir, data);
-        sendJson(res, 201, { item, meta: saved.meta });
+            const data = loadTreeFromDisk(rootDir);
+            const existingNums = Object.keys(data.media)
+              .map((id) => Number(id.replace(/^\D+/, '')))
+              .filter((n) => !Number.isNaN(n));
+            const nextId = `M${(existingNums.length ? Math.max(...existingNums) : 0) + 1}`;
+            const ext = path.extname(safeName).replace(/^\./, '').toLowerCase();
+            const type = DOC_EXTS.has(ext) ? 'DOCUMENT' : VIDEO_EXTS.has(ext) ? 'VIDEO' : 'PHOTO';
+
+            const item: MediaItem = {
+              id: nextId,
+              file: `./media/${safeName}`,
+              filename: safeName,
+              format: ext || 'bin',
+              type,
+              title: titleParam || safeName.replace(/\.[^.]+$/, ''),
+              ...(dateParam ? { date: dateParam } : {}),
+              ...(noteParam ? { note: noteParam } : {}),
+              sizeBytes,
+            };
+            data.media[nextId] = item;
+            const saved = saveTreeToDisk(rootDir, data);
+            return { item, meta: saved.meta };
+          } catch (commitErr) {
+            if (tmpPath && fs.existsSync(tmpPath)) {
+              fs.unlinkSync(tmpPath);
+            }
+            throw commitErr;
+          }
+        });
+        sendJson(res, 201, committed);
         return;
       }
 

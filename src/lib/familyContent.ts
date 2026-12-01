@@ -229,14 +229,26 @@ export function setActiveFamilyContent(bundle: FamilyContentBundle): void {
     Object.keys(bundle.migration.hubs || {}).length > 0 &&
     (bundle.migration.placeRules || []).length > 0;
 
+  const faviconMatch = bundle.config?.faviconLetter?.match(/[A-Za-z0-9]/);
+  const faviconLetter = faviconMatch ? faviconMatch[0].toUpperCase() : undefined;
+  const defaultRootPersonId = bundle.config?.defaultRootPersonId?.trim() || undefined;
+  const rawDefaultDesc = bundle.config?.defaultDescendantDepth;
+  const defaultDescendantDepth =
+    typeof rawDefaultDesc === 'number' && Number.isFinite(rawDefaultDesc)
+      ? Math.min(7, Math.max(0, Math.round(rawDefaultDesc)))
+      : undefined;
+
   activeFamilyContent = {
     config: {
       slug: bundle.config?.slug || 'family-tree',
       title: bundle.config?.title || 'Family Tree',
       theme: normalizeThemePalette(bundle.config?.theme),
+      ...(faviconLetter ? { faviconLetter } : {}),
       ...(bundle.config?.r2Bucket ? { r2Bucket: bundle.config.r2Bucket } : {}),
       ...(bundle.config?.r2Worker ? { r2Worker: bundle.config.r2Worker } : {}),
       ...(bundle.config?.defaultSeedFile ? { defaultSeedFile: bundle.config.defaultSeedFile } : {}),
+      ...(defaultRootPersonId ? { defaultRootPersonId } : {}),
+      ...(defaultDescendantDepth !== undefined ? { defaultDescendantDepth } : {}),
       historyTracks: bundle.config?.historyTracks || [],
     },
     documents: {

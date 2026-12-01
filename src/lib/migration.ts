@@ -59,6 +59,7 @@ export interface MigrationRoute {
   fromHubId: string;
   toHubId: string;
   lineKey: MigrationLineKey;
+  lineSlots: GrandparentSlot[];
   earliestYear: number;
   latestYear: number;
   dashed: boolean;
@@ -308,6 +309,15 @@ function extractPersonStops(person: Person, data?: FamilyTreeData): PersonTimedS
     .map((r) => ({ place: r.place, year: extractYear(r.date) ?? null }))
     .filter((r): r is { place: string; year: number | null } => Boolean(r.place));
 
+  for (const ev of person.events || []) {
+    if (!ev.place) continue;
+    if (!/arrival|immigration|emigration|naturalization/i.test(ev.type || '')) continue;
+    const eYear = extractYear(ev.date) ?? null;
+    if (eYear !== null) {
+      livedCandidates.push({ place: ev.place, year: eYear });
+    }
+  }
+
   if (data) {
     for (const famId of person.familyAsSpouseIds) {
       const fam = data.families[famId];
@@ -430,6 +440,73 @@ export function buildMigrationData(
       : Object.values(data.people);
 
   const gpIndex = buildGrandparentalLineIndex(data, effectiveRootId);
+  const allLineSlots = gpIndex.lines.map((l) => l.slot);
+  const paternalSlots = gpIndex.lines.filter((l) => l.side === 'paternal').map((l) => l.slot);
+  const maternalSlots = gpIndex.lines.filter((l) => l.side === 'maternal').map((l) => l.slot);
+
+  // Resolve effective grandparental slots for people excluded from single-line badges
+  // (root's parents, grandparent-couple children like aunts/uncles, spouses, and root/descendants)
+  // so filtering to paternal or maternal lines never leaks opposite-side hubs or routes.
+  const effectiveSlotsCache = new Map<string, GrandparentSlot[]>();
+  const resolveEffectiveSlots = (pid: string, depth = 0): GrandparentSlot[] => {
+    const cached = effectiveSlotsCache.get(pid);
+    if (cached) return cached;
+
+    const direct = gpIndex.personLines.get(pid);
+    if (direct && direct.length > 0) {
+      const slots = direct.map((l) => l.slot);
+      effectiveSlotsCache.set(pid, slots);
+      return slots;
+    }
+
+    if (depth >= 2) return [];
+    const person = data.people[pid];
+    if (!person) return [];
+
+    // Check parents first (handles root's father -> paternalSlots, mother -> maternalSlots,
+    // aunts/uncles from grandparent couples -> their side's slots, and root/siblings -> allLineSlots)
+    const fromParents = new Set<GrandparentSlot>();
+    for (const famId of person.familyAsChildIds) {
+      const fam = data.families[famId];
+      if (!fam) continue;
+      for (const parId of [fam.husbandId, fam.wifeId]) {
+        if (!parId || parId === pid) continue;
+        for (const s of resolveEffectiveSlots(parId, depth + 1)) fromParents.add(s);
+      }
+    }
+    if (fromParents.size > 0) {
+      const slots = allLineSlots.filter((s) => fromParents.has(s));
+      effectiveSlotsCache.set(pid, slots);
+      return slots;
+    }
+
+    // Otherwise check spouses (handles in-laws in "all" scope so maternal spouses stay maternal)
+    const fromSpouses = new Set<GrandparentSlot>();
+    for (const famId of person.familyAsSpouseIds) {
+      const fam = data.families[famId];
+      if (!fam) continue;
+      const spId = fam.husbandId === pid ? fam.wifeId : fam.husbandId;
+      if (!spId || spId === pid) continue;
+      for (const s of resolveEffectiveSlots(spId, depth + 1)) fromSpouses.add(s);
+    }
+    if (fromSpouses.size > 0) {
+      const slots = allLineSlots.filter((s) => fromSpouses.has(s));
+      effectiveSlotsCache.set(pid, slots);
+      return slots;
+    }
+
+    // Fallback for root if parents are missing
+    if (pid === effectiveRootId) {
+      effectiveSlotsCache.set(pid, allLineSlots);
+      return allLineSlots;
+    }
+
+    void paternalSlots;
+    void maternalSlots;
+    effectiveSlotsCache.set(pid, []);
+    return [];
+  };
+
   const linePersonCounts: Record<GrandparentSlot, number> = {
     'paternal-grandfather': 0,
     'paternal-grandmother': 0,
@@ -519,8 +596,7 @@ export function buildMigrationData(
       continue;
     }
 
-    const pLines = gpIndex.personLines.get(person.id) || [];
-    const lineSlots = pLines.map((l) => l.slot);
+    const lineSlots = resolveEffectiveSlots(person.id);
     const lifespan = formatLifespan(person.birth?.date, person.death?.date, person.death?.deceased);
     const relationship = describeRelationship(data, effectiveRootId, person.id);
     const birthYear = extractYear(person.birth?.date) ?? null;
@@ -584,6 +660,7 @@ export function buildMigrationData(
       fromHubId: string;
       toHubId: string;
       lineKey: MigrationLineKey;
+      lineSlotSet: Set<GrandparentSlot>;
       earliestYear: number;
       latestYear: number;
       dashed: boolean;
@@ -611,8 +688,17 @@ export function buildMigrationData(
       return;
     }
 
-    const pLines = gpIndex.personLines.get(person.id) || [];
-    const lineKey: MigrationLineKey = pLines.length > 0 ? pLines[0].slot : 'combined';
+    const pSlots = resolveEffectiveSlots(person.id);
+    const hasPat = pSlots.some((s) => s.startsWith('paternal-'));
+    const hasMat = pSlots.some((s) => s.startsWith('maternal-'));
+    const lineKey: MigrationLineKey =
+      pSlots.length === 1
+        ? pSlots[0]
+        : hasPat && !hasMat
+          ? 'paternal-grandfather'
+          : hasMat && !hasPat
+            ? 'maternal-grandfather'
+            : 'combined';
     const dashed = dashedFrom.has(fromHubId) || dashedTo.has(toHubId);
 
     const routeId = `${fromHubId}->${toHubId}:${lineKey}`;
@@ -622,6 +708,7 @@ export function buildMigrationData(
         fromHubId,
         toHubId,
         lineKey,
+        lineSlotSet: new Set(pSlots),
         earliestYear: year,
         latestYear: year,
         dashed,
@@ -629,6 +716,7 @@ export function buildMigrationData(
       };
       routeAccum.set(routeId, route);
     } else {
+      for (const s of pSlots) route.lineSlotSet.add(s);
       if (year < route.earliestYear) route.earliestYear = year;
       if (year > route.latestYear) route.latestYear = year;
     }
@@ -777,6 +865,7 @@ export function buildMigrationData(
         fromHubId: r.fromHubId,
         toHubId: r.toHubId,
         lineKey: r.lineKey,
+        lineSlots: [...r.lineSlotSet],
         earliestYear: r.earliestYear,
         latestYear: r.latestYear,
         dashed: r.dashed,

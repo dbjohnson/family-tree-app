@@ -659,12 +659,9 @@ class R2Client {
         const keyM = m[1].match(/<Key>([\s\S]*?)<\/Key>/);
         const sizeM = m[1].match(/<Size>(\d+)<\/Size>/);
         if (keyM && sizeM) {
-          const decodedKey = keyM[1]
-            .replace(/&amp;/g, '&')
-            .replace(/&lt;/g, '<')
-            .replace(/&gt;/g, '>')
-            .replace(/&quot;/g, '"')
-            .replace(/&apos;/g, "'");
+          const decodedKey = keyM[1].replace(/&(amp|lt|gt|quot|apos);/g, (_, ent) =>
+            ent === 'amp' ? '&' : ent === 'lt' ? '<' : ent === 'gt' ? '>' : ent === 'quot' ? '"' : "'",
+          );
           found.set(decodedKey, Number(sizeM[1]));
         }
       }

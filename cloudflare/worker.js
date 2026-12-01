@@ -112,10 +112,263 @@ async function verifyToken(token, env) {
   return timingSafeEqual(hashed, String(env.AUTH_HASH).trim().toLowerCase());
 }
 
-async function requireAuth(request, env) {
+function escapeHtml(raw) {
+  return String(raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function isBrowserNavigation(request) {
+  if (request.method !== 'GET') return false;
+  if (request.headers.get('Range')) return false;
+  const mode = (request.headers.get('Sec-Fetch-Mode') || '').toLowerCase();
+  if (mode === 'navigate') return true;
+  const accept = (request.headers.get('Accept') || '').toLowerCase();
+  return accept.includes('text/html');
+}
+
+function renderMediaUnlockHtml(env, displayName) {
+  const siteTitle = env.SITE_TITLE || 'Family Tree';
+  const salt = env.AUTH_SALT || '';
+  const iterations = Number(env.AUTH_ITERATIONS || 100_000);
+  const safeCfg = JSON.stringify({ salt, iterations }).replace(/</g, '\\u003c');
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Unlock · ${escapeHtml(siteTitle)}</title>
+  <style>
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: #F6F1E7;
+      color: #1E2420;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      background: #FFFDF9;
+      border: 1px solid #E3DACB;
+      border-radius: 16px;
+      padding: 28px;
+      box-shadow: 0 14px 36px rgba(30, 36, 32, 0.08);
+    }
+    .eyebrow {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #2C5B46;
+      margin-bottom: 6px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 22px;
+      line-height: 1.25;
+      font-family: Georgia, "Times New Roman", serif;
+    }
+    .file {
+      margin: 0 0 18px;
+      font-size: 13px;
+      color: #5C655F;
+      word-break: break-word;
+    }
+    label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      margin-bottom: 6px;
+      color: #3A433D;
+    }
+    input[type="password"] {
+      width: 100%;
+      padding: 11px 12px;
+      font-size: 15px;
+      border: 1px solid #D4CBB9;
+      border-radius: 10px;
+      background: #FFFFFF;
+      color: #1E2420;
+      outline: none;
+    }
+    input[type="password"]:focus {
+      border-color: #2C5B46;
+      box-shadow: 0 0 0 3px rgba(44, 91, 70, 0.14);
+    }
+    button {
+      margin-top: 14px;
+      width: 100%;
+      padding: 11px 16px;
+      font-size: 14px;
+      font-weight: 600;
+      border: none;
+      border-radius: 10px;
+      background: #2C5B46;
+      color: #FFFFFF;
+      cursor: pointer;
+    }
+    button:hover { background: #234938; }
+    button:disabled { opacity: 0.6; cursor: wait; }
+    .err {
+      margin-top: 12px;
+      font-size: 13px;
+      color: #A63A2B;
+      min-height: 18px;
+    }
+    .footer {
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px solid #EFE8DC;
+      text-align: center;
+      font-size: 12px;
+    }
+    .footer a {
+      color: #2C5B46;
+      text-decoration: none;
+      font-weight: 500;
+    }
+    .footer a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="eyebrow">${escapeHtml(siteTitle)}</div>
+    <h1>Enter family password</h1>
+    <p class="file">Sign in once to view <strong>${escapeHtml(displayName)}</strong>.</p>
+    <form id="unlock-form">
+      <label for="pw">Password</label>
+      <input id="pw" name="password" type="password" autocomplete="current-password" required autofocus />
+      <button id="submit-btn" type="submit">Unlock &amp; View</button>
+      <div id="err" class="err" role="alert"></div>
+    </form>
+    <div class="footer"><a href="/">Open ${escapeHtml(siteTitle)}</a></div>
+  </main>
+  <script>
+    (function () {
+      var cfg = ${safeCfg};
+      var storageKey = cfg.salt ? 'family-tree-unlock:' + cfg.salt : '';
+      var form = document.getElementById('unlock-form');
+      var pwInput = document.getElementById('pw');
+      var btn = document.getElementById('submit-btn');
+      var errEl = document.getElementById('err');
+
+      async function deriveToken(password) {
+        var pairs = (cfg.salt || '').match(/../g) || [];
+        var saltBytes = new Uint8Array(pairs.map(function (p) { return parseInt(p, 16); }));
+        var baseKey = await crypto.subtle.importKey(
+          'raw',
+          new TextEncoder().encode(password),
+          'PBKDF2',
+          false,
+          ['deriveBits']
+        );
+        var bits = await crypto.subtle.deriveBits(
+          { name: 'PBKDF2', salt: saltBytes, iterations: cfg.iterations || 100000, hash: 'SHA-256' },
+          baseKey,
+          128
+        );
+        return Array.from(new Uint8Array(bits))
+          .map(function (b) { return b.toString(16).padStart(2, '0'); })
+          .join('')
+          .slice(0, 32);
+      }
+
+      async function loginWithToken(token) {
+        var res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ token: token })
+        });
+        return res.ok;
+      }
+
+      // If this browser already unlocked the main tree, refresh the session cookie automatically.
+      if (storageKey) {
+        try {
+          var saved = localStorage.getItem(storageKey);
+          if (saved) {
+            btn.disabled = true;
+            btn.textContent = 'Unlocking...';
+            loginWithToken(saved).then(function (ok) {
+              if (ok) {
+                window.location.replace(window.location.href);
+              } else {
+                try { localStorage.removeItem(storageKey); } catch (_) {}
+                btn.disabled = false;
+                btn.textContent = 'Unlock & View';
+              }
+            }).catch(function () {
+              btn.disabled = false;
+              btn.textContent = 'Unlock & View';
+            });
+          }
+        } catch (_) {}
+      }
+
+      form.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        errEl.textContent = '';
+        var password = pwInput.value;
+        if (!password) return;
+        btn.disabled = true;
+        btn.textContent = 'Unlocking...';
+        try {
+          var token = await deriveToken(password);
+          var ok = await loginWithToken(token);
+          if (!ok) {
+            errEl.textContent = 'Incorrect password. Please try again.';
+            btn.disabled = false;
+            btn.textContent = 'Unlock & View';
+            pwInput.select();
+            return;
+          }
+          if (storageKey) {
+            try { localStorage.setItem(storageKey, token); } catch (_) {}
+          }
+          window.location.replace(window.location.href);
+        } catch (err) {
+          errEl.textContent = 'Could not verify password in this browser.';
+          btn.disabled = false;
+          btn.textContent = 'Unlock & View';
+        }
+      });
+    })();
+  </script>
+</body>
+</html>`;
+  return new Response(html, {
+    status: 401,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
+async function requireAuth(request, env, pathname) {
   const token = extractRequestToken(request);
   const ok = await verifyToken(token, env);
   if (!ok) {
+    if (pathname && pathname.startsWith('/media/') && isBrowserNavigation(request)) {
+      let displayName = pathname.slice('/media/'.length);
+      try {
+        displayName = decodeURIComponent(displayName);
+      } catch {
+        // Keep raw path segment if malformed percent-encoding
+      }
+      return renderMediaUnlockHtml(env, displayName.split('/').pop() || 'this file');
+    }
     return jsonResponse({ error: 'Unauthorized' }, 401);
   }
   return null;
@@ -196,8 +449,8 @@ async function registerUploadedMediaInTree(bucket, prefix, filename, title, size
   const stem = dotIdx > 0 ? filename.slice(0, dotIdx) : filename;
   const type = DOC_EXTS.has(fmt) ? 'DOCUMENT' : VIDEO_EXTS.has(fmt) ? 'VIDEO' : 'PHOTO';
 
-  // Retry up to 4 times in case another family member saves tree.json during upload
-  for (let attempt = 0; attempt < 4; attempt++) {
+  // Retry up to 8 times in case another family member saves tree.json during upload
+  for (let attempt = 0; attempt < 8; attempt++) {
     const currentObj = await bucket.get(treeKey);
     if (!currentObj) {
       throw new Error('tree.json not found in R2');
@@ -712,7 +965,7 @@ export default {
     }
 
     // 4. Everything below requires valid password authentication
-    const authErr = await requireAuth(request, env);
+    const authErr = await requireAuth(request, env, pathname);
     if (authErr) return authErr;
 
     // GET /api/tree

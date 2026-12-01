@@ -64,14 +64,31 @@ export function loadFamilyConfigFromDisk(familyDir: string): FamilyConfig {
     process.env.VITE_FAMILY_THEME ||
     readDotEnvKey(familyDir, ['FAMILY_THEME', 'VITE_FAMILY_THEME']);
   const theme = normalizeThemePalette(envTheme || fromConfig?.theme);
+  const rawEnvFavicon =
+    process.env.FAVICON_LETTER ||
+    process.env.VITE_FAVICON_LETTER ||
+    readDotEnvKey(familyDir, ['FAVICON_LETTER', 'VITE_FAVICON_LETTER']);
+  const rawFavicon = rawEnvFavicon || fromConfig?.faviconLetter;
+  const faviconMatch = rawFavicon?.match(/[A-Za-z0-9]/);
+  const faviconLetter = faviconMatch ? faviconMatch[0].toUpperCase() : undefined;
+
+  const defaultRootPersonId = fromConfig?.defaultRootPersonId?.trim() || undefined;
+  const rawDefaultDesc = fromConfig?.defaultDescendantDepth;
+  const defaultDescendantDepth =
+    typeof rawDefaultDesc === 'number' && Number.isFinite(rawDefaultDesc)
+      ? Math.min(7, Math.max(0, Math.round(rawDefaultDesc)))
+      : undefined;
 
   return {
     slug,
     title,
     theme,
+    ...(faviconLetter ? { faviconLetter } : {}),
     r2Bucket: fromConfig?.r2Bucket || slug,
     r2Worker: fromConfig?.r2Worker || fromConfig?.r2Bucket || slug,
     ...(fromConfig?.defaultSeedFile ? { defaultSeedFile: fromConfig.defaultSeedFile } : {}),
+    ...(defaultRootPersonId ? { defaultRootPersonId } : {}),
+    ...(defaultDescendantDepth !== undefined ? { defaultDescendantDepth } : {}),
     historyTracks: fromConfig?.historyTracks || [],
   };
 }

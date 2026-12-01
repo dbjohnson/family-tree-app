@@ -1,5 +1,6 @@
 import type { FamilyTreeData } from '../types/familyTree.ts';
 import type { TreeViewMode } from './treeLayout.ts';
+import { getActiveFamilyContent } from './familyContent.ts';
 import { getPersonSlug, resolvePersonFromParam } from './personLinks.ts';
 
 export type ActiveSection = 'tree' | 'people' | 'media' | 'sources' | 'stats';
@@ -41,6 +42,25 @@ export const DEFAULT_DESCENDANT_DEPTH = 2;
 export const DEFAULT_ZOOM = 'fit' as const;
 export const MIN_ZOOM = 0.18;
 export const MAX_ZOOM = 2.2;
+
+export function getDefaultDescendantDepth(): number {
+  const raw = getActiveFamilyContent().config.defaultDescendantDepth;
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return Math.min(7, Math.max(0, Math.round(raw)));
+  }
+  return DEFAULT_DESCENDANT_DEPTH;
+}
+
+export function getDefaultRootPersonId(data: FamilyTreeData): string {
+  const configured = getActiveFamilyContent().config.defaultRootPersonId?.trim();
+  if (configured && data.people[configured]) {
+    return configured;
+  }
+  if (data.meta.rootPersonId && data.people[data.meta.rootPersonId]) {
+    return data.meta.rootPersonId;
+  }
+  return Object.keys(data.people)[0] || '';
+}
 
 const VALID_SECTIONS = new Set<ActiveSection>(['tree', 'people', 'media', 'sources', 'stats']);
 const VALID_DRAWER_TABS = new Set<DrawerTab>(['overview', 'timeline', 'media', 'edit']);
@@ -113,7 +133,7 @@ export function parseUiStateFromSearch(data: FamilyTreeData, search: string): Pa
 
   const defaultAnc = rawLayout === 'descendants' ? 0 : DEFAULT_ANCESTOR_DEPTH;
   const ancestorDepth = parseClampedInt(params.get('anc'), 0, 6, defaultAnc);
-  const descendantDepth = parseClampedInt(params.get('desc'), 0, 7, DEFAULT_DESCENDANT_DEPTH);
+  const descendantDepth = parseClampedInt(params.get('desc'), 0, 7, getDefaultDescendantDepth());
 
   const rawTab = (params.get('tab') || '').trim().toLowerCase() as DrawerTab;
   const drawerTab: DrawerTab = VALID_DRAWER_TABS.has(rawTab) ? rawTab : 'overview';
@@ -196,7 +216,7 @@ export function buildUiStateUrl(
     p.set('anc', String(state.ancestorDepth));
   }
 
-  if (state.descendantDepth !== DEFAULT_DESCENDANT_DEPTH) {
+  if (state.descendantDepth !== getDefaultDescendantDepth()) {
     p.set('desc', String(state.descendantDepth));
   }
 

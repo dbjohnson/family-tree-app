@@ -10,9 +10,12 @@ export interface FamilyConfig {
   slug: string;
   title: string;
   theme?: string;
+  faviconLetter?: string;
   r2Bucket?: string;
   r2Worker?: string;
   defaultSeedFile?: string;
+  defaultRootPersonId?: string;
+  defaultDescendantDepth?: number;
   historyTracks?: HistoryTrackConfig[];
 }
 

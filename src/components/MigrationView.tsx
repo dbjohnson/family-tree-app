@@ -203,10 +203,13 @@ export const MigrationView: React.FC<MigrationViewProps> = ({
 
   const hasLineFilter = dataset.lines.length > 0;
 
-  const isLineVisible = (lineKey: MigrationLineKey): boolean => {
+  const isRouteVisible = (route: MigrationRoute): boolean => {
     if (!hasLineFilter) return true;
-    if (lineKey === 'combined') return activeLineSlots.size > 0;
-    return activeLineSlots.has(lineKey);
+    if (route.lineSlots && route.lineSlots.length > 0) {
+      return route.lineSlots.some((s) => activeLineSlots.has(s));
+    }
+    if (route.lineKey === 'combined') return activeLineSlots.size > 0;
+    return activeLineSlots.has(route.lineKey);
   };
 
   const isHubVisible = (hub: MigrationHubNode): boolean => {
@@ -216,19 +219,21 @@ export const MigrationView: React.FC<MigrationViewProps> = ({
     return hub.lineSlots.some((s) => activeLineSlots.has(s));
   };
 
+  const visibleHubs = useMemo(() => {
+    return dataset.hubs.filter((h) => isHubVisible(h));
+  }, [dataset.hubs, playYear, activeLineSlots, hasLineFilter]);
+
+  const visibleHubIds = useMemo(() => new Set(visibleHubs.map((h) => h.spec.id)), [visibleHubs]);
+
   const visibleRoutes = useMemo(() => {
     return dataset.routes.filter(
       (r) =>
         r.earliestYear <= playYear &&
-        isLineVisible(r.lineKey) &&
-        dataset.hubById[r.fromHubId] &&
-        dataset.hubById[r.toHubId],
+        isRouteVisible(r) &&
+        visibleHubIds.has(r.fromHubId) &&
+        visibleHubIds.has(r.toHubId),
     );
-  }, [dataset.routes, dataset.hubById, playYear, activeLineSlots, hasLineFilter]);
-
-  const visibleHubs = useMemo(() => {
-    return dataset.hubs.filter((h) => isHubVisible(h));
-  }, [dataset.hubs, playYear, activeLineSlots, hasLineFilter]);
+  }, [dataset.routes, visibleHubIds, playYear, activeLineSlots, hasLineFilter]);
 
   // Static SVG paths for real Census Bureau state boundaries
   const statePaths = useMemo(
