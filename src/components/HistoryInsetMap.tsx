@@ -40,6 +40,10 @@ export const HistoryInsetMap: React.FC<HistoryInsetMapProps> = ({ spec }) => {
     let labels: Array<{ key: string; x: number; y: number; text: string; italic?: boolean; ocean?: boolean }> = [];
 
     if (spec.mode === 'europe' || spec.mode === 'europe_uk') {
+      const focalCountrySet =
+        spec.focalCountries && spec.focalCountries.length > 0
+          ? new Set(spec.focalCountries)
+          : null;
       polygons = EUROPE_COUNTRIES_GEO.map((p, idx) => ({
         key: `${p.id}-${idx}`,
         d: p.rings
@@ -53,7 +57,7 @@ export const HistoryInsetMap: React.FC<HistoryInsetMapProps> = ({ spec }) => {
                 .join(' ') + ' Z',
           )
           .join(' '),
-        focal: Boolean(p.focal),
+        focal: focalCountrySet ? focalCountrySet.has(p.id) : Boolean(p.focal),
         strokeW: 1.15,
       }));
 
@@ -62,7 +66,7 @@ export const HistoryInsetMap: React.FC<HistoryInsetMapProps> = ({ spec }) => {
           p.label &&
           p.name &&
           (spec.mode !== 'europe_uk' || (p.id !== 'GB' && p.id !== 'IE' && p.id !== 'FR')) &&
-          (spec.mode !== 'europe' || p.id !== 'IE'),
+          (focalCountrySet ? focalCountrySet.has(p.id) : spec.mode !== 'europe' || p.id !== 'IE'),
       ).map((p) => {
         const [lx, ly] = proj(p.label![0], p.label![1]);
         return { key: `lbl-${p.id}`, x: lx, y: ly, text: p.name! };
@@ -241,7 +245,7 @@ export const HistoryInsetMap: React.FC<HistoryInsetMapProps> = ({ spec }) => {
         </defs>
 
         {/* Header Strip */}
-        <rect x={0} y={0} width={SVG_W} height={HEADER_H} fill="#18221D" />
+        <rect x={0} y={0} width={SVG_W} height={HEADER_H} fill="var(--plate-header-bg, #18221D)" />
         {(() => {
           const legendCount = (spec.legendLines?.length ?? 0) + (rendered.hasEventPins ? 1 : 0);
           const compactHeader = legendCount >= 5;
@@ -253,7 +257,7 @@ export const HistoryInsetMap: React.FC<HistoryInsetMapProps> = ({ spec }) => {
               fontSize={compactHeader ? 10.6 : 11.4}
               fontWeight={700}
               letterSpacing={compactHeader ? 1.15 : 1.6}
-              fill="#D5BA82"
+              fill="var(--plate-header-accent, #D5BA82)"
             >
               {spec.caption}
             </text>

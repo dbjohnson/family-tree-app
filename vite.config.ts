@@ -17,6 +17,28 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function buildFaviconSvg(title: string, palette: string): { svg: string; letter: string } {
+  const match = (title || '').match(/[A-Za-z0-9]/);
+  const letter = (match ? match[0] : 'F').toUpperCase();
+  const isIndigo = palette === 'indigo';
+  const fill = isIndigo ? '#1A3B7C' : '#2C5B46';
+  const textFill = isIndigo ? '#EEF4FF' : '#FAF6EE';
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="14" fill="${fill}" />
+  <text
+    x="32"
+    y="47"
+    text-anchor="middle"
+    font-family="Georgia, 'Times New Roman', serif"
+    font-size="44"
+    font-weight="700"
+    fill="${textFill}"
+  >${escapeHtml(letter)}</text>
+</svg>
+`;
+  return { svg, letter };
+}
+
 function familyContentPlugin(familyDir: string): Plugin {
   return {
     name: 'family-content-virtual',
@@ -33,12 +55,46 @@ function familyContentPlugin(familyDir: string): Plugin {
     },
     transformIndexHtml(html) {
       const bundle = loadFamilyContentFromDisk(familyDir);
-      return html.replace(
-        /<title>[^<]*<\/title>/i,
-        `<title>${escapeHtml(bundle.config.title || 'Family Tree')}</title>`,
-      );
+      const palette = bundle.config.theme || 'forest';
+      const { letter } = buildFaviconSvg(bundle.config.title || 'Family Tree', palette);
+      const faviconHref =
+        process.env.VITE_STATIC_EXPORT === '1'
+          ? `./favicon.svg?p=${encodeURIComponent(`${palette}-${letter}`)}`
+          : `/favicon.svg?p=${encodeURIComponent(`${palette}-${letter}`)}`;
+      return html
+        .replace(/<html\b([^>]*)>/i, `<html$1 data-palette="${escapeHtml(palette)}">`)
+        .replace(/href="\/favicon\.svg"/i, `href="${faviconHref}"`)
+        .replace(
+          /<title>[^<]*<\/title>/i,
+          `<title>${escapeHtml(bundle.config.title || 'Family Tree')}</title>`,
+        );
+    },
+    generateBundle() {
+      const bundle = loadFamilyContentFromDisk(familyDir);
+      const palette = bundle.config.theme || 'forest';
+      const { svg } = buildFaviconSvg(bundle.config.title || 'Family Tree', palette);
+      this.emitFile({
+        type: 'asset',
+        fileName: 'favicon.svg',
+        source: svg,
+      });
     },
     configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const pathname = new URL(req.url || '/', 'http://localhost').pathname;
+        if (pathname === '/favicon.svg') {
+          const bundle = loadFamilyContentFromDisk(familyDir);
+          const palette = bundle.config.theme || 'forest';
+          const { svg } = buildFaviconSvg(bundle.config.title || 'Family Tree', palette);
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-store');
+          res.end(svg);
+          return;
+        }
+        next();
+      });
+
       const watchPaths = [
         path.join(familyDir, 'family.config.json'),
         path.join(familyDir, 'history'),

@@ -62,7 +62,7 @@ export const HistoryDocumentPlate: React.FC<HistoryDocumentPlateProps> = ({
             className="group relative block w-full cursor-pointer overflow-hidden rounded text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2C5B46]"
           >
             {imgEl}
-            <span className="pointer-events-none absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-md bg-[#18221D]/85 px-2 py-1 text-[10px] font-medium text-[#FAF6EE] opacity-0 shadow-sm transition group-hover:opacity-100">
+            <span className="pointer-events-none absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-md bg-[var(--plate-header-bg)]/90 px-2 py-1 text-[10px] font-medium text-[#FAF6EE] opacity-0 shadow-sm transition group-hover:opacity-100">
               <ZoomIn className="h-3 w-3" />
               Inspect scan
             </span>
@@ -76,8 +76,8 @@ export const HistoryDocumentPlate: React.FC<HistoryDocumentPlateProps> = ({
 
   return (
     <figure className="history-print-doc my-3.5 overflow-hidden rounded-xl border border-[#D8D0C2] bg-[#FAF6EE] shadow-sm dark:border-[#343C37] dark:bg-[#19201C]">
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#18221D] px-3.5 py-2">
-        <span className="text-[10px] font-bold tracking-[0.14em] text-[#D5BA82] uppercase">
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-[var(--plate-header-bg)] px-3.5 py-2">
+        <span className="text-[10px] font-bold tracking-[0.14em] text-[var(--plate-header-accent)] uppercase">
           {spec.tag}
         </span>
         {canInspect && (

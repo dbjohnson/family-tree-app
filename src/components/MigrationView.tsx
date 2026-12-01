@@ -13,6 +13,8 @@ import type { GrandparentSlot } from '../lib/relationships.ts';
 import {
   buildMigrationData,
   describeMigrationEra,
+  getMigrationDefaultHubId,
+  getMigrationEraPresets,
   projectLonLat,
   US_STATES_GEO,
   type MigrationHubNode,
@@ -129,13 +131,14 @@ export const MigrationView: React.FC<MigrationViewProps> = ({
     [data, rootId, scope],
   );
 
+  const defaultHubId = getMigrationDefaultHubId();
   const [playYear, setPlayYear] = useState<number>(dataset.maxYear);
   const currentYear = Math.min(dataset.maxYear, Math.round(playYear));
   const [playing, setPlaying] = useState(false);
   const [disabledLines, setDisabledLines] = useState<Set<GrandparentSlot>>(() => new Set());
   const [selection, setSelection] = useState<Selection>(() =>
-    dataset.hubById.westtn
-      ? { kind: 'hub', id: 'westtn' }
+    dataset.hubById[defaultHubId]
+      ? { kind: 'hub', id: defaultHubId }
       : dataset.hubs[0]
         ? { kind: 'hub', id: dataset.hubs[0].spec.id }
         : null,
@@ -149,10 +152,10 @@ export const MigrationView: React.FC<MigrationViewProps> = ({
     setDisabledLines(new Set());
     setSelection((prev) => {
       if (prev?.kind === 'hub' && dataset.hubById[prev.id]) return prev;
-      if (dataset.hubById.westtn) return { kind: 'hub', id: 'westtn' };
+      if (dataset.hubById[defaultHubId]) return { kind: 'hub', id: defaultHubId };
       return dataset.hubs[0] ? { kind: 'hub', id: dataset.hubs[0].spec.id } : null;
     });
-  }, [dataset.rootPersonId, dataset.scope, dataset.maxYear, dataset.hubById, dataset.hubs]);
+  }, [dataset.rootPersonId, dataset.scope, dataset.maxYear, dataset.hubById, dataset.hubs, defaultHubId]);
 
   // Smooth requestAnimationFrame playback matching the documentary's progressive curve sweep
   useEffect(() => {
@@ -246,7 +249,7 @@ export const MigrationView: React.FC<MigrationViewProps> = ({
   );
 
   const eraPresets = useMemo(() => {
-    const candidates = [1662, 1775, 1818, 1865, 1974];
+    const candidates = getMigrationEraPresets();
     const valid = candidates.filter((y) => y >= dataset.minYear && y < dataset.maxYear);
     return [
       ...valid.map((y) => ({ label: String(y), year: y })),
@@ -591,7 +594,7 @@ export const MigrationView: React.FC<MigrationViewProps> = ({
                   const pTo = projectLonLat(toHub.spec.lon, toHub.spec.lat);
                   const segDist = Math.hypot(pTo[0] - pFrom[0], pTo[1] - pFrom[1]) || 1;
                   const toHubRadius =
-                    toHub.spec.id === 'westtn'
+                    toHub.spec.id === defaultHubId
                       ? 9
                       : Math.min(7.5, 3.8 + Math.sqrt(toHub.people.length) * 0.7);
                   // Stop the completed arrow tip cleanly outside the destination hub dot
@@ -684,10 +687,10 @@ export const MigrationView: React.FC<MigrationViewProps> = ({
                   const colorKey: MigrationLineKey =
                     hub.lineSlots.length === 1 ? hub.lineSlots[0] : 'combined';
                   const dotColor =
-                    hub.spec.id === 'westtn'
+                    hub.spec.id === defaultHubId
                       ? 'var(--mig-line-pat-gf)'
                       : LINE_COLOR_VAR[colorKey];
-                  const baseRadius = hub.spec.id === 'westtn'
+                  const baseRadius = hub.spec.id === defaultHubId
                     ? 6.8
                     : hub.isMajorHub
                       ? 5.6
@@ -1004,7 +1007,8 @@ export const StaticMigrationMap: React.FC<{
 
   if (dataset.hubs.length === 0) return null;
 
-  const hasCombined = dataset.hubs.some((h) => h.spec.id !== 'westtn' && h.lineSlots.length !== 1);
+  const defaultHubId = getMigrationDefaultHubId();
+  const hasCombined = dataset.hubs.some((h) => h.spec.id !== defaultHubId && h.lineSlots.length !== 1);
 
   return (
     <section className="history-print-map mt-5 pt-2">
@@ -1012,8 +1016,8 @@ export const StaticMigrationMap: React.FC<{
         Ancestral migration map
       </div>
       <figure className="overflow-hidden rounded-xl border border-[#CFC6B6] bg-[#FAF6EE]">
-        <div className="flex flex-wrap items-center justify-between gap-2 bg-[#18221D] px-4 py-2">
-          <span className="text-[10.5px] font-bold tracking-[0.14em] text-[#D5BA82] uppercase">
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-[var(--plate-header-bg)] px-4 py-2">
+          <span className="text-[10.5px] font-bold tracking-[0.14em] text-[var(--plate-header-accent)] uppercase">
             ANCESTRAL MIGRATION ROUTES · {dataset.minYear} TO {dataset.maxYear}
           </span>
           <span className="text-[10px] text-[#D5D0C5]">
@@ -1090,7 +1094,7 @@ export const StaticMigrationMap: React.FC<{
                 const pTo = projectLonLat(toHub.spec.lon, toHub.spec.lat);
                 const segDist = Math.hypot(pTo[0] - pFrom[0], pTo[1] - pFrom[1]) || 1;
                 const toHubRadius =
-                  toHub.spec.id === 'westtn'
+                  toHub.spec.id === defaultHubId
                     ? 9
                     : Math.min(7.5, 3.8 + Math.sqrt(toHub.people.length) * 0.7);
                 const maxT = Math.max(0.62, Math.min(0.96, 1 - (toHubRadius + 4.5) / segDist));
@@ -1126,11 +1130,11 @@ export const StaticMigrationMap: React.FC<{
                 const colorKey: MigrationLineKey =
                   hub.lineSlots.length === 1 ? hub.lineSlots[0] : 'combined';
                 const dotColor =
-                  hub.spec.id === 'westtn'
+                  hub.spec.id === defaultHubId
                     ? PRINT_LINE_COLORS['paternal-grandfather']
                     : PRINT_LINE_COLORS[colorKey];
                 const r =
-                  hub.spec.id === 'westtn'
+                  hub.spec.id === defaultHubId
                     ? 6.8
                     : hub.isMajorHub
                       ? 5.6

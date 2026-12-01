@@ -140,6 +140,18 @@ export function getMigrationRegions(): MigrationRegionSpec[] {
   return getActiveFamilyContent().migration.regions;
 }
 
+export const DEFAULT_ERA_PRESETS = [1662, 1775, 1818, 1865, 1974];
+export const DEFAULT_FEATURED_HUB_ID = 'westtn';
+
+export function getMigrationEraPresets(): number[] {
+  const configured = getActiveFamilyContent().migration.eraPresets;
+  return configured && configured.length > 0 ? configured : DEFAULT_ERA_PRESETS;
+}
+
+export function getMigrationDefaultHubId(): string {
+  return getActiveFamilyContent().migration.defaultHubId || DEFAULT_FEATURED_HUB_ID;
+}
+
 export function getMigrationRiverOverlay(): Array<[number, number]> {
   return getActiveFamilyContent().migration.riverOverlay || [];
 }

@@ -23,8 +23,15 @@ import {
   getHistoryInsetMaps,
   matchHistoryInsetMapId,
 } from '../src/lib/historyInsetMaps.ts';
-import { buildMigrationData, resolveRawPlace } from '../src/lib/migration.ts';
-import { cleanupTreeData } from '../src/lib/normalize.ts';
+import { EUROPE_COUNTRIES_GEO } from '../src/lib/europeGeo.ts';
+import {
+  buildMigrationData,
+  getMigrationDefaultHubId,
+  getMigrationEraPresets,
+  resolveRawPlace,
+  US_STATES_GEO,
+} from '../src/lib/migration.ts';
+import { cleanupTreeData, normalizePlace } from '../src/lib/normalize.ts';
 import { parseNoteBlocks } from '../src/lib/noteFormat.ts';
 import { resolvePersonFromParam } from '../src/lib/personLinks.ts';
 import {
@@ -261,6 +268,19 @@ test('default migration engine maps US states and Europe without custom config',
   assert.ok(mig.hubs.length >= 4);
   assert.ok(mig.routes.some((r) => r.fromHubId === 'europe_arrival' && r.toHubId === 'state_il'));
   assert.ok(mig.eraBirthplaces.length > 0);
+  assert.deepEqual(getMigrationEraPresets(), [1662, 1775, 1818, 1865, 1974]);
+  assert.equal(getMigrationDefaultHubId(), 'westtn');
+
+  // Verify northern New England states and Italy label/polygon support
+  const stateAbbrs = new Set(US_STATES_GEO.map((s) => s.abbr));
+  for (const abbr of ['VT', 'NH', 'ME']) {
+    assert.ok(stateAbbrs.has(abbr), `Missing ${abbr} in US_STATES_GEO`);
+    const st = US_STATES_GEO.find((s) => s.abbr === abbr)!;
+    assert.ok(st.rings.length > 0 && st.label !== null);
+  }
+  const italy = EUROPE_COUNTRIES_GEO.find((c) => c.id === 'IT');
+  assert.equal(italy?.name, 'ITALY');
+  assert.ok(Array.isArray(italy?.label) && italy.label.length === 2);
 });
 
 test('familyContentLoader loads flat and per-track paternal/maternal history files', () => {
@@ -341,10 +361,35 @@ test('familyContentLoader loads flat and per-track paternal/maternal history fil
       }),
     );
 
+    fs.writeFileSync(
+      path.join(tmpDir, 'history', 'migration.json'),
+      JSON.stringify({
+        hubs: {
+          detroit_mi: {
+            id: 'detroit_mi',
+            name: 'Detroit, Michigan',
+            shortLabel: 'Detroit, MI',
+            lon: -83.05,
+            lat: 42.33,
+            region: 'midwest',
+            labelOffset: [9, 3, 'start'],
+            stateCode: 'MI',
+            major: true,
+          },
+        },
+        placeRules: [{ hubId: 'detroit_mi', stateCode: 'MI', keywords: ['detroit', 'michigan'] }],
+        regions: [{ id: 'midwest', label: 'Midwest', shortLabel: 'Midwest' }],
+        eraPresets: [1635, 1700, 1790, 1850, 1900, 1935],
+        defaultHubId: 'detroit_mi',
+      }),
+    );
+
     const bundle = loadFamilyContentFromDisk(tmpDir);
     setActiveFamilyContent(bundle);
 
     assert.equal(bundle.config.title, 'Orlandi Family Tree');
+    assert.deepEqual(getMigrationEraPresets(), [1635, 1700, 1790, 1850, 1900, 1935]);
+    assert.equal(getMigrationDefaultHubId(), 'detroit_mi');
     assert.ok(getHistoryDocumentPlates().bologna_ship);
     assert.deepEqual(matchHistoryDocumentPlateIds('Paternal Orlandi History'), ['bologna_ship']);
     assert.ok(getHistoryInsetMaps().great_lakes);
@@ -434,6 +479,9 @@ test('note formatter, normalize, staticSite PBKDF2, wiki URL parser, and 3-way m
   const base = makeSyntheticTree();
   const { data: cleaned } = cleanupTreeData(base);
   assert.equal(Object.keys(cleaned.people).length, 7);
+  assert.equal(normalizePlace('Prince Georges County, Maryland, USA'), "Prince George's County, Maryland, USA");
+  assert.equal(normalizePlace('Prince George County, Virginia, USA'), 'Prince George County, Virginia, USA');
+  assert.equal(normalizePlace("Prince George's County, Virginia, USA"), 'Prince George County, Virginia, USA');
 
   const local = updatePerson(base, 'I1', (p) => ({ ...p, nickname: 'Ellie' }));
   const remote = updatePerson(base, 'I2', (p) => ({ ...p, nickname: 'Marc' }));
@@ -441,4 +489,28 @@ test('note formatter, normalize, staticSite PBKDF2, wiki URL parser, and 3-way m
   assert.equal(merged.conflicts.length, 0);
   assert.equal(merged.merged.people.I1.nickname, 'Ellie');
   assert.equal(merged.merged.people.I2.nickname, 'Marc');
+});
+
+test('FAMILY_THEME env var overrides default palette and normalizes aliases', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-theme-'));
+  const prevTheme = process.env.FAMILY_THEME;
+  try {
+    fs.writeFileSync(
+      path.join(tmpDir, 'family.config.json'),
+      JSON.stringify({ slug: 'sample-tree', title: 'Sample Tree' }),
+    );
+    delete process.env.FAMILY_THEME;
+    assert.equal(loadFamilyContentFromDisk(tmpDir).config.theme, 'forest');
+
+    process.env.FAMILY_THEME = 'violet';
+    assert.equal(loadFamilyContentFromDisk(tmpDir).config.theme, 'indigo');
+
+    delete process.env.FAMILY_THEME;
+    fs.writeFileSync(path.join(tmpDir, '.env'), 'FAMILY_THEME=indigo\n');
+    assert.equal(loadFamilyContentFromDisk(tmpDir).config.theme, 'indigo');
+  } finally {
+    if (prevTheme === undefined) delete process.env.FAMILY_THEME;
+    else process.env.FAMILY_THEME = prevTheme;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

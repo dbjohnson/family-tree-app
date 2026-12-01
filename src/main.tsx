@@ -6,6 +6,9 @@ import './index.css';
 import { App } from './App.tsx';
 
 setActiveFamilyContent(familyContent);
+if (typeof document !== 'undefined') {
+  document.documentElement.dataset.palette = familyContent.config.theme || 'forest';
+}
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

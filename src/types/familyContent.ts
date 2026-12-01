@@ -9,6 +9,7 @@ export interface HistoryTrackConfig {
 export interface FamilyConfig {
   slug: string;
   title: string;
+  theme?: string;
   r2Bucket?: string;
   r2Worker?: string;
   defaultSeedFile?: string;
@@ -116,6 +117,7 @@ export interface HistoryInsetMapSpec {
   latMax: number;
   mode?: 'us' | 'europe' | 'europe_uk';
   focalStates?: string[];
+  focalCountries?: string[];
   stateLabels?: string[];
   pins: InsetMapPin[];
   arcs?: InsetMapArc[];
@@ -205,6 +207,8 @@ export interface MigrationConfig {
   regionRules?: MigrationRegionRule[];
   eraBuckets?: MigrationEraBucket[];
   eraDescriptions?: MigrationEraDescription[];
+  eraPresets?: number[];
+  defaultHubId?: string;
   dashedFromHubs?: string[];
   dashedToHubs?: string[];
   routeCurves?: Record<string, number>;

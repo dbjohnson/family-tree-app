@@ -1,6 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { buildDefaultMigrationConfig, BASE_WIKI_TOPICS } from '../lib/familyContent.ts';
+import {
+  BASE_WIKI_TOPICS,
+  buildDefaultMigrationConfig,
+  normalizeThemePalette,
+} from '../lib/familyContent.ts';
 import type {
   FamilyConfig,
   FamilyContentBundle,
@@ -23,6 +27,29 @@ function readTextIfExists(filePath: string): string | null {
   return raw ? raw : null;
 }
 
+function readDotEnvKey(familyDir: string, keys: string[]): string | undefined {
+  for (const name of ['.env.local', '.env']) {
+    const filePath = path.join(familyDir, name);
+    if (!fs.existsSync(filePath)) continue;
+    const raw = fs.readFileSync(filePath, 'utf-8');
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const cleaned = trimmed.startsWith('export ') ? trimmed.slice(7).trim() : trimmed;
+      const eq = cleaned.indexOf('=');
+      if (eq <= 0) continue;
+      const key = cleaned.slice(0, eq).trim();
+      if (!keys.includes(key)) continue;
+      let val = cleaned.slice(eq + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      }
+      if (val) return val;
+    }
+  }
+  return undefined;
+}
+
 export function loadFamilyConfigFromDisk(familyDir: string): FamilyConfig {
   const configPath = path.join(familyDir, 'family.config.json');
   const fromConfig = readJsonIfExists<Partial<FamilyConfig>>(configPath);
@@ -32,10 +59,16 @@ export function loadFamilyConfigFromDisk(familyDir: string): FamilyConfig {
   const dirSlug = path.basename(path.resolve(familyDir)).toLowerCase().replace(/[^a-z0-9-]+/g, '-') || 'family-tree';
   const title = fromConfig?.title || fromMeta?.title || 'Family Tree';
   const slug = fromConfig?.slug || dirSlug;
+  const envTheme =
+    process.env.FAMILY_THEME ||
+    process.env.VITE_FAMILY_THEME ||
+    readDotEnvKey(familyDir, ['FAMILY_THEME', 'VITE_FAMILY_THEME']);
+  const theme = normalizeThemePalette(envTheme || fromConfig?.theme);
 
   return {
     slug,
     title,
+    theme,
     r2Bucket: fromConfig?.r2Bucket || slug,
     r2Worker: fromConfig?.r2Worker || fromConfig?.r2Bucket || slug,
     ...(fromConfig?.defaultSeedFile ? { defaultSeedFile: fromConfig.defaultSeedFile } : {}),
@@ -109,6 +142,12 @@ function mergeMigration(target: MigrationConfig, incoming: Partial<MigrationConf
   }
   if (incoming.eraDescriptions && incoming.eraDescriptions.length > 0) {
     target.eraDescriptions = incoming.eraDescriptions;
+  }
+  if (incoming.eraPresets && incoming.eraPresets.length > 0) {
+    target.eraPresets = incoming.eraPresets;
+  }
+  if (incoming.defaultHubId) {
+    target.defaultHubId = incoming.defaultHubId;
   }
   if (incoming.dashedFromHubs && incoming.dashedFromHubs.length > 0) {
     target.dashedFromHubs = [...new Set([...(target.dashedFromHubs || []), ...incoming.dashedFromHubs])];

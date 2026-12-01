@@ -173,11 +173,29 @@ export const BASE_WIKI_TOPICS: Record<string, WikiTopicFallback> = {
   },
 };
 
+export type FamilyThemePalette = 'forest' | 'indigo';
+
+export function normalizeThemePalette(raw?: string): FamilyThemePalette {
+  const clean = (raw || '').trim().toLowerCase();
+  if (
+    clean === 'indigo' ||
+    clean === 'violet' ||
+    clean === 'midnight' ||
+    clean === 'blue-violet' ||
+    clean === 'blueviolet' ||
+    clean === 'deep-blue'
+  ) {
+    return 'indigo';
+  }
+  return 'forest';
+}
+
 export function createEmptyFamilyContent(): FamilyContentBundle {
   return {
     config: {
       slug: 'family-tree',
       title: 'Family Tree',
+      theme: 'forest',
       historyTracks: [],
     },
     documents: {
@@ -215,6 +233,7 @@ export function setActiveFamilyContent(bundle: FamilyContentBundle): void {
     config: {
       slug: bundle.config?.slug || 'family-tree',
       title: bundle.config?.title || 'Family Tree',
+      theme: normalizeThemePalette(bundle.config?.theme),
       ...(bundle.config?.r2Bucket ? { r2Bucket: bundle.config.r2Bucket } : {}),
       ...(bundle.config?.r2Worker ? { r2Worker: bundle.config.r2Worker } : {}),
       ...(bundle.config?.defaultSeedFile ? { defaultSeedFile: bundle.config.defaultSeedFile } : {}),

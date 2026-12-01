@@ -410,12 +410,16 @@ export function normalizeDate(raw?: string): NormalizedDateResult {
   return { value: trimmed, valid: false, error: `Unrecognized date format: "${trimmed}"` };
 }
 
-function normalizeCountySegment(seg: string): string {
+function normalizeCountySegment(seg: string, stateName?: string): string {
   let s = seg.trim().replace(/\s+/g, ' ');
   // Fix common county spelling variants (idempotent)
   s = s.replace(/\bMc\s+Nairy\b/gi, 'McNairy');
   s = s.replace(/\bMcnairy\b/g, 'McNairy');
-  s = s.replace(/\bPrince George(?:'s|s)?\b/gi, "Prince George's");
+  if (stateName === 'Maryland') {
+    s = s.replace(/\bPrince George(?:'s|s)?\b/gi, "Prince George's");
+  } else if (stateName === 'Virginia') {
+    s = s.replace(/\bPrince George(?:'s|s)\b/gi, 'Prince George');
+  }
   // Expand "Co." / "Co" to "County"
   s = s.replace(/\bCo\.?$/i, 'County');
   s = s.replace(/\bCo\.\s+/gi, 'County ');
@@ -482,10 +486,12 @@ export function normalizePlace(raw?: string): string {
     }
   }
 
+  const stateName = isUSA && parts.length >= 1 ? parts[parts.length - 1] : undefined;
+
   // Normalize county segment (the part directly before the US state)
   if (isUSA && parts.length >= 2) {
     const countyIdx = parts.length - 2;
-    let countySeg = normalizeCountySegment(parts[countyIdx]);
+    let countySeg = normalizeCountySegment(parts[countyIdx], stateName);
     const bareCountyLower = countySeg.replace(/\s+County$/i, '').toLowerCase();
 
     // Only append "County" if it's a known county (not a city like "Ann Arbor" or "Columbus")
@@ -503,13 +509,17 @@ export function normalizePlace(raw?: string): string {
     parts[0] = parts[0].replace(/^District/i, 'Civil District');
   }
 
-  // Also normalize any earlier segments with "Mc Nairy" or "Prince Georges"
+  // Also normalize any earlier segments with "Mc Nairy" or state-specific "Prince George('s)"
   for (let i = 0; i < parts.length; i++) {
     if (i !== parts.length - 1) {
       parts[i] = parts[i]
         .replace(/\bMc\s+Nairy\b/gi, 'McNairy')
-        .replace(/\bMcnairy\b/g, 'McNairy')
-        .replace(/\bPrince George(?:'s|s)?\b/gi, "Prince George's");
+        .replace(/\bMcnairy\b/g, 'McNairy');
+      if (stateName === 'Maryland') {
+        parts[i] = parts[i].replace(/\bPrince George(?:'s|s)?\b/gi, "Prince George's");
+      } else if (stateName === 'Virginia') {
+        parts[i] = parts[i].replace(/\bPrince George(?:'s|s)\b/gi, 'Prince George');
+      }
     }
   }
 
