@@ -21,6 +21,7 @@ export interface ParsedUiState {
   viewMode: TreeViewMode;
   ancestorDepth: number;
   descendantDepth: number;
+  showSiblings: boolean;
   viewport: CanvasViewportState;
 }
 
@@ -33,12 +34,14 @@ export interface LinkableUiState {
   viewMode: TreeViewMode;
   ancestorDepth: number;
   descendantDepth: number;
+  showSiblings?: boolean;
   viewport: CanvasViewportState;
 }
 
 export const DEFAULT_VIEW_MODE: TreeViewMode = 'horizontal';
 export const DEFAULT_ANCESTOR_DEPTH = 4;
 export const DEFAULT_DESCENDANT_DEPTH = 2;
+export const DEFAULT_SHOW_SIBLINGS = true;
 export const DEFAULT_ZOOM = 'fit' as const;
 export const MIN_ZOOM = 0.18;
 export const MAX_ZOOM = 2.2;
@@ -76,6 +79,14 @@ function parseClampedInt(raw: string | null, min: number, max: number, fallback:
   const n = Number.parseInt(raw, 10);
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, n));
+}
+
+function parseBoolParam(raw: string | null, fallback: boolean): boolean {
+  if (raw === null) return fallback;
+  const val = raw.trim().toLowerCase();
+  if (val === '0' || val === 'false' || val === 'no' || val === 'off') return false;
+  if (val === '1' || val === 'true' || val === 'yes' || val === 'on') return true;
+  return fallback;
 }
 
 function parseZoom(raw: string | null): number | 'fit' | undefined {
@@ -134,6 +145,7 @@ export function parseUiStateFromSearch(data: FamilyTreeData, search: string): Pa
   const defaultAnc = rawLayout === 'descendants' ? 0 : DEFAULT_ANCESTOR_DEPTH;
   const ancestorDepth = parseClampedInt(params.get('anc'), 0, 6, defaultAnc);
   const descendantDepth = parseClampedInt(params.get('desc'), 0, 7, getDefaultDescendantDepth());
+  const showSiblings = parseBoolParam(params.get('sib') ?? params.get('siblings'), DEFAULT_SHOW_SIBLINGS);
 
   const rawTab = (params.get('tab') || '').trim().toLowerCase() as DrawerTab;
   const drawerTab: DrawerTab = VALID_DRAWER_TABS.has(rawTab) ? rawTab : 'overview';
@@ -151,6 +163,7 @@ export function parseUiStateFromSearch(data: FamilyTreeData, search: string): Pa
     viewMode,
     ancestorDepth,
     descendantDepth,
+    showSiblings,
     viewport: {
       zoom,
       ...(center !== undefined ? { center } : {}),
@@ -179,6 +192,8 @@ export function buildUiStateUrl(
     'view',
     'anc',
     'desc',
+    'sib',
+    'siblings',
     'zoom',
     'center',
   ]) {
@@ -218,6 +233,11 @@ export function buildUiStateUrl(
 
   if (state.descendantDepth !== getDefaultDescendantDepth()) {
     p.set('desc', String(state.descendantDepth));
+  }
+
+  const effectiveShowSiblings = state.showSiblings ?? DEFAULT_SHOW_SIBLINGS;
+  if (effectiveShowSiblings !== DEFAULT_SHOW_SIBLINGS) {
+    p.set('sib', effectiveShowSiblings ? '1' : '0');
   }
 
   if (typeof state.viewport.zoom === 'number' && Number.isFinite(state.viewport.zoom)) {

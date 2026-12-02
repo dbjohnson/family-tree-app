@@ -122,7 +122,8 @@ export const HistoryInsetMap: React.FC<HistoryInsetMapProps> = ({ spec }) => {
     // Pre-compute projected pin radii so arrowheads stop cleanly right outside each marker
     const projectedPins = spec.pins.map((pin) => {
       const [px, py] = proj(pin.lon, pin.lat);
-      const r = pin.r ?? (pin.muted ? 4.2 : 6);
+      const colCount = pin.colors?.length ?? (pin.color2 ? 2 : 1);
+      const r = pin.r ?? (colCount >= 3 ? 7 : pin.muted ? 4.2 : 6);
       const extra = pin.shape === 'diamond' ? 1.28 : 1;
       return { px, py, clearR: r * extra + 3.5 };
     });
@@ -206,14 +207,18 @@ export const HistoryInsetMap: React.FC<HistoryInsetMapProps> = ({ spec }) => {
 
     const pins = spec.pins.map((pin, idx) => {
       const [px, py] = proj(pin.lon, pin.lat);
-      const col = pin.color ?? '#2C5B46';
-      const r = pin.r ?? (pin.muted ? 4.2 : 6);
+      const cols =
+        pin.colors && pin.colors.length > 0
+          ? pin.colors
+          : pin.color2
+            ? [pin.color ?? '#2C5B46', pin.color2]
+            : [pin.color ?? '#2C5B46'];
+      const r = pin.r ?? (cols.length >= 3 ? 7 : pin.muted ? 4.2 : 6);
       return {
         key: `pin-${idx}`,
         px,
         py,
-        col,
-        col2: pin.color2,
+        cols,
         r,
         shape: pin.shape ?? 'circle',
         dx: pin.dx ?? 12,
@@ -456,19 +461,39 @@ export const HistoryInsetMap: React.FC<HistoryInsetMapProps> = ({ spec }) => {
                     points={`${pin.px},${(pin.py - dr).toFixed(1)} ${(pin.px + dr).toFixed(1)},${pin.py} ${pin.px},${(pin.py + dr).toFixed(1)} ${(pin.px - dr).toFixed(1)},${pin.py}`}
                     fill={EVENT_MARKER_COLOR}
                   />
-                ) : pin.col2 ? (
+                ) : pin.cols.length >= 3 ? (
+                  <>
+                    {pin.cols.map((c, idx) => {
+                      const n = pin.cols.length;
+                      const a0 = -Math.PI / 2 + (idx * 2 * Math.PI) / n;
+                      const a1 = -Math.PI / 2 + ((idx + 1) * 2 * Math.PI) / n;
+                      const x0 = pin.px + pin.r * Math.cos(a0);
+                      const y0 = pin.py + pin.r * Math.sin(a0);
+                      const x1 = pin.px + pin.r * Math.cos(a1);
+                      const y1 = pin.py + pin.r * Math.sin(a1);
+                      const large = a1 - a0 > Math.PI ? 1 : 0;
+                      return (
+                        <path
+                          key={idx}
+                          d={`M ${pin.px},${pin.py} L ${x0.toFixed(1)},${y0.toFixed(1)} A ${pin.r},${pin.r} 0 ${large},1 ${x1.toFixed(1)},${y1.toFixed(1)} Z`}
+                          fill={c}
+                        />
+                      );
+                    })}
+                  </>
+                ) : pin.cols.length === 2 ? (
                   <>
                     <path
                       d={`M ${pin.px},${(pin.py - pin.r).toFixed(1)} A ${pin.r},${pin.r} 0 0,0 ${pin.px},${(pin.py + pin.r).toFixed(1)} Z`}
-                      fill={pin.col}
+                      fill={pin.cols[0]}
                     />
                     <path
                       d={`M ${pin.px},${(pin.py - pin.r).toFixed(1)} A ${pin.r},${pin.r} 0 0,1 ${pin.px},${(pin.py + pin.r).toFixed(1)} Z`}
-                      fill={pin.col2}
+                      fill={pin.cols[1]}
                     />
                   </>
                 ) : (
-                  <circle cx={pin.px} cy={pin.py} r={pin.r} fill={pin.col} />
+                  <circle cx={pin.px} cy={pin.py} r={pin.r} fill={pin.cols[0]} />
                 )}
 
               <text

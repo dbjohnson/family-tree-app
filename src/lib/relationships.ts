@@ -5,18 +5,20 @@ export interface RelativeSummary {
   parents: { father?: Person; mother?: Person; familyId?: string };
   spouses: { person?: Person; familyId: string; marriageDate?: string; marriagePlace?: string; children: Person[] }[];
   siblings: Person[];
+  halfSiblings: Person[];
 }
 
 export function getImmediateRelatives(data: FamilyTreeData, personId: string): RelativeSummary {
   const person = data.people[personId];
   if (!person) {
-    return { parents: {}, spouses: [], siblings: [] };
+    return { parents: {}, spouses: [], siblings: [], halfSiblings: [] };
   }
 
   let father: Person | undefined;
   let mother: Person | undefined;
   let parentFamilyId: string | undefined;
   const siblingIds = new Set<string>();
+  const ownChildFams = new Set(person.familyAsChildIds);
 
   for (const famId of person.familyAsChildIds) {
     const fam = data.families[famId];
@@ -28,6 +30,22 @@ export function getImmediateRelatives(data: FamilyTreeData, personId: string): R
     }
     for (const cid of fam.childIds) {
       if (cid !== personId && data.people[cid]) siblingIds.add(cid);
+    }
+  }
+
+  const halfSiblingIds = new Set<string>();
+  for (const parent of [father, mother]) {
+    if (!parent) continue;
+    for (const famId of parent.familyAsSpouseIds) {
+      if (ownChildFams.has(famId)) continue;
+      const fam = data.families[famId];
+      if (!fam) continue;
+      if (father && mother && fam.husbandId === father.id && fam.wifeId === mother.id) continue;
+      for (const cid of fam.childIds) {
+        if (cid !== personId && !siblingIds.has(cid) && data.people[cid]) {
+          halfSiblingIds.add(cid);
+        }
+      }
     }
   }
 
@@ -57,10 +75,16 @@ export function getImmediateRelatives(data: FamilyTreeData, personId: string): R
     .filter((p): p is Person => Boolean(p))
     .sort((a, b) => (extractYear(a.birth?.date) ?? 9999) - (extractYear(b.birth?.date) ?? 9999));
 
+  const halfSiblings = [...halfSiblingIds]
+    .map((id) => data.people[id])
+    .filter((p): p is Person => Boolean(p))
+    .sort((a, b) => (extractYear(a.birth?.date) ?? 9999) - (extractYear(b.birth?.date) ?? 9999));
+
   return {
     parents: { father, mother, familyId: parentFamilyId },
     spouses,
     siblings,
+    halfSiblings,
   };
 }
 
@@ -146,8 +170,13 @@ export function describeRelationship(
       if (bestDown === 3) return isM ? 'Great-grandson' : isF ? 'Great-granddaughter' : 'Great-grandchild';
       return `${ordinal(bestDown - 2)} great-${isM ? 'grandson' : isF ? 'granddaughter' : 'grandchild'}`;
     }
-    // Sibling
+    // Sibling (distinguish half-siblings who only share one parent)
     if (bestUp === 1 && bestDown === 1) {
+      const fromChildFams = new Set(data.people[fromId].familyAsChildIds);
+      const sharesFamily = target.familyAsChildIds.some((fid) => fromChildFams.has(fid));
+      if (!sharesFamily) {
+        return isM ? 'Half-brother' : isF ? 'Half-sister' : 'Half-sibling';
+      }
       return isM ? 'Brother' : isF ? 'Sister' : 'Sibling';
     }
     // Aunt / Uncle
@@ -554,46 +583,4 @@ export function getGrandparentalLinesForPerson(
   personId: string,
 ): GrandparentalLine[] {
   return buildGrandparentalLineIndex(data, rootId).personLines.get(personId) || [];
-}
-
-export type InlineLineChipMode = 'none' | 'all' | 'first-only';
-
-export interface InlineLineChipTracker {
-  seenPeople: Set<string>;
-  emittedAny: boolean;
-  lastLineKey: string | null;
-}
-
-export function createInlineLineChipTracker(
-  initialSingleSlot: GrandparentSlot | null = null,
-): InlineLineChipTracker {
-  return {
-    seenPeople: new Set<string>(),
-    emittedAny: false,
-    lastLineKey: initialSingleSlot,
-  };
-}
-
-/**
- * Return the grandparental line chips to render inline for a person mention
- * inside a prose block or table row, omitting redundant repeats when the same
- * person or the same line signature was just labeled.
- */
-export function consumeInlineLineChips(
-  personId: string,
-  lines: GrandparentalLine[],
-  mode: InlineLineChipMode,
-  tracker?: InlineLineChipTracker,
-): GrandparentalLine[] {
-  if (mode === 'none' || lines.length === 0) return [];
-  const lineKey = lines.map((l) => l.slot).join('|');
-  if (tracker) {
-    if (mode === 'first-only' && tracker.emittedAny) return [];
-    if (tracker.seenPeople.has(personId)) return [];
-    if (tracker.lastLineKey === lineKey) return [];
-    tracker.seenPeople.add(personId);
-    tracker.emittedAny = true;
-    tracker.lastLineKey = lineKey;
-  }
-  return lines;
 }

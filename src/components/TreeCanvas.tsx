@@ -16,6 +16,7 @@ import {
   Network,
   Plus,
   UserPlus,
+  Users,
 } from 'lucide-react';
 import type { FamilyTreeData, Person } from '../types/familyTree.ts';
 import { formatLifespan, formatShortPlace } from '../lib/dates.ts';
@@ -35,6 +36,7 @@ interface TreeCanvasProps {
   viewMode: TreeViewMode;
   ancestorDepth: number;
   descendantDepth: number;
+  showSiblings: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
   viewportCommand?: ViewportCommand | null;
@@ -47,6 +49,7 @@ interface TreeCanvasProps {
   onChangeViewMode: (mode: TreeViewMode) => void;
   onChangeAncestorDepth: (d: number) => void;
   onChangeDescendantDepth: (d: number) => void;
+  onToggleShowSiblings: (show: boolean) => void;
   onAddMissingParent: (childId: string, role: 'father' | 'mother') => void;
   onEditFamilyMarriage?: (familyId: string) => void;
 }
@@ -63,6 +66,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
   viewMode,
   ancestorDepth,
   descendantDepth,
+  showSiblings,
   canGoBack,
   canGoForward,
   viewportCommand,
@@ -75,6 +79,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
   onChangeViewMode,
   onChangeAncestorDepth,
   onChangeDescendantDepth,
+  onToggleShowSiblings,
   onAddMissingParent,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -94,8 +99,8 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
   }, []);
 
   const layout = useMemo(
-    () => computeTreeLayout(data, focusPersonId, viewMode, ancestorDepth, descendantDepth),
-    [data, focusPersonId, viewMode, ancestorDepth, descendantDepth],
+    () => computeTreeLayout(data, focusPersonId, viewMode, ancestorDepth, descendantDepth, showSiblings),
+    [data, focusPersonId, viewMode, ancestorDepth, descendantDepth, showSiblings],
   );
 
   // Precompute media counts & primary portrait per rendered person
@@ -453,7 +458,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
           )}
         </div>
 
-        {/* Right Capsule: View Mode + Generation Depth */}
+        {/* Right Capsule: View Mode + Siblings + Generation Depth */}
         <div className="pointer-events-auto flex h-9 items-center gap-2 rounded-xl border border-[#DDD5C7] bg-[#FFFDF9]/95 px-1.5 shadow-sm backdrop-blur-md">
           <div className="flex h-7 items-center gap-0.5 rounded-lg bg-[#F3EEE4] p-0.5">
             {(
@@ -468,18 +473,37 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
                   key={id}
                   type="button"
                   onClick={() => onChangeViewMode(id)}
-                  className={`flex h-full items-center gap-1.5 rounded-md px-2 text-xs font-medium whitespace-nowrap transition ${
+                  title={`${label} layout`}
+                  aria-label={`${label} layout`}
+                  aria-pressed={active}
+                  className={`flex h-full w-7 items-center justify-center rounded-md transition ${
                     active
                       ? 'bg-[#2C5B46] text-white shadow-2xs'
                       : 'text-[#555E58] hover:text-[#1E2420]'
                   }`}
                 >
                   <Network className={`h-3.5 w-3.5 shrink-0 ${rotateIcon ? '-rotate-90' : ''}`} />
-                  <span className="hidden sm:inline">{label}</span>
                 </button>
               );
             })}
           </div>
+
+          <div className="h-4 w-px bg-[#E3DCCF]" />
+
+          <button
+            type="button"
+            onClick={() => onToggleShowSiblings(!showSiblings)}
+            title={showSiblings ? 'Hide siblings of center person' : 'Show siblings of center person'}
+            aria-pressed={showSiblings}
+            className={`flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium whitespace-nowrap transition ${
+              showSiblings
+                ? 'bg-[#2C5B46] text-white shadow-2xs'
+                : 'text-[#555E58] hover:bg-[#EFE9DC] hover:text-[#1E2420]'
+            }`}
+          >
+            <Users className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden sm:inline">Siblings</span>
+          </button>
 
           <div className="h-4 w-px bg-[#E3DCCF]" />
 

@@ -710,6 +710,27 @@
   display: none;
 }
 
+/* 8.5 x 11 Letter paginated sheets and their measurement stage */
+.history-print-letter-sheet .history-print-doc,
+.history-print-letter-measure .history-print-doc,
+.history-print-letter-sheet .history-print-map,
+.history-print-letter-measure .history-print-map {
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+}
+.history-print-letter-sheet .history-print-doc img,
+.history-print-letter-measure .history-print-doc img {
+  max-height: 5.6in;
+  width: auto;
+  max-width: 100%;
+  margin-inline: auto;
+  object-fit: contain;
+}
+.history-print-letter-sheet .history-print-doc .space-y-3 img,
+.history-print-letter-measure .history-print-doc .space-y-3 img {
+  max-height: 2.75in;
+}
+
 @media print {
   @page {
     size: letter;
@@ -765,17 +786,45 @@
     background: #ffffff !important;
   }
 
-  .history-print-toolbar {
+  .history-print-toolbar,
+  .history-print-letter-measure {
     display: none !important;
   }
 
-  .history-print-document {
+  .history-print-document:not(.history-print-letter-sheet) {
     max-width: none !important;
     margin: 0 !important;
     padding: 0 !important;
     border: none !important;
     border-radius: 0 !important;
     box-shadow: none !important;
+  }
+
+  .history-print-letter-stack {
+    display: block !important;
+    gap: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .history-print-letter-sheet {
+    width: 8.5in !important;
+    height: 10.98in !important;
+    max-height: 10.98in !important;
+    margin: 0 !important;
+    padding: 0.6in 0.65in 0.55in 0.65in !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    break-after: page;
+    page-break-after: always;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .history-print-letter-sheet:last-child {
+    break-after: auto;
+    page-break-after: auto;
   }
 
   .history-print-heading {
@@ -791,7 +840,7 @@
     page-break-inside: avoid;
   }
 
-  .history-print-doc img {
+  .history-print-document:not(.history-print-letter-sheet) .history-print-doc img {
     max-height: 7.2in;
     object-fit: contain;
   }

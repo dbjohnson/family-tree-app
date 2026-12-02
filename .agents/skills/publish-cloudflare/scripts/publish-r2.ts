@@ -40,7 +40,11 @@ import { fileURLToPath } from 'node:url';
 import type { FamilyTreeData, MediaItem } from '../../../../src/types/familyTree.ts';
 import { mergeTrees, type ConflictResolution } from '../../../../src/lib/treeSync.ts';
 import { loadFamilyConfigFromDisk } from '../../../../src/server/familyContentLoader.ts';
-import { loadTreeFromDisk, saveTreeToDisk } from '../../../../src/server/treeApi.ts';
+import {
+  loadSeedBaselineFromDisk,
+  loadTreeFromDisk,
+  saveTreeToDisk,
+} from '../../../../src/server/treeApi.ts';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const APP_ROOT = path.resolve(SCRIPT_DIR, '..', '..', '..', '..');
@@ -382,9 +386,16 @@ function buildStaticBundle(opts: CliOptions, prevState: PublishState | null) {
     addFile(opts.slug, redirectPath, true);
   }
 
-  // 2. Tree JSON data
+  // 2. Tree JSON data (+ compact factual seed baseline for Overview -> Edits)
   const treeKey = `${slugPrefix}${secretPrefix}tree.json`;
   addFile(treeKey, treeJsonPath, false);
+
+  const seedBaseline = loadSeedBaselineFromDisk(ROOT);
+  if (seedBaseline) {
+    const seedJsonPath = path.join(STAGE_DIR, 'seed-baseline.json');
+    fs.writeFileSync(seedJsonPath, JSON.stringify(seedBaseline));
+    addFile(`${slugPrefix}${secretPrefix}seed-baseline.json`, seedJsonPath, false);
+  }
 
   // 3. Local ./media/** files
   const mediaDir = path.join(ROOT, 'media');
@@ -878,6 +889,23 @@ async function deployCloudflareWorker(
     throw new Error(
       `Failed to deploy Worker "${params.workerName}": ${msg} (ensure token includes Account -> Workers Scripts: Edit)`,
     );
+  }
+
+  if (!params.authHash) {
+    // Cloudflare Workers retains existing secret_text bindings across uploads unless deleted.
+    const deleteSecretRes = await fetch(
+      `${API_BASE}/accounts/${accountId}/workers/scripts/${encodeURIComponent(params.workerName)}/secrets/AUTH_HASH`,
+      {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      },
+    );
+    if (!deleteSecretRes.ok && deleteSecretRes.status !== 404) {
+      const errText = await deleteSecretRes.text();
+      throw new Error(
+        `Failed to clear AUTH_HASH secret on Worker "${params.workerName}" (HTTP ${deleteSecretRes.status}): ${errText}`,
+      );
+    }
   }
 
   if (params.customPublicUrl) {

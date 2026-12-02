@@ -8,6 +8,7 @@ import test from 'node:test';
 import {
   findVisibleRawRecordIds,
   generateAncestorHistory,
+  getHistorySubjectInfo,
   resolvePersonAncestorHistory,
 } from '../src/lib/ancestorHistory.ts';
 import {
@@ -39,13 +40,20 @@ import {
   type MediaUploadProgress,
 } from '../src/lib/mediaUpload.ts';
 import { cleanupTreeData, normalizePlace } from '../src/lib/normalize.ts';
-import { parseNoteBlocks } from '../src/lib/noteFormat.ts';
+import {
+  collectSectionPersonIdsByHeadingIdx,
+  parseNoteBlocks,
+  sanitizeBlocksForPrint,
+  type InlineToken,
+} from '../src/lib/noteFormat.ts';
 import { resolvePersonFromParam } from '../src/lib/personLinks.ts';
+import { paginateFlowItems, type PaginatableItem } from '../src/lib/printPagination.ts';
 import {
   buildGrandparentalLineIndex,
   describeRelationship,
 } from '../src/lib/relationships.ts';
 import { deriveFolderSecret } from '../src/lib/staticSite.ts';
+import { buildSeedBaseline, computeSeedEdits } from '../src/lib/seedDiff.ts';
 import { computeTreeLayout } from '../src/lib/treeLayout.ts';
 import {
   addChildToFamily,
@@ -805,4 +813,411 @@ test('getPersonResearchLinks excludes private Tailscale and Family Photo Library
   const links = getPersonResearchLinks(tree, 'I1');
   assert.equal(links.length, 1);
   assert.equal(links[0].url, 'https://archive.org/details/1950-census');
+});
+
+test('computeTreeLayout places center siblings without overlap in vertical and horizontal modes and urlState persists sib', () => {
+  let tree = makeSyntheticTree();
+  const s1 = createPerson(tree, { givenName: 'Sofia', surname: 'Orlandi', sex: 'F', birthDate: '1975' });
+  tree = addChildToFamily(s1.data, 'F1', s1.personId);
+  const s2 = createPerson(tree, { givenName: 'Luca', surname: 'Orlandi', sex: 'M', birthDate: '1981' });
+  tree = addChildToFamily(s2.data, 'F1', s2.personId);
+  // Add a maternal half-sibling (child of mother I3 in another family F4)
+  const hs = createPerson(tree, { givenName: 'Clara', surname: 'Mercer', sex: 'F', birthDate: '1972' });
+  tree = hs.data;
+  tree.families.F4 = { id: 'F4', wifeId: 'I3', childIds: [hs.personId] };
+  tree.people.I3.familyAsSpouseIds.push('F4');
+  tree.people[hs.personId].familyAsChildIds.push('F4');
+
+  assert.equal(describeRelationship(tree, 'I1', s1.personId), 'Sister');
+  assert.equal(describeRelationship(tree, 'I1', hs.personId), 'Half-sister');
+
+  for (const mode of ['vertical', 'horizontal'] as const) {
+    const withoutSibs = computeTreeLayout(tree, 'I1', mode, 3, 1, false);
+    assert.equal(withoutSibs.nodes.filter((n) => n.isSibling).length, 0);
+
+    const withSibs = computeTreeLayout(tree, 'I1', mode, 3, 1, true);
+    const fullSibNodes = withSibs.nodes.filter((n) => n.isSibling && !n.isHalfSibling);
+    const halfSibNodes = withSibs.nodes.filter((n) => n.isHalfSibling);
+    assert.deepEqual(
+      fullSibNodes.map((n) => n.personId),
+      [s1.personId, s2.personId],
+    );
+    assert.deepEqual(
+      halfSibNodes.map((n) => n.personId),
+      [hs.personId],
+    );
+
+    // Verify half-sibling connector attaches to mother I3 and never to father I2
+    const motherEdgeKey = mode === 'horizontal' ? 'h-msib-parent' : 'v-msib-stem';
+    const fatherEdgeKey = mode === 'horizontal' ? 'h-psib-parent' : 'v-psib-stem';
+    assert.ok(withSibs.edges.some((e) => e.key === motherEdgeKey));
+    assert.equal(withSibs.edges.some((e) => e.key === fatherEdgeKey), false);
+
+    for (let i = 0; i < withSibs.nodes.length; i++) {
+      for (let j = i + 1; j < withSibs.nodes.length; j++) {
+        const a = withSibs.nodes[i];
+        const b = withSibs.nodes[j];
+        const overlaps =
+          a.x < b.x + b.width &&
+          a.x + a.width > b.x &&
+          a.y < b.y + b.height &&
+          a.y + a.height > b.y;
+        assert.equal(overlaps, false, `Overlap in ${mode} mode between ${a.key} and ${b.key}`);
+      }
+    }
+  }
+
+  assert.equal(parseUiStateFromSearch(tree, '').showSiblings, true);
+  assert.equal(parseUiStateFromSearch(tree, '?sib=0').showSiblings, false);
+  assert.equal(parseUiStateFromSearch(tree, '?sib=1').showSiblings, true);
+
+  const hiddenUrl = buildUiStateUrl(
+    tree,
+    {
+      section: 'tree',
+      rootPersonId: 'I1',
+      focusPersonId: 'I1',
+      selectedPersonId: null,
+      drawerTab: 'overview',
+      viewMode: DEFAULT_VIEW_MODE,
+      ancestorDepth: DEFAULT_ANCESTOR_DEPTH,
+      descendantDepth: DEFAULT_DESCENDANT_DEPTH,
+      showSiblings: false,
+      viewport: { zoom: 'fit' },
+    },
+    'http://localhost:5175/',
+    { defaultRootPersonId: 'I1' },
+  );
+  assert.equal(hiddenUrl, 'http://localhost:5175/?sib=0');
+});
+
+test('computeSeedEdits tracks factual edits and additions while ignoring media, Summary notes, and place formatting noise', async () => {
+  const seed = makeSyntheticTree();
+  const baseline = buildSeedBaseline(seed);
+
+  // Media-only, Summary-note-only, and formatting-only edits should produce zero entries
+  const noiseOnly = structuredClone(seed);
+  noiseOnly.media.M1 = {
+    id: 'M1',
+    file: './media/photo.jpg',
+    filename: 'photo.jpg',
+    format: 'jpg',
+    type: 'PHOTO',
+    title: 'Portrait',
+  };
+  noiseOnly.people.I1.media.push({ mediaId: 'M1', isPrimary: true });
+  noiseOnly.people.I1.notes.unshift({ title: 'Summary', body: 'Auto-generated summary.' });
+  noiseOnly.people.I4.birth = { date: '1899', place: 'Bologna, Italy' };
+  noiseOnly.people.I2.birth = { date: '4 APR 1948', place: 'Chicago, Illinois, United States of America' };
+  const noiseReport = computeSeedEdits(baseline, noiseOnly);
+  assert.equal(noiseReport.totalCount, 0);
+
+  // Real factual edits and additions are detected and categorized
+  let edited = structuredClone(seed);
+  edited = updatePerson(edited, 'I1', (p) => ({
+    ...p,
+    nickname: 'Ellie',
+    notes: [...p.notes, { title: 'Research note', body: 'Confirmed from Detroit vital index.' }],
+  }));
+  edited = updatePerson(edited, 'I4', (p) => ({
+    ...p,
+    death: { ...p.death, deceased: true, date: '15 MAY 1980', place: 'Chicago, Illinois, USA' },
+  }));
+  const newChild = createPerson(edited, {
+    givenName: 'Sofia',
+    surname: 'Orlandi',
+    sex: 'F',
+    birthDate: '1983',
+  });
+  edited = addChildToFamily(newChild.data, 'F1', newChild.personId);
+  edited.families.F1.marriage = { date: '14 JUN 1974', place: 'Detroit, Michigan, USA' };
+
+  const report = computeSeedEdits(baseline, edited);
+  assert.equal(report.counts.added, 1);
+  assert.equal(report.counts.edited, 2);
+  assert.equal(report.counts.family, 1);
+  assert.equal(report.counts.removed, 0);
+  assert.equal(report.entries[0].category, 'added');
+  assert.equal(report.entries[0].personId, newChild.personId);
+
+  const i1Edit = report.entries.find((e) => e.personId === 'I1' && e.category === 'edited');
+  assert.ok(i1Edit);
+  assert.ok(i1Edit.changes.some((c) => c.field === 'Nickname' && c.kind === 'added' && c.after === 'Ellie'));
+  assert.ok(i1Edit.changes.some((c) => c.field === 'Note' && c.kind === 'added'));
+
+  const famEdit = report.entries.find((e) => e.familyId === 'F1');
+  assert.ok(famEdit);
+  assert.ok(famEdit.changes.some((c) => c.field === 'Marriage date' && c.after === '14 JUN 1974'));
+  assert.ok(famEdit.changes.some((c) => c.field === 'Child' && c.kind === 'added' && c.after === 'Sofia Orlandi'));
+
+  // Verify GET /api/seed middleware serves the seed baseline from defaultSeedFile
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-seed-api-'));
+  try {
+    fs.mkdirSync(path.join(tmpDir, 'seeds'), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, 'seeds', 'Sample.ged'), packGedcom(seed));
+    fs.writeFileSync(
+      path.join(tmpDir, 'family.config.json'),
+      JSON.stringify({ slug: 'sample-tree', title: 'Sample Tree', defaultSeedFile: 'seeds/Sample.ged' }),
+    );
+    saveTreeToDisk(tmpDir, edited);
+
+    const mw = createTreeMiddleware(tmpDir);
+    const server = http.createServer((req, res) => {
+      void mw(req, res, () => {
+        res.statusCode = 404;
+        res.end('not found');
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    assert.ok(addr && typeof addr === 'object');
+    try {
+      const res = await fetch(`http://127.0.0.1:${addr.port}/api/seed`);
+      assert.equal(res.status, 200);
+      const served = (await res.json()) as { sourceFile: string; people: Record<string, unknown> };
+      assert.equal(served.sourceFile, 'Sample.ged');
+      assert.equal(Object.keys(served.people).length, 7);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('collectSectionPersonIdsByHeadingIdx aggregates nested subsections for h2 headings and isolates h3 headings', () => {
+  const md = [
+    '# Family History',
+    '',
+    '## 1. Combined origins',
+    'Intro paragraph mentioning **[Arthur Mercer](person:I6)**.',
+    '',
+    '### First branch',
+    '- **[Giovanni Orlandi](person:I4)** and **[Lucia Conti](person:I5)**.',
+    '',
+    '### Second branch',
+    'Later notes on **[Martha Bell](person:I7)**.',
+    '',
+    '## 2. Next chapter',
+    'Only **[Giovanni Orlandi](person:I4)** appears here.',
+  ].join('\n');
+
+  const blocks = parseNoteBlocks(md);
+  const byHeading = collectSectionPersonIdsByHeadingIdx(blocks);
+
+  const h2FirstIdx = blocks.findIndex((b) => b.kind === 'heading' && b.level === 2);
+  const h3Indices = blocks
+    .map((b, idx) => (b.kind === 'heading' && b.level === 3 ? idx : -1))
+    .filter((idx) => idx !== -1);
+  const h2SecondIdx = blocks.findLastIndex((b) => b.kind === 'heading' && b.level === 2);
+
+  assert.deepEqual(byHeading.get(h2FirstIdx), ['I6', 'I4', 'I5', 'I7']);
+  assert.deepEqual(byHeading.get(h3Indices[0]), ['I4', 'I5']);
+  assert.deepEqual(byHeading.get(h3Indices[1]), ['I7']);
+  assert.deepEqual(byHeading.get(h2SecondIdx), ['I4']);
+});
+
+test('sanitizeBlocksForPrint strips video callouts, video link lists, action links, and bare URLs while keeping prose intact', () => {
+  const tokensText = (tokens: InlineToken[]): string =>
+    tokens
+      .map((t) =>
+        t.kind === 'link'
+          ? t.label
+          : (t.kind === 'bold' || t.kind === 'italic') && t.tokens
+            ? tokensText(t.tokens)
+            : t.text,
+      )
+      .join('');
+
+  const mediaById = {
+    M1169: {
+      id: 'M1169',
+      file: './media/Orlandi_Family_History.mp4',
+      filename: 'Orlandi_Family_History.mp4',
+      format: 'mp4',
+      type: 'VIDEO' as const,
+      title: 'Orlandi Family History Documentary',
+    },
+    M206: {
+      id: 'M206',
+      file: './media/lucille.mp4',
+      filename: 'lucille.mp4',
+      format: 'mp4',
+      type: 'VIDEO' as const,
+      title: 'Lucille Johnson 2002 Interview',
+    },
+    M207: {
+      id: 'M207',
+      file: './media/maye1.mp4',
+      filename: 'maye1.mp4',
+      format: 'mp4',
+      type: 'VIDEO' as const,
+      title: 'Maye Goodwin Property Walk (Part 1)',
+    },
+    M223: {
+      id: 'M223',
+      file: './media/maye2.mp4',
+      filename: 'maye2.mp4',
+      format: 'mp4',
+      type: 'VIDEO' as const,
+      title: 'Maye Goodwin Interview (Part 2)',
+    },
+    M941: {
+      id: 'M941',
+      file: './media/1833_death.jpg',
+      filename: '1833_death.jpg',
+      format: 'jpg',
+      type: 'PHOTO' as const,
+      title: '1833 Sora death act',
+    },
+  };
+
+  const md = [
+    '# History of the ancestors of Ralph Americo Orlandi',
+    '',
+    '> **Family documentary:** **[Watch the Orlandi Family History Documentary (18 min)](media:M1169)**, a narrated history of all four grandparental lines set to traditional Italian mandolin music.',
+    '',
+    'This history traces **[Ralph Americo Orlandi](person:I29)** in [Detroit](https://en.wikipedia.org/wiki/Detroit). His [1833 Sora death act](media:M941) identifies his birthplace.',
+    '',
+    '> "We arrived in 1923," recalled **[Americo Stefano Orlandi](person:I24)**.',
+    '',
+    'Both grandmothers preserved their memories in June 2002 video interviews stored in this archive: [Lucille Johnson 2002 Interview](media:M206), [Maye Goodwin Property Walk (Part 1)](media:M207), and [Maye Goodwin Interview (Part 2)](media:M223).',
+    '',
+    '- Called "Thomas Creasy" by grandmother **[Lucille Evans](person:I5)** in her [2002 interview](media:M206).',
+    '',
+    '[Watch the Johnson Family History Documentary (26 min)](media:M353)',
+    '',
+    'A June 25, 1967 announcement notes his marriage. [Watch the Orlandi Family History Documentary (18 min)](media:M1169).',
+    '',
+    'Born in 1851 (http://dl.antenati.san.beniculturali.it/record.jpg).',
+    '',
+    'https://example.com/standalone-url',
+    '',
+    '*(Note on oral tradition: speculated in [1833 Sora death act](media:M941) that **[Ralph Americo Orlandi](person:I29)** lived nearby.)*',
+  ].join('\n');
+
+  const cleaned = sanitizeBlocksForPrint(parseNoteBlocks(md), mediaById);
+  const paragraphs = cleaned
+    .filter((b) => b.kind === 'paragraph')
+    .map((b) => b.lines.map(tokensText).join('\n'));
+  const quotes = cleaned
+    .filter((b) => b.kind === 'quote')
+    .map((b) => b.lines.map(tokensText).join('\n'));
+  const listItems = cleaned
+    .filter((b) => b.kind === 'ul')
+    .flatMap((b) => b.items.map(tokensText));
+
+  // Documentary blockquote callout is omitted; historical blockquote stays
+  assert.deepEqual(quotes, ['"We arrived in 1923," recalled Americo Stefano Orlandi.']);
+
+  // Video link list, standalone watch link, inline watch sentence, and bare URLs are removed cleanly
+  assert.deepEqual(paragraphs, [
+    'This history traces Ralph Americo Orlandi in Detroit. His 1833 Sora death act identifies his birthplace.',
+    'Both grandmothers preserved their memories in June 2002 video interviews.',
+    'A June 25, 1967 announcement notes his marriage.',
+    'Born in 1851.',
+    '(Note on oral tradition: speculated in 1833 Sora death act that Ralph Americo Orlandi lived nearby.)',
+  ]);
+
+  // Grammatical inline reference remains intact
+  assert.deepEqual(listItems, [
+    'Called "Thomas Creasy" by grandmother Lucille Evans in her 2002 interview.',
+  ]);
+});
+
+test('history documents title themselves after Father and Mother so they can be shared with siblings', () => {
+  const tree = makeSyntheticTree();
+  // Add a full sibling of I1 (same parents I2 Marco Orlandi and I3 Claire Mercer)
+  const sib = createPerson(tree, {
+    givenName: 'Lucas',
+    surname: 'Orlandi',
+    sex: 'M',
+    birthDate: '1982',
+  });
+  const withSib = addChildToFamily(sib.data, 'F1', sib.personId);
+  withSib.people.I1.ancestorHistory = [
+    '# History of the ancestors of Elena Orlandi',
+    '',
+    'This history traces **[Elena Orlandi](person:I1)** across generations.',
+  ].join('\n');
+
+  // Subject helper uses "{Father} and {Mother}" for combined, single parent for tracks, and person fallback when no parents exist
+  const allSubj = getHistorySubjectInfo(withSib, 'I1', 'all');
+  assert.equal(allSubj.title, 'History of Marco Orlandi and Claire Mercer');
+  assert.equal(allSubj.subjectLabel, 'Marco Orlandi and Claire Mercer');
+  assert.equal(allSubj.usesParents, true);
+  assert.match(allSubj.headerSubtitle, /^Marco Orlandi \(.*\) and Claire Mercer \(.*\)$/);
+
+  const patSubj = getHistorySubjectInfo(withSib, 'I1', 'paternal');
+  assert.equal(patSubj.title, 'History of Marco Orlandi');
+  const matSubj = getHistorySubjectInfo(withSib, 'I1', 'maternal');
+  assert.equal(matSubj.title, 'History of Claire Mercer');
+
+  const noParentSubj = getHistorySubjectInfo(withSib, 'I4', 'all');
+  assert.equal(noParentSubj.title, 'History of Giovanni Orlandi');
+  assert.equal(noParentSubj.usesParents, false);
+
+  // Both siblings get the exact same parent-based H1 heading on saved histories
+  const elenaHist = resolvePersonAncestorHistory(withSib, 'I1');
+  const lucasHist = resolvePersonAncestorHistory(withSib, sib.personId);
+  assert.equal(elenaHist.source, 'own');
+  assert.equal(lucasHist.source, 'sibling');
+  assert.match(elenaHist.markdown, /^# History of Marco Orlandi and Claire Mercer\n/);
+  assert.match(lucasHist.markdown, /^# History of Marco Orlandi and Claire Mercer\n/);
+
+  // Generated histories also title and introduce themselves around Father and Mother
+  const genAll = generateAncestorHistory(withSib, sib.personId, { branchFilter: 'all' });
+  const genPat = generateAncestorHistory(withSib, sib.personId, { branchFilter: 'paternal' });
+  const genMat = generateAncestorHistory(withSib, sib.personId, { branchFilter: 'maternal' });
+  assert.match(genAll, /^# History of Marco Orlandi and Claire Mercer\n/);
+  assert.match(genAll, /ancestry of \*\*\[Marco Orlandi\]\(person:I2\)\*\*.* and \*\*\[Claire Mercer\]\(person:I3\)\*\*/);
+  assert.match(genPat, /^# History of Marco Orlandi\n/);
+  assert.match(genMat, /^# History of Claire Mercer\n/);
+});
+
+test('paginateFlowItems packs 8.5 x 11 pages, keeps headings with content, splits tables with repeated headers, and computes TOC page numbers', () => {
+  const items: PaginatableItem[] = [
+    { id: 'h1', height: 36, keepWithNext: true, gapBefore: 0 },
+    { id: 'toc', height: 140, gapBefore: 10 },
+    { id: 'sec1', height: 28, keepWithNext: true, tocKey: 'block-2', gapBefore: 14 },
+    { id: 'p1', height: 160, gapBefore: 8 },
+    { id: 'hr1', height: 2, isDivider: true, gapBefore: 10 },
+    // Heading + subheading + paragraph together exceed remaining space on page 1 (500 - 394 = 106),
+    // so the whole heading chain must move together to page 2 (no orphaned heading on page 1, no trailing hr1).
+    { id: 'sec2', height: 28, keepWithNext: true, tocKey: 'block-5', gapBefore: 14 },
+    { id: 'sub2', height: 22, keepWithNext: true, gapBefore: 12 },
+    { id: 'p2', height: 120, gapBefore: 8 },
+    // Table with 5 rows of 90px + 40px header: fits 4 rows on page 2? Let's check exact math:
+    // Page 2 has 540px: sec2 (28) + sub2 (12+22=34) + p2 (8+120=128) = 190px used, 350px left.
+    // Row 0: gap 10 + header 40 + 90 = 140 (used 330). Row 1: 90 (used 420). Row 2: 90 (used 510).
+    // Row 3: 90 -> 600 > 540 -> breaks to page 3 with repeated header (40 + 90 = 130).
+    { id: 't-r0', height: 90, tableGroupId: 'tbl-1', tableHeaderHeight: 40, gapBefore: 10 },
+    { id: 't-r1', height: 90, tableGroupId: 'tbl-1', tableHeaderHeight: 40, gapBefore: 0 },
+    { id: 't-r2', height: 90, tableGroupId: 'tbl-1', tableHeaderHeight: 40, gapBefore: 0 },
+    { id: 't-r3', height: 90, tableGroupId: 'tbl-1', tableHeaderHeight: 40, gapBefore: 0 },
+    { id: 't-r4', height: 90, tableGroupId: 'tbl-1', tableHeaderHeight: 40, gapBefore: 0 },
+    // Oversized plate taller than page capacity still lands cleanly on its own page without looping
+    { id: 'huge-plate', height: 600, gapBefore: 10 },
+    { id: 'map', height: 320, tocKey: 'bottom', gapBefore: 12 },
+  ];
+
+  const result = paginateFlowItems(items, {
+    firstPageBodyHeight: 500,
+    otherPageBodyHeight: 540,
+    defaultGap: 10,
+  });
+
+  // Page 1 has h1, toc, sec1, p1; trailing hr1 is stripped and sec2 moves with sub2 + p2 to page 2
+  assert.deepEqual(result.pages[0], ['h1', 'toc', 'sec1', 'p1']);
+  assert.deepEqual(result.pages[1], ['sec2', 'sub2', 'p2', 't-r0', 't-r1', 't-r2']);
+  assert.deepEqual(result.pages[2], ['t-r3', 't-r4']);
+  assert.deepEqual(result.pages[3], ['huge-plate']);
+  assert.deepEqual(result.pages[4], ['map']);
+
+  // TOC page numbers match exact 1-based page positions
+  assert.deepEqual(result.pageByTocKey, {
+    'block-2': 1,
+    'block-5': 2,
+    bottom: 5,
+  });
 });

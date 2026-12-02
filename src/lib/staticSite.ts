@@ -72,6 +72,10 @@ export function getStaticTreeUrl(): string {
   return `./${getStaticDataPrefix()}tree.json`;
 }
 
+export function getStaticSeedUrl(): string {
+  return `./${getStaticDataPrefix()}seed-baseline.json`;
+}
+
 // Pure-JS PBKDF2-HMAC-SHA256 fallback (identical to exif-db's unlock.js) so password unlock works even over plain HTTP
 const K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,

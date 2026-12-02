@@ -3,6 +3,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { packGedcom, unpackGedcom } from '../lib/gedcom.ts';
+import { buildSeedBaseline, type SeedBaseline } from '../lib/seedDiff.ts';
 import { generateZipStream, type ZipStreamEntry } from '../lib/zipStream.ts';
 import type { FamilyTreeData, MediaItem } from '../types/familyTree.ts';
 import { loadFamilyConfigFromDisk } from './familyContentLoader.ts';
@@ -52,6 +53,56 @@ async function readBodyBuffer(req: IncomingMessage, maxBytes = 50 * 1024 * 1024)
     chunks.push(buf);
   }
   return Buffer.concat(chunks);
+}
+
+const seedBaselineCache = new Map<
+  string,
+  { seedPath: string; mtimeMs: number; size: number; baseline: SeedBaseline }
+>();
+
+export function resolveSeedFilePath(rootDir: string): string | null {
+  const cfg = loadFamilyConfigFromDisk(rootDir);
+  const candidates: string[] = [];
+  if (cfg.defaultSeedFile) {
+    candidates.push(path.resolve(rootDir, cfg.defaultSeedFile));
+  }
+  const metaPath = path.join(rootDir, 'data', 'meta.json');
+  if (fs.existsSync(metaPath)) {
+    try {
+      const meta = JSON.parse(fs.readFileSync(metaPath, 'utf-8')) as { sourceFile?: string };
+      if (meta.sourceFile) {
+        candidates.push(path.join(rootDir, 'seeds', path.basename(meta.sourceFile)));
+      }
+    } catch {
+      // Ignore malformed meta.json
+    }
+  }
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+export function loadSeedBaselineFromDisk(rootDir: string): SeedBaseline | null {
+  const seedPath = resolveSeedFilePath(rootDir);
+  if (!seedPath) return null;
+  const stat = fs.statSync(seedPath);
+  const cached = seedBaselineCache.get(rootDir);
+  if (
+    cached &&
+    cached.seedPath === seedPath &&
+    cached.mtimeMs === stat.mtimeMs &&
+    cached.size === stat.size
+  ) {
+    return cached.baseline;
+  }
+  const raw = fs.readFileSync(seedPath, 'utf-8');
+  const unpacked = unpackGedcom(raw, { sourceFileName: path.basename(seedPath) });
+  const baseline = buildSeedBaseline(unpacked);
+  seedBaselineCache.set(rootDir, { seedPath, mtimeMs: stat.mtimeMs, size: stat.size, baseline });
+  return baseline;
 }
 
 export function loadTreeFromDisk(rootDir: string): FamilyTreeData {
@@ -344,6 +395,16 @@ export function createTreeMiddleware(rootDir: string) {
       if (pathname === '/api/tree' && req.method === 'GET') {
         const data = loadTreeFromDisk(rootDir);
         sendJson(res, 200, data);
+        return;
+      }
+
+      if (pathname === '/api/seed' && req.method === 'GET') {
+        const baseline = loadSeedBaselineFromDisk(rootDir);
+        if (!baseline) {
+          sendJson(res, 404, { error: 'No seed GEDCOM available' });
+          return;
+        }
+        sendJson(res, 200, baseline);
         return;
       }
 

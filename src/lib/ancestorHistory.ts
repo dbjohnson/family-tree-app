@@ -7,6 +7,134 @@ import { linkWikipediaTopicsInMarkdown } from './wikiLinks.ts';
 
 export type HistoryBranchFilter = 'all' | 'paternal' | 'maternal';
 
+export interface HistorySubjectInfo {
+  /** Heading/modal title, e.g. "History of Jay Wolbert Johnson and Linda Evonne Goodwin" */
+  title: string;
+  /** Subject names without the leading "History of ", e.g. "Jay Wolbert Johnson and Linda Evonne Goodwin" */
+  subjectLabel: string;
+  /** Subtitle with lifespans for the Print View header */
+  headerSubtitle: string;
+  mother?: Person;
+  father?: Person;
+  usesParents: boolean;
+}
+
+function formatPersonWithLifespan(person: Person): string {
+  const life = formatLifespan(person.birth?.date, person.death?.date, person.death?.deceased);
+  return life ? `${person.fullName} (${life})` : person.fullName;
+}
+
+/**
+ * Compute the shareable parent-centered title for a person's history document.
+ * Combined histories use "History of {Father} and {Mother}" so the document can be
+ * shared directly with full siblings; single-branch tracks use that parent's name,
+ * falling back to the person when no matching parent is linked.
+ */
+export function getHistorySubjectInfo(
+  data: FamilyTreeData,
+  personId: string,
+  track: HistoryBranchFilter = 'all',
+): HistorySubjectInfo {
+  const person = data.people[personId];
+  if (!person) {
+    return {
+      title: 'History',
+      subjectLabel: '',
+      headerSubtitle: '',
+      usesParents: false,
+    };
+  }
+
+  const { parents } = getImmediateRelatives(data, personId);
+  const { mother, father } = parents;
+
+  if (track === 'paternal' && father) {
+    return {
+      title: `History of ${father.fullName}`,
+      subjectLabel: father.fullName,
+      headerSubtitle: formatPersonWithLifespan(father),
+      mother,
+      father,
+      usesParents: true,
+    };
+  }
+
+  if (track === 'maternal' && mother) {
+    return {
+      title: `History of ${mother.fullName}`,
+      subjectLabel: mother.fullName,
+      headerSubtitle: formatPersonWithLifespan(mother),
+      mother,
+      father,
+      usesParents: true,
+    };
+  }
+
+  if (track === 'all') {
+    if (father && mother) {
+      const subjectLabel = `${father.fullName} and ${mother.fullName}`;
+      return {
+        title: `History of ${subjectLabel}`,
+        subjectLabel,
+        headerSubtitle: `${formatPersonWithLifespan(father)} and ${formatPersonWithLifespan(mother)}`,
+        mother,
+        father,
+        usesParents: true,
+      };
+    }
+    if (father) {
+      return {
+        title: `History of ${father.fullName}`,
+        subjectLabel: father.fullName,
+        headerSubtitle: formatPersonWithLifespan(father),
+        mother,
+        father,
+        usesParents: true,
+      };
+    }
+    if (mother) {
+      return {
+        title: `History of ${mother.fullName}`,
+        subjectLabel: mother.fullName,
+        headerSubtitle: formatPersonWithLifespan(mother),
+        mother,
+        father,
+        usesParents: true,
+      };
+    }
+  }
+
+  return {
+    title: `History of ${person.fullName}`,
+    subjectLabel: person.fullName,
+    headerSubtitle: formatPersonWithLifespan(person),
+    mother,
+    father,
+    usesParents: false,
+  };
+}
+
+function applyHistoryHeading(markdown: string, title: string): string {
+  const lines = markdown.split('\n');
+  const firstNonEmpty = lines.findIndex((line) => line.trim().length > 0);
+  if (firstNonEmpty === -1) return markdown;
+  if (/^#\s+/.test(lines[firstNonEmpty])) {
+    lines[firstNonEmpty] = `# ${title}`;
+    return lines.join('\n');
+  }
+  return markdown;
+}
+
+function demoteTopHeading(markdown: string): string {
+  const lines = markdown.split('\n');
+  const firstNonEmpty = lines.findIndex((line) => line.trim().length > 0);
+  if (firstNonEmpty !== -1 && /^#\s+/.test(lines[firstNonEmpty])) {
+    lines[firstNonEmpty] = lines[firstNonEmpty].replace(/^#\s+/, '## ');
+    return lines.join('\n');
+  }
+  return markdown;
+}
+
 interface AncestorNode {
   id: string;
   person: Person;
@@ -187,27 +315,49 @@ export function generateAncestorHistory(
   const ancestors = [...pedigree.values()].filter((n) => n.id !== rootId);
   const maxGen = ancestors.reduce((m, n) => Math.max(m, n.minGen), 0);
 
-  const branchTitle =
-    branchFilter === 'paternal'
-      ? 'Paternal Ancestor History'
-      : branchFilter === 'maternal'
-        ? 'Maternal Ancestor History'
-        : 'Ancestor History';
+  const subject = getHistorySubjectInfo(data, rootId, branchFilter);
 
   const lines: string[] = [];
-  lines.push(`# ${branchTitle}: ${root.fullName}`);
+  lines.push(`# ${subject.title}`);
   lines.push('');
 
-  const birthBits = [root.birth?.date, root.birth?.place].filter(Boolean).join(', ');
+  const formatSubjectWithBirth = (p: Person): string => {
+    const bits = [p.birth?.date, p.birth?.place].filter(Boolean).join(', ');
+    return `${personLink(p, true)}${bits ? ` (${bits})` : ''}`;
+  };
+
   const introScope =
     branchFilter === 'paternal'
       ? 'the documented paternal ancestors'
       : branchFilter === 'maternal'
         ? 'the documented maternal ancestors'
         : 'the documented ancestors';
-  lines.push(
-    `${personLink(root, true)}${birthBits ? ` (${birthBits})` : ''} is the focal person for this historical summary covering ${introScope} in **${data.meta.title || 'Family Tree'}**.`,
-  );
+
+  if (branchFilter === 'paternal' && subject.father) {
+    lines.push(
+      `This historical summary covers the documented ancestry of ${formatSubjectWithBirth(subject.father)} in **${data.meta.title || 'Family Tree'}**.`,
+    );
+  } else if (branchFilter === 'maternal' && subject.mother) {
+    lines.push(
+      `This historical summary covers the documented ancestry of ${formatSubjectWithBirth(subject.mother)} in **${data.meta.title || 'Family Tree'}**.`,
+    );
+  } else if (subject.father && subject.mother) {
+    lines.push(
+      `This historical summary covers the documented ancestry of ${formatSubjectWithBirth(subject.father)} and ${formatSubjectWithBirth(subject.mother)} in **${data.meta.title || 'Family Tree'}**.`,
+    );
+  } else if (subject.father) {
+    lines.push(
+      `This historical summary covers the documented ancestry of ${formatSubjectWithBirth(subject.father)} in **${data.meta.title || 'Family Tree'}**.`,
+    );
+  } else if (subject.mother) {
+    lines.push(
+      `This historical summary covers the documented ancestry of ${formatSubjectWithBirth(subject.mother)} in **${data.meta.title || 'Family Tree'}**.`,
+    );
+  } else {
+    lines.push(
+      `This historical summary covers ${introScope} of ${formatSubjectWithBirth(root)} in **${data.meta.title || 'Family Tree'}**.`,
+    );
+  }
   lines.push('');
 
   if (ancestors.length === 0) {
@@ -408,15 +558,15 @@ function adaptSiblingSavedHistory(
   savedMarkdown: string,
   sourcePerson: Person,
   targetPerson: Person,
+  headingTitle: string,
 ): string {
   const lines = savedMarkdown.split('\n');
   if (lines.length === 0) return savedMarkdown;
 
-  const targetFull = targetPerson.fullName || 'Unknown';
   const sourceFull = sourcePerson.fullName || 'Unknown';
 
   if (lines[0].startsWith('# ')) {
-    lines[0] = `# History of the ancestors of ${targetFull}`;
+    lines[0] = `# ${headingTitle}`;
   }
 
   const introIdx = lines.findIndex((line, i) => i > 0 && line.trim().length > 0);
@@ -496,6 +646,7 @@ export function resolvePersonAncestorHistory(
 
   const content = getActiveFamilyContent();
   const rootId = data.meta.rootPersonId || '';
+  const subject = getHistorySubjectInfo(data, personId, track);
 
   if (track === 'paternal' || track === 'maternal') {
     const trackCfg = (content.config.historyTracks || []).find((t) => t.id === track);
@@ -503,7 +654,7 @@ export function resolvePersonAncestorHistory(
     const trackAnchor = trackCfg?.rootPersonId || rootId;
     if (trackNarrative && isRootOrFullSibling(data, personId, trackAnchor)) {
       return {
-        markdown: trackNarrative,
+        markdown: applyHistoryHeading(trackNarrative, subject.title),
         source: 'track',
         sourcePerson: data.people[trackAnchor] || person,
       };
@@ -513,7 +664,7 @@ export function resolvePersonAncestorHistory(
     const parent = track === 'paternal' ? relatives.parents.father : relatives.parents.mother;
     if (parent?.ancestorHistory?.trim()) {
       return {
-        markdown: parent.ancestorHistory,
+        markdown: applyHistoryHeading(parent.ancestorHistory, subject.title),
         source: 'parent',
         sourcePerson: parent,
       };
@@ -527,7 +678,7 @@ export function resolvePersonAncestorHistory(
 
   if (person.ancestorHistory?.trim()) {
     return {
-      markdown: person.ancestorHistory,
+      markdown: applyHistoryHeading(person.ancestorHistory, subject.title),
       source: 'own',
       sourcePerson: person,
     };
@@ -549,7 +700,12 @@ export function resolvePersonAncestorHistory(
         const sibling = data.people[siblingId];
         if (sibling?.ancestorHistory?.trim()) {
           return {
-            markdown: adaptSiblingSavedHistory(sibling.ancestorHistory, sibling, person),
+            markdown: adaptSiblingSavedHistory(
+              sibling.ancestorHistory,
+              sibling,
+              person,
+              subject.title,
+            ),
             source: 'sibling',
             sourcePerson: sibling,
           };
@@ -561,7 +717,7 @@ export function resolvePersonAncestorHistory(
   if (isRootOrFullSibling(data, personId, rootId)) {
     if (content.narratives.all?.trim()) {
       return {
-        markdown: content.narratives.all.trim(),
+        markdown: applyHistoryHeading(content.narratives.all.trim(), subject.title),
         source: 'track',
         sourcePerson: data.people[rootId] || person,
       };
@@ -570,16 +726,24 @@ export function resolvePersonAncestorHistory(
     const mat = content.narratives.maternal?.trim();
     if (pat && mat) {
       return {
-        markdown: `${pat}\n\n---\n\n${mat}`,
+        markdown: `# ${subject.title}\n\n${demoteTopHeading(pat)}\n\n---\n\n${demoteTopHeading(mat)}`,
         source: 'track',
         sourcePerson: data.people[rootId] || person,
       };
     }
     if (pat) {
-      return { markdown: pat, source: 'track', sourcePerson: data.people[rootId] || person };
+      return {
+        markdown: applyHistoryHeading(pat, subject.title),
+        source: 'track',
+        sourcePerson: data.people[rootId] || person,
+      };
     }
     if (mat) {
-      return { markdown: mat, source: 'track', sourcePerson: data.people[rootId] || person };
+      return {
+        markdown: applyHistoryHeading(mat, subject.title),
+        source: 'track',
+        sourcePerson: data.people[rootId] || person,
+      };
     }
   }
 

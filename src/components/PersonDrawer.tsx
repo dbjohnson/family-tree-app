@@ -65,6 +65,7 @@ import {
 } from '../lib/relationships.ts';
 import {
   generateAncestorHistory,
+  getHistorySubjectInfo,
   resolvePersonAncestorHistory,
   type HistoryBranchFilter,
 } from '../lib/ancestorHistory.ts';
@@ -177,6 +178,9 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
   const [printIncludeMaps, setPrintIncludeMaps] = useState(true);
   const [printIncludeDocs, setPrintIncludeDocs] = useState(true);
   const [printIncludeToc, setPrintIncludeToc] = useState(true);
+  const [printLayout, setPrintLayout] = useState<'continuous' | 'letter'>('continuous');
+  const [printShowPageNumbers, setPrintShowPageNumbers] = useState(true);
+  const [printPageCount, setPrintPageCount] = useState<number | null>(null);
   const [linkCopied, setLinkCopied] = useState(false);
   const [showAllResearchLinks, setShowAllResearchLinks] = useState(false);
   const [croppingPhoto, setCroppingPhoto] = useState<MediaItem | null>(null);
@@ -246,7 +250,10 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
   }, [personId]);
 
   const relatives = useMemo(
-    () => (person ? getImmediateRelatives(data, person.id) : { parents: {}, spouses: [], siblings: [] }),
+    () =>
+      person
+        ? getImmediateRelatives(data, person.id)
+        : { parents: {}, spouses: [], siblings: [], halfSiblings: [] },
     [data, person],
   );
 
@@ -266,6 +273,14 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
     }
     return resolvePersonAncestorHistory(data, person.id, { track: historyTrack });
   }, [data, person, historyReaderOpen, historyTrack]);
+
+  const historySubject = useMemo(
+    () =>
+      person
+        ? getHistorySubjectInfo(data, person.id, historyTrack)
+        : { title: 'History', subjectLabel: '', headerSubtitle: '', usesParents: false },
+    [data, person, historyTrack],
+  );
 
   const hasSavedHistory = resolvedHistory.source === 'own';
   const sharedHistoryFrom =
@@ -319,6 +334,46 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
   const grandparentalLines = useMemo(
     () => (person ? getGrandparentalLinesForPerson(data, data.meta.rootPersonId, person.id) : []),
     [data, person],
+  );
+
+  const printDateLabel = useMemo(
+    () =>
+      new Date().toLocaleDateString('en-US', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+      }),
+    [],
+  );
+
+  const printBottomSlot = useMemo(
+    () =>
+      printIncludeMaps && person ? (
+        <StaticMigrationMap data={data} rootPersonId={person.id} />
+      ) : undefined,
+    [printIncludeMaps, data, person],
+  );
+
+  const letterPaginationConfig = useMemo(
+    () =>
+      printLayout === 'letter'
+        ? {
+            title: historySubject.title,
+            headerSubtitle: historySubject.headerSubtitle,
+            dateLabel: printDateLabel,
+            headerLines: grandparentalLines,
+            showPageNumbers: printShowPageNumbers,
+            onPageCountChange: setPrintPageCount,
+          }
+        : undefined,
+    [
+      printLayout,
+      historySubject.title,
+      historySubject.headerSubtitle,
+      printDateLabel,
+      grandparentalLines,
+      printShowPageNumbers,
+    ],
   );
 
   const primaryPortrait = useMemo(
@@ -1267,6 +1322,28 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                 </div>
               </section>
             )}
+
+            {/* Half-Siblings */}
+            {relatives.halfSiblings.length > 0 && (
+              <section>
+                <div className="mb-2 flex items-center gap-1.5">
+                  <Users className="h-3.5 w-3.5 text-[#6B736D]" />
+                  <h3 className="text-[11px] font-semibold tracking-wider text-[#6B736D] uppercase">
+                    Half-Siblings ({relatives.halfSiblings.length})
+                  </h3>
+                </div>
+                <div className="space-y-1">
+                  {relatives.halfSiblings.map((sib) => (
+                    <RelativeChip
+                      key={sib.id}
+                      person={sib}
+                      compact
+                      onClick={() => onSelectPerson(sib.id)}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
           </div>
         )}
 
@@ -2143,7 +2220,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                 <div className="flex min-w-0 items-center gap-2">
                   <ScrollText className="h-4 w-4 shrink-0 text-[#2C5B46]" />
                   <h3 className="truncate font-display text-base font-bold text-[#1E2420]">
-                    Ancestor History: {person.fullName}
+                    {historySubject.title}
                   </h3>
                 </div>
                 {showHistoryTrackSwitcher && !editingHistory && (
@@ -2338,22 +2415,53 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                 : 'history-print-portal'
             }
             data-preview={historyPrintView ? 'true' : 'false'}
+            data-layout={printLayout}
           >
             <div className="history-print-toolbar sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 border-b border-[#D5CEC2] bg-[#FAF6EE]/95 px-5 py-3 shadow-sm backdrop-blur-sm">
-              <div className="flex items-center gap-3">
+              <div className="flex min-w-0 items-center gap-3">
                 <button
                   type="button"
                   onClick={() => setHistoryPrintView(false)}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#D4CBB9] bg-white px-3 text-xs font-medium text-[#2D3530] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#D4CBB9] bg-white px-3 text-xs font-medium text-[#2D3530] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />
                   Back to Reader
                 </button>
-                <span className="hidden text-xs font-semibold text-[#4E5751] sm:inline">
-                  Printable History View: {person.fullName}
+                <span className="hidden truncate text-xs font-semibold text-[#4E5751] sm:inline">
+                  Printable View: {historySubject.title}
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-3">
+                <div
+                  role="group"
+                  aria-label="Print layout"
+                  className="inline-flex rounded-lg border border-[#D4CBB9] bg-white p-0.5 text-[11px]"
+                >
+                  <button
+                    type="button"
+                    aria-pressed={printLayout === 'continuous'}
+                    onClick={() => setPrintLayout('continuous')}
+                    className={`rounded-md px-2.5 py-1 font-medium transition ${
+                      printLayout === 'continuous'
+                        ? 'bg-[#2C5B46] text-white'
+                        : 'text-[#4E5751] hover:text-[#1E2420]'
+                    }`}
+                  >
+                    Continuous
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={printLayout === 'letter'}
+                    onClick={() => setPrintLayout('letter')}
+                    className={`rounded-md px-2.5 py-1 font-medium transition ${
+                      printLayout === 'letter'
+                        ? 'bg-[#2C5B46] text-white'
+                        : 'text-[#4E5751] hover:text-[#1E2420]'
+                    }`}
+                  >
+                    8.5 × 11 Pages
+                  </button>
+                </div>
                 <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[#383F3A] select-none">
                   <input
                     type="checkbox"
@@ -2379,8 +2487,24 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                     onChange={(e) => setPrintIncludeToc(e.target.checked)}
                     className="h-3.5 w-3.5 rounded border-[#C7BEB0] accent-[#2C5B46]"
                   />
-                  Include contents
+                  Table of contents
                 </label>
+                {printLayout === 'letter' && (
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[#383F3A] select-none">
+                    <input
+                      type="checkbox"
+                      checked={printShowPageNumbers}
+                      onChange={(e) => setPrintShowPageNumbers(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-[#C7BEB0] accent-[#2C5B46]"
+                    />
+                    Page numbers
+                  </label>
+                )}
+                {printLayout === 'letter' && printPageCount !== null && (
+                  <span className="rounded-md border border-[#D8D0C2] bg-white px-2 py-1 font-mono-code text-[11px] text-[#4E5751]">
+                    {printPageCount} {printPageCount === 1 ? 'page' : 'pages'}
+                  </span>
+                )}
                 <button
                   type="button"
                   onClick={() => window.print()}
@@ -2392,33 +2516,19 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
               </div>
             </div>
 
-            <div className={historyPrintView ? 'history-print-sheet-wrap mx-auto w-full max-w-[8.5in] px-4 py-8 sm:px-6' : 'history-print-sheet-wrap'}>
-              <article className="history-print-document mx-auto rounded-lg border border-[#D8D0C2] bg-white px-8 py-10 shadow-lg sm:px-12 sm:py-12">
-                <header className="mb-6 border-b-2 border-[#D8D0C2] pb-4">
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <span className="text-[10px] font-bold tracking-[0.18em] text-[#234B39] uppercase">
-                      Family Archive · Ancestor History
-                    </span>
-                    <span className="text-[10.5px] text-[#5C655F]">
-                      {new Date().toLocaleDateString('en-US', {
-                        year: 'numeric',
-                        month: 'long',
-                        day: 'numeric',
-                      })}
-                    </span>
-                  </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-[#4A4338]">
-                    <span>
-                      {person.fullName}
-                      {lifespan ? ` (${lifespan})` : ''}
-                    </span>
-                    <GrandparentLineChips lines={grandparentalLines} compact forceLight />
-                  </div>
-                </header>
-
+            <div
+              className={
+                historyPrintView
+                  ? printLayout === 'letter'
+                    ? 'history-print-sheet-wrap history-print-letter-wrap mx-auto w-full px-4 py-8 sm:px-6'
+                    : 'history-print-sheet-wrap mx-auto w-full max-w-[8.5in] px-4 py-8 sm:px-6'
+                  : 'history-print-sheet-wrap'
+              }
+            >
+              {printLayout === 'letter' ? (
                 <NoteContent
                   text={activeHistoryMarkdown}
-                  className="space-y-3 text-[13.5px] leading-[1.68]"
+                  className="space-y-3 text-[13px] leading-[1.62]"
                   treeData={data}
                   showToc={printIncludeToc}
                   showInsetMaps={printIncludeMaps}
@@ -2426,14 +2536,40 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                   showDocuments={printIncludeDocs}
                   lineRootPersonId={person.id}
                   bottomLabel={printIncludeMaps ? 'Ancestral migration map' : undefined}
-                  bottomSlot={
-                    printIncludeMaps ? (
-                      <StaticMigrationMap data={data} rootPersonId={person.id} />
-                    ) : undefined
-                  }
+                  bottomSlot={printBottomSlot}
                   printable
+                  letterPagination={letterPaginationConfig}
                 />
-              </article>
+              ) : (
+                <article className="history-print-document mx-auto rounded-lg border border-[#D8D0C2] bg-white px-8 py-10 shadow-lg sm:px-12 sm:py-12">
+                  <header className="mb-6 border-b-2 border-[#D8D0C2] pb-4">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <span className="text-[10px] font-bold tracking-[0.18em] text-[#234B39] uppercase">
+                        Family Archive · Ancestor History
+                      </span>
+                      <span className="text-[10.5px] text-[#5C655F]">{printDateLabel}</span>
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-[#4A4338]">
+                      <span>{historySubject.headerSubtitle}</span>
+                      <GrandparentLineChips lines={grandparentalLines} compact forceLight />
+                    </div>
+                  </header>
+
+                  <NoteContent
+                    text={activeHistoryMarkdown}
+                    className="space-y-3 text-[13.5px] leading-[1.68]"
+                    treeData={data}
+                    showToc={printIncludeToc}
+                    showInsetMaps={printIncludeMaps}
+                    showLineChips
+                    showDocuments={printIncludeDocs}
+                    lineRootPersonId={person.id}
+                    bottomLabel={printIncludeMaps ? 'Ancestral migration map' : undefined}
+                    bottomSlot={printBottomSlot}
+                    printable
+                  />
+                </article>
+              )}
             </div>
           </div>,
           document.body,

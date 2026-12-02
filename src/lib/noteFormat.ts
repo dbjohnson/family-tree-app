@@ -1,4 +1,5 @@
-import type { PersonNote } from '../types/familyTree.ts';
+import type { MediaItem, PersonNote } from '../types/familyTree.ts';
+import { isVideoMedia } from './dates.ts';
 
 export function getNoteTitle(note: PersonNote): string {
   return typeof note === 'string' ? '' : (note.title || '').trim();
@@ -233,4 +234,416 @@ export function parseNoteBlocks(raw: string): NoteBlock[] {
   }
 
   return blocks;
+}
+
+const BARE_URL_LABEL_RE = /^(?:https?:\/\/|www\.|mailto:)/i;
+const ACTION_LINK_LABEL_RE =
+  /^(?:watch|play|stream|listen(?:\s+to)?|click\s+(?:here|to)|download|visit|go\s+to|see\s+online|view\s+(?:the\s+)?(?:video|documentary|film|movie|recording|interview|online|link|page|record|scan)|open\s+(?:the\s+)?(?:video|documentary|film|movie|recording|interview|link|page|record|scan|file|pdf|archive|map|gallery|in\s+(?:a\s+)?new\s+tab))\b/i;
+const VIDEO_LINK_LABEL_RE =
+  /\b(?:watch|play|stream)\b.*\b(?:video|documentary|film|movie|interview|recording)\b/i;
+const CALLOUT_PREFIX_RE =
+  /^(?:family\s+documentary|documentary|video(?:\s+link)?|watch|film|recording|audio|link|external\s+link|archive\s+link|source\s+link|url)\s*:\s*$/i;
+const LINK_LIST_SEP_RE = /^(?:,\s*(?:and\s+)?|\s+and\s+|;\s*(?:and\s+)?|\s*[·•|]\s*)$/i;
+const ARCHIVE_INTRO_BEFORE_COLON_RE =
+  /(?:\s+(?:stored|preserved|available|linked|hosted|archived)\s+in\s+this\s+archive|\s+in\s+this\s+archive|\s+online)?\s*:\s*$/i;
+const ORPHAN_LEADIN_RE =
+  /(?:^|(?<=[.!?]\s+))(?:(?:see|watch|view|source|link|url)\s*:\s*|(?:see|watch)\s+)$/i;
+
+function isBareUrlLink(tok: InlineToken): boolean {
+  if (tok.kind !== 'link') return false;
+  if (tok.url.startsWith('person:') || tok.url.startsWith('media:')) return false;
+  return BARE_URL_LABEL_RE.test(tok.label.trim());
+}
+
+function isVideoLinkToken(tok: InlineToken, mediaById?: Record<string, MediaItem>): boolean {
+  if (tok.kind !== 'link' || !tok.url.startsWith('media:')) return false;
+  const mediaId = tok.url.slice('media:'.length);
+  const item = mediaById?.[mediaId];
+  if (item) return isVideoMedia(item);
+  return VIDEO_LINK_LABEL_RE.test(tok.label);
+}
+
+function isInteractiveActionLink(tok: InlineToken, mediaById?: Record<string, MediaItem>): boolean {
+  if (tok.kind !== 'link' || tok.url.startsWith('person:')) return false;
+  if (isBareUrlLink(tok)) return true;
+  const label = tok.label.trim();
+  if (ACTION_LINK_LABEL_RE.test(label)) return true;
+  if (isVideoLinkToken(tok, mediaById) && /^(?:watch|play|stream|view)\b/i.test(label)) return true;
+  return false;
+}
+
+function tokensContainCalloutLink(
+  tokens: InlineToken[],
+  mediaById?: Record<string, MediaItem>,
+): boolean {
+  for (const tok of tokens) {
+    if (isVideoLinkToken(tok, mediaById) || isInteractiveActionLink(tok, mediaById)) {
+      return true;
+    }
+    if ((tok.kind === 'bold' || tok.kind === 'italic') && tok.tokens) {
+      if (tokensContainCalloutLink(tok.tokens, mediaById)) return true;
+    }
+  }
+  return false;
+}
+
+function tokenPlainText(tok: InlineToken): string {
+  if (tok.kind === 'link') return tok.label;
+  if ((tok.kind === 'bold' || tok.kind === 'italic') && tok.tokens) {
+    return tok.tokens.map(tokenPlainText).join('');
+  }
+  return tok.text;
+}
+
+function isBlankTextToken(tok: InlineToken | undefined): boolean {
+  return Boolean(tok && tok.kind === 'text' && !tok.text.trim());
+}
+
+function isLinkCalloutLine(tokens: InlineToken[], mediaById?: Record<string, MediaItem>): boolean {
+  let idx = 0;
+  // Skip leading whitespace
+  while (isBlankTextToken(tokens[idx])) {
+    idx++;
+  }
+  // Optional short callout prefix such as "**Family documentary:** "
+  if (idx < tokens.length) {
+    const firstText = tokenPlainText(tokens[idx]).trim();
+    if (CALLOUT_PREFIX_RE.test(firstText)) {
+      idx++;
+      while (isBlankTextToken(tokens[idx])) {
+        idx++;
+      }
+    }
+  }
+  if (idx >= tokens.length) return false;
+  const leadTok = tokens[idx];
+  const leadIsAction =
+    isInteractiveActionLink(leadTok, mediaById) ||
+    ((leadTok.kind === 'bold' || leadTok.kind === 'italic') &&
+      Boolean(leadTok.tokens) &&
+      leadTok.tokens!.length === 1 &&
+      isInteractiveActionLink(leadTok.tokens![0], mediaById));
+  if (!leadIsAction) return false;
+
+  // Drop the whole callout line when the remainder is empty or an appositive caption
+  // (e.g. ", a narrated history of all four grandparental lines...") rather than a separate sentence.
+  const restText = tokens
+    .slice(idx + 1)
+    .map(tokenPlainText)
+    .join('')
+    .trim();
+  if (!restText) return true;
+  if (/^[,;—–\-:(]/.test(restText)) return true;
+  return false;
+}
+
+function isRemovableListLink(tok: InlineToken, mediaById?: Record<string, MediaItem>): boolean {
+  return isVideoLinkToken(tok, mediaById) || isInteractiveActionLink(tok, mediaById);
+}
+
+function mergeTextPair(prev: string, next: string, hadRemovalBetween: boolean): string {
+  if (!hadRemovalBetween) return prev + next;
+  let a = prev;
+  let b = next;
+
+  // Strip empty parentheses left around a removed link: "foo () bar" -> "foo bar"
+  while (/\(\s*$/.test(a) && /^\s*\)/.test(b)) {
+    a = a.replace(/\s*\(\s*$/, '');
+    b = b.replace(/^\s*\)/, '');
+  }
+
+  // Strip orphaned lead-in words immediately before a removed URL or action link
+  if (!b.trim() || /^[.;!?]/.test(b.trim())) {
+    a = a.replace(ORPHAN_LEADIN_RE, '');
+  }
+
+  // Avoid duplicate sentence-ending punctuation such as "O'Farrell. ."
+  if (/[.!?]\s*$/.test(a) && /^\s*[.!?]/.test(b)) {
+    b = b.replace(/^\s*[.!?]+/, '');
+  }
+
+  // Remove space before punctuation left behind after a removal
+  if (/\s+$/.test(a) && /^[,.;:!?)]/.test(b)) {
+    a = a.replace(/\s+$/, '');
+  }
+
+  // Collapse double spaces across the gap
+  if (/\s+$/.test(a) && /^\s+/.test(b)) {
+    b = b.replace(/^\s+/, '');
+  }
+
+  return a + b;
+}
+
+function sanitizeTokensForPrint(
+  tokens: InlineToken[],
+  mediaById?: Record<string, MediaItem>,
+  isTopLevel = true,
+): InlineToken[] {
+  if (tokens.length === 0) return [];
+  if (isTopLevel && isLinkCalloutLine(tokens, mediaById)) return [];
+
+  // Pass 1: clone tokens and strip colon-introduced lists of video / interactive links
+  // (e.g. "... in June 2002 video interviews stored in this archive: [Video 1], [Video 2], and [Video 3].")
+  const working: Array<{ token: InlineToken | null; removed?: boolean }> = tokens.map((tok) => ({
+    token: tok.kind === 'text' ? { ...tok } : tok,
+  }));
+  let anyChanged = false;
+
+  for (let i = 0; i < working.length; i++) {
+    const cur = working[i].token;
+    if (!cur || cur.kind !== 'text' || !/:\s*$/.test(cur.text)) continue;
+
+    let j = i + 1;
+    if (j >= working.length) continue;
+    const firstItem = working[j].token;
+    if (!firstItem || !isRemovableListLink(firstItem, mediaById)) continue;
+
+    let lastLinkIdx = j;
+    while (j + 2 < working.length) {
+      const sep = working[j + 1].token;
+      const nextLink = working[j + 2].token;
+      if (
+        sep &&
+        sep.kind === 'text' &&
+        LINK_LIST_SEP_RE.test(sep.text) &&
+        nextLink &&
+        isRemovableListLink(nextLink, mediaById)
+      ) {
+        lastLinkIdx = j + 2;
+        j += 2;
+      } else {
+        break;
+      }
+    }
+
+    const afterTok = lastLinkIdx + 1 < working.length ? working[lastLinkIdx + 1].token : null;
+    const afterOk =
+      !afterTok ||
+      (afterTok.kind === 'text' &&
+        (!afterTok.text.trim() || /^[.;!?](?:\s|$)/.test(afterTok.text)));
+
+    if (!afterOk) continue;
+
+    cur.text = cur.text.replace(ARCHIVE_INTRO_BEFORE_COLON_RE, '');
+    for (let k = i + 1; k <= lastLinkIdx; k++) {
+      working[k] = { token: null, removed: true };
+    }
+    anyChanged = true;
+    i = lastLinkIdx;
+  }
+
+  // Pass 2: remove individual interactive action links and bare URLs (recursing into bold/italic)
+  for (let i = 0; i < working.length; i++) {
+    const cur = working[i].token;
+    if (!cur) continue;
+    if (isInteractiveActionLink(cur, mediaById)) {
+      working[i] = { token: null, removed: true };
+      anyChanged = true;
+    } else if ((cur.kind === 'bold' || cur.kind === 'italic') && cur.tokens) {
+      const cleaned = sanitizeTokensForPrint(cur.tokens, mediaById, false);
+      if (cleaned !== cur.tokens) {
+        anyChanged = true;
+        if (cleaned.length === 0) {
+          working[i] = { token: null, removed: true };
+        } else {
+          working[i] = {
+            token: {
+              ...cur,
+              text: cleaned.map(tokenPlainText).join(''),
+              tokens: cleaned,
+            },
+          };
+        }
+      }
+    }
+  }
+
+  if (!anyChanged) return tokens;
+
+  // Pass 3: rebuild the token list and repair punctuation/spacing around removed spans
+  const rebuilt: InlineToken[] = [];
+  let removedSincePrev = false;
+  let removedBeforeFirst = false;
+
+  for (const entry of working) {
+    if (!entry.token) {
+      if (rebuilt.length === 0) removedBeforeFirst = true;
+      removedSincePrev = true;
+      continue;
+    }
+
+    const tok = entry.token;
+    if (tok.kind === 'text') {
+      let text = tok.text;
+      if (rebuilt.length === 0 && removedBeforeFirst) {
+        text = text.replace(/^[\s,.;:!?]+/, '');
+      }
+      const prev = rebuilt[rebuilt.length - 1];
+      if (prev && prev.kind === 'text') {
+        prev.text = mergeTextPair(prev.text, text, removedSincePrev);
+      } else {
+        rebuilt.push({ kind: 'text', text });
+      }
+    } else {
+      rebuilt.push(tok);
+    }
+    removedSincePrev = false;
+  }
+
+  // Clean up trailing orphan introducers/punctuation if the line ended with a removed link
+  if (removedSincePrev && rebuilt.length > 0) {
+    const last = rebuilt[rebuilt.length - 1];
+    if (last.kind === 'text') {
+      last.text = last.text.replace(ORPHAN_LEADIN_RE, '').replace(/\s+$/, '');
+      if (/[.!?]\s*[,;:]\s*$/.test(last.text)) {
+        last.text = last.text.replace(/\s*[,;:]\s*$/, '');
+      }
+    }
+  }
+
+  // Trim outer whitespace on top-level lines and drop empty text tokens
+  const compacted = rebuilt.filter((t) => !(t.kind === 'text' && t.text === ''));
+  if (isTopLevel) {
+    if (compacted.length > 0 && compacted[0].kind === 'text') {
+      compacted[0] = { kind: 'text', text: compacted[0].text.replace(/^\s+/, '') };
+    }
+    if (compacted.length > 0 && compacted[compacted.length - 1].kind === 'text') {
+      const lastIdx = compacted.length - 1;
+      const lastTok = compacted[lastIdx];
+      if (lastTok.kind === 'text') {
+        compacted[lastIdx] = { kind: 'text', text: lastTok.text.replace(/\s+$/, '') };
+      }
+    }
+  }
+  const finalTokens = compacted.filter((t) => !(t.kind === 'text' && t.text === ''));
+
+  const plain = finalTokens.map(tokenPlainText).join('').trim();
+  if (!plain || /^[.,;:!?()—–\-\s]+$/.test(plain) || CALLOUT_PREFIX_RE.test(plain)) {
+    return [];
+  }
+
+  return finalTokens;
+}
+
+/**
+ * Strip non-printable video/action link callouts, link lists, and bare URLs from parsed note blocks
+ * before rendering Print View, keeping prose names and documentary references intact as plain text.
+ */
+export function sanitizeBlocksForPrint(
+  blocks: NoteBlock[],
+  mediaById?: Record<string, MediaItem>,
+): NoteBlock[] {
+  const out: NoteBlock[] = [];
+
+  for (const block of blocks) {
+    switch (block.kind) {
+      case 'hr':
+        out.push(block);
+        break;
+      case 'heading': {
+        const tokens = sanitizeTokensForPrint(block.tokens, mediaById);
+        if (tokens.length > 0) out.push({ ...block, tokens });
+        break;
+      }
+      case 'quote': {
+        if (block.lines.some((line) => tokensContainCalloutLink(line, mediaById))) {
+          break;
+        }
+        const lines = block.lines
+          .map((line) => sanitizeTokensForPrint(line, mediaById))
+          .filter((line) => line.length > 0);
+        if (lines.length > 0) out.push({ kind: 'quote', lines });
+        break;
+      }
+      case 'paragraph': {
+        const lines = block.lines
+          .map((line) => sanitizeTokensForPrint(line, mediaById))
+          .filter((line) => line.length > 0);
+        if (lines.length > 0) out.push({ kind: 'paragraph', lines });
+        break;
+      }
+      case 'ul':
+      case 'ol': {
+        const items = block.items
+          .map((item) => sanitizeTokensForPrint(item, mediaById))
+          .filter((item) => item.length > 0);
+        if (items.length > 0) out.push({ kind: block.kind, items });
+        break;
+      }
+      case 'table': {
+        const headers = block.headers.map((cell) => sanitizeTokensForPrint(cell, mediaById));
+        const rows = block.rows
+          .map((row) => row.map((cell) => sanitizeTokensForPrint(cell, mediaById)))
+          .filter((row) => row.some((cell) => cell.length > 0));
+        if (rows.length > 0 || headers.some((h) => h.length > 0)) {
+          out.push({ kind: 'table', headers, rows });
+        }
+        break;
+      }
+    }
+  }
+
+  // Collapse consecutive or leading/trailing horizontal rules left by omitted blocks
+  const cleaned: NoteBlock[] = [];
+  for (const b of out) {
+    if (b.kind === 'hr') {
+      if (cleaned.length === 0 || cleaned[cleaned.length - 1].kind === 'hr') continue;
+    }
+    cleaned.push(b);
+  }
+  while (cleaned.length > 0 && cleaned[cleaned.length - 1].kind === 'hr') {
+    cleaned.pop();
+  }
+
+  return cleaned;
+}
+
+export function collectPersonIdsFromTokens(tokens: InlineToken[], out: string[] = []): string[] {
+  for (const t of tokens) {
+    if (t.kind === 'link' && t.url.startsWith('person:')) {
+      out.push(t.url.slice('person:'.length));
+    } else if ((t.kind === 'bold' || t.kind === 'italic') && t.tokens) {
+      collectPersonIdsFromTokens(t.tokens, out);
+    }
+  }
+  return out;
+}
+
+function extractBlockPersonIds(block: NoteBlock): string[] {
+  const ids: string[] = [];
+  if (block.kind === 'heading') {
+    collectPersonIdsFromTokens(block.tokens, ids);
+  } else if (block.kind === 'paragraph' || block.kind === 'quote') {
+    for (const line of block.lines) collectPersonIdsFromTokens(line, ids);
+  } else if (block.kind === 'ul' || block.kind === 'ol') {
+    for (const item of block.items) collectPersonIdsFromTokens(item, ids);
+  } else if (block.kind === 'table') {
+    for (const row of block.rows) {
+      for (const cell of row) collectPersonIdsFromTokens(cell, ids);
+    }
+  }
+  return ids;
+}
+
+/**
+ * Collect person IDs referenced within each section heading (level >= 2),
+ * including nested subheadings until the next heading of the same or higher level.
+ */
+export function collectSectionPersonIdsByHeadingIdx(blocks: NoteBlock[]): Map<number, string[]> {
+  const byHeadingIdx = new Map<number, string[]>();
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i];
+    if (b.kind !== 'heading' || b.level === 1) continue;
+    const ids: string[] = [...extractBlockPersonIds(b)];
+    for (let j = i + 1; j < blocks.length; j++) {
+      const next = blocks[j];
+      if (next.kind === 'heading' && next.level <= b.level) break;
+      ids.push(...extractBlockPersonIds(next));
+    }
+    if (ids.length > 0) {
+      byHeadingIdx.set(i, ids);
+    }
+  }
+  return byHeadingIdx;
 }

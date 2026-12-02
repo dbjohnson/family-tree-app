@@ -14,6 +14,7 @@ export interface PositionedNode {
   isFocus?: boolean;
   isSpouse?: boolean;
   isSibling?: boolean;
+  isHalfSibling?: boolean;
   hasMoreAncestors?: boolean;
   hasMoreDescendants?: boolean;
 }
@@ -99,6 +100,84 @@ function getSpouseFamilies(data: FamilyTreeData, personId: string) {
       };
     })
     .filter((x): x is NonNullable<typeof x> => x !== null);
+}
+
+interface GroupedSiblings {
+  full: string[];
+  paternalHalf: string[];
+  maternalHalf: string[];
+}
+
+function getGroupedSiblings(
+  data: FamilyTreeData,
+  personId: string,
+  excludeIds: Set<string>,
+): GroupedSiblings {
+  const p = data.people[personId];
+  if (!p) return { full: [], paternalHalf: [], maternalHalf: [] };
+
+  const sortByBirth = (ids: Iterable<string>) =>
+    [...ids].sort(
+      (a, b) =>
+        (extractYear(data.people[a]?.birth?.date) ?? 9999) -
+        (extractYear(data.people[b]?.birth?.date) ?? 9999),
+    );
+
+  const ownChildFams = new Set(p.familyAsChildIds);
+  const { fatherId, motherId } = getParents(data, personId);
+
+  const fullSet = new Set<string>();
+  for (const fid of p.familyAsChildIds) {
+    const fam = data.families[fid];
+    if (!fam) continue;
+    for (const cid of fam.childIds) {
+      if (cid !== personId && !excludeIds.has(cid) && data.people[cid]) {
+        fullSet.add(cid);
+      }
+    }
+  }
+
+  const paternalHalfSet = new Set<string>();
+  if (fatherId && data.people[fatherId]) {
+    for (const fid of data.people[fatherId].familyAsSpouseIds) {
+      if (ownChildFams.has(fid)) continue;
+      const fam = data.families[fid];
+      if (!fam) continue;
+      if (motherId && fam.wifeId === motherId) continue;
+      for (const cid of fam.childIds) {
+        if (cid !== personId && !excludeIds.has(cid) && !fullSet.has(cid) && data.people[cid]) {
+          paternalHalfSet.add(cid);
+        }
+      }
+    }
+  }
+
+  const maternalHalfSet = new Set<string>();
+  if (motherId && data.people[motherId]) {
+    for (const fid of data.people[motherId].familyAsSpouseIds) {
+      if (ownChildFams.has(fid)) continue;
+      const fam = data.families[fid];
+      if (!fam) continue;
+      if (fatherId && fam.husbandId === fatherId) continue;
+      for (const cid of fam.childIds) {
+        if (
+          cid !== personId &&
+          !excludeIds.has(cid) &&
+          !fullSet.has(cid) &&
+          !paternalHalfSet.has(cid) &&
+          data.people[cid]
+        ) {
+          maternalHalfSet.add(cid);
+        }
+      }
+    }
+  }
+
+  return {
+    full: sortByBirth(fullSet),
+    paternalHalf: sortByBirth(paternalHalfSet),
+    maternalHalf: sortByBirth(maternalHalfSet),
+  };
 }
 
 // ============================================================================
@@ -945,6 +1024,7 @@ function layoutHorizontal(
   focusId: string,
   ancestorDepth: number,
   descendantDepth: number,
+  showSiblings = false,
 ): TreeLayoutResult {
   const nodes: PositionedNode[] = [];
   const placeholders: PlaceholderNode[] = [];
@@ -976,6 +1056,172 @@ function layoutHorizontal(
     }
   }
 
+  if (showSiblings) {
+    const spouseIds = new Set(
+      descBox.families.map((f) => f.spouseId).filter((id): id is string => Boolean(id)),
+    );
+    const { full, paternalHalf, maternalHalf } = getGroupedSiblings(data, focusId, spouseIds);
+    const { fatherId, motherId } = getParents(data, focusId);
+    const fatherNode = fatherId
+      ? nodes.find((n) => n.generation === -1 && n.personId === fatherId)
+      : undefined;
+    const motherNode = motherId
+      ? nodes.find((n) => n.generation === -1 && n.personId === motherId)
+      : undefined;
+
+    let col0Top = personCenterY - PED_H / 2;
+    const col0Bottom = Math.max(
+      personCenterY + PED_H / 2,
+      ...nodes.filter((n) => n.generation === 0).map((n) => n.y + n.height),
+    );
+
+    // Full siblings stacked above focus in column 0, joining the shared parent stem
+    if (full.length > 0) {
+      const focusTopY = col0Top;
+      const fullBusX = PED_W + 12;
+      const topSibCenterY = focusTopY - full.length * (PED_H + PED_ROW_GAP) + PED_H / 2;
+
+      for (let i = 0; i < full.length; i++) {
+        const sibId = full[i];
+        const stepsUp = full.length - i;
+        const sibY = focusTopY - stepsUp * (PED_H + PED_ROW_GAP);
+        const sibCenterY = sibY + PED_H / 2;
+        const hasDesc = getSpouseFamilies(data, sibId).some((f) => f.children.length > 0);
+        nodes.push({
+          key: `HS-${i}-${sibId}`,
+          personId: sibId,
+          x: 0,
+          y: sibY,
+          width: PED_W,
+          height: PED_H,
+          generation: 0,
+          isSibling: true,
+          hasMoreDescendants: hasDesc,
+        });
+        edges.push({
+          key: `h-sib-tick-${i}`,
+          kind: 'parent-child',
+          d: `M ${PED_W} ${sibCenterY} L ${fullBusX} ${sibCenterY}`,
+        });
+      }
+
+      col0Top = focusTopY - full.length * (PED_H + PED_ROW_GAP);
+
+      edges.push({
+        key: 'h-sib-bus',
+        kind: 'parent-child',
+        d: `M ${fullBusX} ${topSibCenterY} L ${fullBusX} ${personCenterY}`,
+      });
+      edges.push({
+        key: 'h-sib-focus-tick',
+        kind: 'parent-child',
+        d: `M ${PED_W} ${personCenterY} L ${fullBusX} ${personCenterY}`,
+      });
+    }
+
+    // Paternal half-siblings connect ONLY to father's left edge (above the couple fork)
+    if (paternalHalf.length > 0 && fatherNode) {
+      const totalH = paternalHalf.length * PED_H + (paternalHalf.length - 1) * PED_ROW_GAP;
+      const fatherCenterY = fatherNode.y + fatherNode.height / 2;
+      const fatherEntryY = fatherCenterY - 14;
+      const maxTop = col0Top - (PED_ROW_GAP + 14) - totalH;
+      const startY = Math.min(fatherCenterY - totalH / 2, maxTop);
+      const halfBusX = PED_W + 20;
+      const centers: number[] = [];
+
+      for (let i = 0; i < paternalHalf.length; i++) {
+        const sibId = paternalHalf[i];
+        const sibY = startY + i * (PED_H + PED_ROW_GAP);
+        const sibCenterY = sibY + PED_H / 2;
+        centers.push(sibCenterY);
+        const hasDesc = getSpouseFamilies(data, sibId).some((f) => f.children.length > 0);
+        nodes.push({
+          key: `HS-pat-${i}-${sibId}`,
+          personId: sibId,
+          x: 0,
+          y: sibY,
+          width: PED_W,
+          height: PED_H,
+          generation: 0,
+          isSibling: true,
+          isHalfSibling: true,
+          hasMoreDescendants: hasDesc,
+        });
+        edges.push({
+          key: `h-psib-tick-${i}`,
+          kind: 'parent-child',
+          d: `M ${PED_W} ${sibCenterY} L ${halfBusX} ${sibCenterY}`,
+        });
+      }
+
+      const busTop = Math.min(fatherEntryY, ...centers);
+      const busBottom = Math.max(fatherEntryY, ...centers);
+      if (busBottom > busTop) {
+        edges.push({
+          key: 'h-psib-bus',
+          kind: 'parent-child',
+          d: `M ${halfBusX} ${busTop} L ${halfBusX} ${busBottom}`,
+        });
+      }
+      edges.push({
+        key: 'h-psib-parent',
+        kind: 'parent-child',
+        d: `M ${halfBusX} ${fatherEntryY} L ${fatherNode.x} ${fatherEntryY}`,
+      });
+    }
+
+    // Maternal half-siblings connect ONLY to mother's left edge (below the couple fork)
+    if (maternalHalf.length > 0 && motherNode) {
+      const totalH = maternalHalf.length * PED_H + (maternalHalf.length - 1) * PED_ROW_GAP;
+      const motherCenterY = motherNode.y + motherNode.height / 2;
+      const motherEntryY = motherCenterY + 14;
+      const minTop = col0Bottom + (PED_ROW_GAP + 14);
+      const startY = Math.max(motherCenterY - totalH / 2, minTop);
+      const halfBusX = PED_W + 20;
+      const centers: number[] = [];
+
+      for (let i = 0; i < maternalHalf.length; i++) {
+        const sibId = maternalHalf[i];
+        const sibY = startY + i * (PED_H + PED_ROW_GAP);
+        const sibCenterY = sibY + PED_H / 2;
+        centers.push(sibCenterY);
+        const hasDesc = getSpouseFamilies(data, sibId).some((f) => f.children.length > 0);
+        nodes.push({
+          key: `HS-mat-${i}-${sibId}`,
+          personId: sibId,
+          x: 0,
+          y: sibY,
+          width: PED_W,
+          height: PED_H,
+          generation: 0,
+          isSibling: true,
+          isHalfSibling: true,
+          hasMoreDescendants: hasDesc,
+        });
+        edges.push({
+          key: `h-msib-tick-${i}`,
+          kind: 'parent-child',
+          d: `M ${PED_W} ${sibCenterY} L ${halfBusX} ${sibCenterY}`,
+        });
+      }
+
+      const busTop = Math.min(motherEntryY, ...centers);
+      const busBottom = Math.max(motherEntryY, ...centers);
+      if (busBottom > busTop) {
+        edges.push({
+          key: 'h-msib-bus',
+          kind: 'parent-child',
+          d: `M ${halfBusX} ${busTop} L ${halfBusX} ${busBottom}`,
+        });
+      }
+      edges.push({
+        key: 'h-msib-parent',
+        kind: 'parent-child',
+        d: `M ${halfBusX} ${motherEntryY} L ${motherNode.x} ${motherEntryY}`,
+      });
+    }
+  }
+
   return finalizeLayout(nodes, placeholders, edges, marriages, {
     x: PED_W / 2,
     y: personCenterY,
@@ -991,6 +1237,7 @@ export function computeTreeLayout(
   mode: TreeViewMode,
   ancestorDepth: number,
   descendantDepth: number,
+  showSiblings = false,
 ): TreeLayoutResult {
   if (!focusId || !data.people[focusId]) {
     return {
@@ -1004,7 +1251,7 @@ export function computeTreeLayout(
   }
 
   if (mode === 'horizontal') {
-    return layoutHorizontal(data, focusId, ancestorDepth, descendantDepth);
+    return layoutHorizontal(data, focusId, ancestorDepth, descendantDepth, showSiblings);
   }
 
   const nodes: PositionedNode[] = [];
@@ -1036,6 +1283,173 @@ export function computeTreeLayout(
   const focusNode = nodes.find((n) => n.isFocus);
   if (focusNode) {
     focusNode.hasMoreAncestors = ancBox.hasHiddenParents;
+  }
+
+  if (showSiblings) {
+    const spouseIds = new Set(
+      descBox.families.map((f) => f.spouseId).filter((id): id is string => Boolean(id)),
+    );
+    const { full, paternalHalf, maternalHalf } = getGroupedSiblings(data, focusId, spouseIds);
+    const { fatherId, motherId } = getParents(data, focusId);
+    const fatherNode = fatherId
+      ? nodes.find((n) => n.generation === -1 && n.personId === fatherId)
+      : undefined;
+    const motherNode = motherId
+      ? nodes.find((n) => n.generation === -1 && n.personId === motherId)
+      : undefined;
+
+    const personX = personCenterX - CARD_W / 2;
+    let row0Left = personX;
+    const row0Right = Math.max(
+      personX + CARD_W,
+      ...nodes.filter((n) => n.generation === 0).map((n) => n.x + n.width),
+    );
+    const elbowY = -V_GAP / 2;
+    const halfElbowY = -V_GAP / 2 - 9;
+
+    // Full siblings placed left of focus, sharing the couple's parent-child bus
+    if (full.length > 0) {
+      const minSibCenterX = personX - full.length * (CARD_W + H_GAP) + CARD_W / 2;
+
+      for (let i = 0; i < full.length; i++) {
+        const sibId = full[i];
+        const stepsLeft = full.length - i;
+        const sibX = personX - stepsLeft * (CARD_W + H_GAP);
+        const sibCenterX = sibX + CARD_W / 2;
+        const hasDesc = getSpouseFamilies(data, sibId).some((f) => f.children.length > 0);
+        nodes.push({
+          key: `S-${i}-${sibId}`,
+          personId: sibId,
+          x: sibX,
+          y: 0,
+          width: CARD_W,
+          height: CARD_H,
+          generation: 0,
+          isSibling: true,
+          hasMoreDescendants: hasDesc,
+        });
+        edges.push({
+          key: `v-sib-drop-${i}`,
+          kind: 'parent-child',
+          d: `M ${sibCenterX} ${elbowY} L ${sibCenterX} 0`,
+        });
+      }
+
+      row0Left = personX - full.length * (CARD_W + H_GAP);
+
+      edges.push({
+        key: 'v-sib-bus',
+        kind: 'parent-child',
+        d: `M ${minSibCenterX} ${elbowY} L ${personCenterX} ${elbowY}`,
+      });
+      if (!ancBox.father && !ancBox.mother) {
+        edges.push({
+          key: 'v-sib-focus-drop',
+          kind: 'parent-child',
+          d: `M ${personCenterX} ${elbowY} L ${personCenterX} 0`,
+        });
+      }
+    }
+
+    // Paternal half-siblings connect ONLY to father's bottom center
+    if (paternalHalf.length > 0 && fatherNode) {
+      const totalW = paternalHalf.length * CARD_W + (paternalHalf.length - 1) * H_GAP;
+      const fatherCenterX = fatherNode.x + fatherNode.width / 2;
+      const fatherBottomY = fatherNode.y + fatherNode.height;
+      const maxLeft = row0Left - (H_GAP + 14) - totalW;
+      const startX = Math.min(fatherCenterX - totalW / 2, maxLeft);
+      const centers: number[] = [];
+
+      for (let i = 0; i < paternalHalf.length; i++) {
+        const sibId = paternalHalf[i];
+        const sibX = startX + i * (CARD_W + H_GAP);
+        const sibCenterX = sibX + CARD_W / 2;
+        centers.push(sibCenterX);
+        const hasDesc = getSpouseFamilies(data, sibId).some((f) => f.children.length > 0);
+        nodes.push({
+          key: `S-pat-${i}-${sibId}`,
+          personId: sibId,
+          x: sibX,
+          y: 0,
+          width: CARD_W,
+          height: CARD_H,
+          generation: 0,
+          isSibling: true,
+          isHalfSibling: true,
+          hasMoreDescendants: hasDesc,
+        });
+        edges.push({
+          key: `v-psib-drop-${i}`,
+          kind: 'parent-child',
+          d: `M ${sibCenterX} ${halfElbowY} L ${sibCenterX} 0`,
+        });
+      }
+
+      const busLeft = Math.min(fatherCenterX, ...centers);
+      const busRight = Math.max(fatherCenterX, ...centers);
+      edges.push({
+        key: 'v-psib-stem',
+        kind: 'parent-child',
+        d: `M ${fatherCenterX} ${fatherBottomY} L ${fatherCenterX} ${halfElbowY}`,
+      });
+      if (busRight > busLeft) {
+        edges.push({
+          key: 'v-psib-bus',
+          kind: 'parent-child',
+          d: `M ${busLeft} ${halfElbowY} L ${busRight} ${halfElbowY}`,
+        });
+      }
+    }
+
+    // Maternal half-siblings connect ONLY to mother's bottom center
+    if (maternalHalf.length > 0 && motherNode) {
+      const totalW = maternalHalf.length * CARD_W + (maternalHalf.length - 1) * H_GAP;
+      const motherCenterX = motherNode.x + motherNode.width / 2;
+      const motherBottomY = motherNode.y + motherNode.height;
+      const minLeft = row0Right + (H_GAP + 14);
+      const startX = Math.max(motherCenterX - totalW / 2, minLeft);
+      const centers: number[] = [];
+
+      for (let i = 0; i < maternalHalf.length; i++) {
+        const sibId = maternalHalf[i];
+        const sibX = startX + i * (CARD_W + H_GAP);
+        const sibCenterX = sibX + CARD_W / 2;
+        centers.push(sibCenterX);
+        const hasDesc = getSpouseFamilies(data, sibId).some((f) => f.children.length > 0);
+        nodes.push({
+          key: `S-mat-${i}-${sibId}`,
+          personId: sibId,
+          x: sibX,
+          y: 0,
+          width: CARD_W,
+          height: CARD_H,
+          generation: 0,
+          isSibling: true,
+          isHalfSibling: true,
+          hasMoreDescendants: hasDesc,
+        });
+        edges.push({
+          key: `v-msib-drop-${i}`,
+          kind: 'parent-child',
+          d: `M ${sibCenterX} ${halfElbowY} L ${sibCenterX} 0`,
+        });
+      }
+
+      const busLeft = Math.min(motherCenterX, ...centers);
+      const busRight = Math.max(motherCenterX, ...centers);
+      edges.push({
+        key: 'v-msib-stem',
+        kind: 'parent-child',
+        d: `M ${motherCenterX} ${motherBottomY} L ${motherCenterX} ${halfElbowY}`,
+      });
+      if (busRight > busLeft) {
+        edges.push({
+          key: 'v-msib-bus',
+          kind: 'parent-child',
+          d: `M ${busLeft} ${halfElbowY} L ${busRight} ${halfElbowY}`,
+        });
+      }
+    }
   }
 
   return finalizeLayout(nodes, placeholders, edges, marriages, {

@@ -80,6 +80,7 @@ export interface InsetMapPin {
   anchor?: 'start' | 'middle' | 'end';
   color?: string;
   color2?: string;
+  colors?: string[];
   r?: number;
   ring?: boolean;
   muted?: boolean;

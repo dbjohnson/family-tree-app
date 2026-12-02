@@ -984,6 +984,21 @@ export default {
       });
     }
 
+    // GET /api/seed (compact factual baseline derived from the seed GEDCOM)
+    if (pathname === '/api/seed' && request.method === 'GET') {
+      const obj = await bucket.get(`${prefix}seed-baseline.json`);
+      if (!obj) return jsonResponse({ error: 'seed-baseline.json not found' }, 404);
+      const etag = obj.httpEtag || `"${obj.etag}"`;
+      return new Response(obj.body, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'private, max-age=300',
+          ETag: etag,
+        },
+      });
+    }
+
     // PUT /api/tree (with optimistic concurrency via If-Match + _history backup)
     if (pathname === '/api/tree' && request.method === 'PUT') {
       let incoming;

@@ -49,6 +49,7 @@ import { packGedcom } from './lib/gedcom.ts';
 import {
   buildUiStateUrl,
   DEFAULT_ANCESTOR_DEPTH,
+  DEFAULT_SHOW_SIBLINGS,
   DEFAULT_VIEW_MODE,
   DEFAULT_ZOOM,
   getDefaultDescendantDepth,
@@ -62,6 +63,7 @@ import {
   clearStaticSecret,
   deriveFolderSecret,
   getRemoteAuthHeaders,
+  getStaticSeedUrl,
   getStaticTreeUrl,
   isStaticMode,
   readStoredSecret,
@@ -70,6 +72,7 @@ import {
   storeSecret,
   type StaticSiteConfig,
 } from './lib/staticSite.ts';
+import type { SeedBaseline } from './lib/seedDiff.ts';
 import { SearchCommandModal } from './components/SearchCommandModal.tsx';
 import { getActiveFamilyContent } from './lib/familyContent.ts';
 import {
@@ -107,6 +110,8 @@ export function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
   const [siteConfig, setSiteConfig] = useState<StaticSiteConfig | null>(null);
+  const [seedBaseline, setSeedBaseline] = useState<SeedBaseline | null>(null);
+  const [seedBaselineLoaded, setSeedBaselineLoaded] = useState(false);
   const readOnly = isHostedBuild && !siteConfig?.editable;
   const [needsPassword, setNeedsPassword] = useState(false);
   const [passwordInput, setPasswordInput] = useState('');
@@ -152,6 +157,7 @@ export function App() {
   const [viewMode, setViewMode] = useState<TreeViewMode>(DEFAULT_VIEW_MODE);
   const [ancestorDepth, setAncestorDepth] = useState(DEFAULT_ANCESTOR_DEPTH);
   const [descendantDepth, setDescendantDepth] = useState(() => getDefaultDescendantDepth());
+  const [showSiblings, setShowSiblings] = useState(DEFAULT_SHOW_SIBLINGS);
   const [viewportState, setViewportState] = useState<CanvasViewportState>({ zoom: DEFAULT_ZOOM });
   const [viewportCommand, setViewportCommand] = useState<ViewportCommand | null>(null);
   const viewportCommandSeqRef = useRef(0);
@@ -195,6 +201,7 @@ export function App() {
     setViewMode(parsed.viewMode);
     setAncestorDepth(parsed.ancestorDepth);
     setDescendantDepth(parsed.descendantDepth);
+    setShowSiblings(parsed.showSiblings);
     setDrawerTab(parsed.drawerTab);
     setFocusPersonId(focus);
     setSelectedPersonId(selected);
@@ -241,6 +248,7 @@ export function App() {
         viewMode,
         ancestorDepth,
         descendantDepth,
+        showSiblings,
         viewport: viewportState,
       },
       window.location.href,
@@ -258,6 +266,7 @@ export function App() {
     viewMode,
     ancestorDepth,
     descendantDepth,
+    showSiblings,
     viewportState,
   ]);
 
@@ -287,6 +296,7 @@ export function App() {
         viewMode,
         ancestorDepth,
         descendantDepth,
+        showSiblings,
         viewport: viewportState,
       },
       window.location.href,
@@ -302,6 +312,7 @@ export function App() {
     viewMode,
     ancestorDepth,
     descendantDepth,
+    showSiblings,
     viewportState,
   ]);
 
@@ -399,6 +410,34 @@ export function App() {
       cancelled = true;
     };
   }, [isHostedBuild, initializeLoadedTree]);
+
+  // Lazily fetch the compact factual seed baseline when the user opens the Overview tab
+  useEffect(() => {
+    if (section !== 'stats' || !data || seedBaselineLoaded) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const useApi = !isHostedBuild || Boolean(siteConfig?.editable);
+        const url = useApi ? '/api/seed' : getStaticSeedUrl();
+        const res = await fetch(url, {
+          cache: 'no-cache',
+          ...(useApi ? { headers: getRemoteAuthHeaders(), credentials: 'same-origin' as const } : {}),
+        });
+        if (!res.ok) return;
+        const parsed = (await res.json()) as SeedBaseline;
+        if (!cancelled && parsed && parsed.people && parsed.families) {
+          setSeedBaseline(parsed);
+        }
+      } catch {
+        // Seed baseline is optional
+      } finally {
+        if (!cancelled) setSeedBaselineLoaded(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [section, data, seedBaselineLoaded, isHostedBuild, siteConfig?.editable]);
 
   const handleUnlockStatic = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1112,6 +1151,7 @@ export function App() {
               viewMode={viewMode}
               ancestorDepth={ancestorDepth}
               descendantDepth={descendantDepth}
+              showSiblings={showSiblings}
               canGoBack={historyIndex > 0}
               canGoForward={historyIndex < focusHistory.length - 1}
               viewportCommand={viewportCommand}
@@ -1124,6 +1164,7 @@ export function App() {
               onChangeViewMode={setViewMode}
               onChangeAncestorDepth={setAncestorDepth}
               onChangeDescendantDepth={setDescendantDepth}
+              onToggleShowSiblings={setShowSiblings}
               onAddMissingParent={(childId, role) =>
                 setAddRelativeState({ anchorPersonId: childId, kind: role })
               }
@@ -1178,6 +1219,8 @@ export function App() {
           {section === 'stats' && (
             <StatsView
               data={data}
+              seedBaseline={seedBaseline}
+              seedBaselineLoading={!seedBaselineLoaded}
               onSelectPerson={(id) => setSelectedPersonId(id)}
               onFocusInTree={(id) => {
                 navigateFocus(id);
@@ -1224,6 +1267,7 @@ export function App() {
                     viewMode,
                     ancestorDepth,
                     descendantDepth,
+                    showSiblings,
                     viewport: viewportState,
                   },
                   window.location.href,
