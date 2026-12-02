@@ -41,8 +41,12 @@ export const GrandparentLineChips: React.FC<{
   lines: GrandparentalLine[];
   compact?: boolean;
   forceLight?: boolean;
-}> = ({ lines, compact = false, forceLight = false }) => {
+  omitWhenAllCount?: number;
+}> = ({ lines, compact = false, forceLight = false, omitWhenAllCount }) => {
   if (lines.length === 0) return null;
+  if (omitWhenAllCount && omitWhenAllCount >= 2 && lines.length >= omitWhenAllCount) {
+    return null;
+  }
   return (
     <>
       {lines.map((line) => (

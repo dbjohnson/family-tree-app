@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { GrandparentalLine } from '../lib/relationships.ts';
 import {
   LETTER_CONTENT_WIDTH_IN,
   LETTER_HEIGHT_IN,
@@ -11,7 +10,6 @@ import {
   type PaginatableItem,
   type PaginatedResult,
 } from '../lib/printPagination.ts';
-import { GrandparentLineChips } from './GrandparentLineChip.tsx';
 
 export type PrintFlowUnit =
   | {
@@ -48,10 +46,7 @@ export type PrintFlowUnit =
     };
 
 export interface LetterPaginationConfig {
-  title: string;
-  headerSubtitle: string;
-  dateLabel: string;
-  headerLines?: GrandparentalLine[];
+  footerLabel: string;
   showPageNumbers: boolean;
   onPageCountChange?: (count: number) => void;
 }
@@ -206,23 +201,14 @@ export const PaginatedLetterView: React.FC<PaginatedLetterViewProps> = ({
     if (!root) return;
 
     const pageRuler = root.querySelector<HTMLElement>('[data-measure-role="page-inner"]');
-    const firstHeaderEl = root.querySelector<HTMLElement>('[data-measure-role="first-header"]');
-    const runningHeaderEl = root.querySelector<HTMLElement>('[data-measure-role="running-header"]');
     const footerEl = root.querySelector<HTMLElement>('[data-measure-role="footer"]');
 
     const innerPageHeight = pageRuler?.getBoundingClientRect().height || 945;
-    const firstHeaderH = firstHeaderEl?.getBoundingClientRect().height || 0;
-    const runningHeaderH = runningHeaderEl?.getBoundingClientRect().height || 0;
     const footerH = config.showPageNumbers ? footerEl?.getBoundingClientRect().height || 0 : 0;
 
-    const firstPageBodyHeight = Math.max(
-      180,
-      innerPageHeight - firstHeaderH - footerH - PAGE_SAFETY_BUFFER,
-    );
-    const otherPageBodyHeight = Math.max(
-      180,
-      innerPageHeight - runningHeaderH - footerH - PAGE_SAFETY_BUFFER,
-    );
+    const pageBodyHeight = Math.max(180, innerPageHeight - footerH - PAGE_SAFETY_BUFFER);
+    const firstPageBodyHeight = pageBodyHeight;
+    const otherPageBodyHeight = pageBodyHeight;
 
     const tableHeadHeights = new Map<string, number>();
     root.querySelectorAll<HTMLElement>('[data-measure-table-head]').forEach((el) => {
@@ -320,7 +306,7 @@ export const PaginatedLetterView: React.FC<PaginatedLetterViewProps> = ({
 
   useLayoutEffect(() => {
     recomputePagination();
-  }, [recomputePagination, config.title, config.headerSubtitle]);
+  }, [recomputePagination, config.footerLabel]);
 
   useEffect(() => {
     const root = measureRef.current;
@@ -369,33 +355,9 @@ export const PaginatedLetterView: React.FC<PaginatedLetterViewProps> = ({
     onPageCountChange?.(pagination.pages.length);
   }, [pagination.pages.length, onPageCountChange]);
 
-  const renderFirstHeader = () => (
-    <header className="mb-4 border-b-2 border-[#D8D0C2] pb-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <span className="text-[10px] font-bold tracking-[0.18em] text-[#234B39] uppercase">
-          Family Archive · Ancestor History
-        </span>
-        <span className="text-[10.5px] text-[#5C655F]">{config.dateLabel}</span>
-      </div>
-      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-[#4A4338]">
-        <span>{config.headerSubtitle}</span>
-        {config.headerLines && config.headerLines.length > 0 && (
-          <GrandparentLineChips lines={config.headerLines} compact forceLight />
-        )}
-      </div>
-    </header>
-  );
-
-  const renderRunningHeader = () => (
-    <header className="mb-3 flex items-baseline justify-between gap-4 border-b border-[#DFD7C8] pb-1.5 text-[10px] text-[#5C655F]">
-      <span className="truncate font-medium text-[#4A4338]">{config.title}</span>
-      <span className="shrink-0 tracking-[0.12em] uppercase">Family Archive</span>
-    </header>
-  );
-
   const renderFooter = (pageNum: number, totalPages: number) => (
     <footer className="mt-auto flex items-baseline justify-between gap-4 border-t border-[#DFD7C8] pt-2 text-[10px] text-[#5C655F]">
-      <span className="truncate">{config.headerSubtitle}</span>
+      <span className="truncate">{config.footerLabel}</span>
       <span className="shrink-0 font-mono-code font-medium tabular-nums text-[#4A4338]">
         Page {pageNum} of {totalPages}
       </span>
@@ -517,12 +479,6 @@ export const PaginatedLetterView: React.FC<PaginatedLetterViewProps> = ({
             height: `${LETTER_HEIGHT_IN - LETTER_MARGIN_TOP_IN - LETTER_MARGIN_BOTTOM_IN}in`,
           }}
         />
-        <div data-measure-role="first-header" className="flow-root">
-          {renderFirstHeader()}
-        </div>
-        <div data-measure-role="running-header" className="flow-root">
-          {renderRunningHeader()}
-        </div>
         <div data-measure-role="footer" className="flow-root pt-2">
           {renderFooter(88, 88)}
         </div>
@@ -552,8 +508,6 @@ export const PaginatedLetterView: React.FC<PaginatedLetterViewProps> = ({
                 boxSizing: 'border-box',
               }}
             >
-              {pageIdx === 0 ? renderFirstHeader() : renderRunningHeader()}
-
               <div className={`min-h-0 flex-1 overflow-hidden text-[#383F3A] ${bodyClassName}`}>
                 {renderGroupedPageBlocks(pageBlocks, false)}
               </div>

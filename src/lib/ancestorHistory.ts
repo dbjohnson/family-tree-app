@@ -523,84 +523,201 @@ function getCallName(person: Person): string {
   return parts[0] || person.fullName;
 }
 
-const MONTH_NAMES: Record<string, string> = {
-  JAN: 'January',
-  FEB: 'February',
-  MAR: 'March',
-  APR: 'April',
-  MAY: 'May',
-  JUN: 'June',
-  JUL: 'July',
-  AUG: 'August',
-  SEP: 'September',
-  OCT: 'October',
-  NOV: 'November',
-  DEC: 'December',
-};
-
-function formatHumanDate(raw?: string): string {
-  if (!raw) return '';
-  const clean = raw.trim();
-  const full = clean.match(/^(\d{1,2})\s+([A-Z]{3})\s+(\d{4})$/i);
-  if (full) {
-    const month = MONTH_NAMES[full[2].toUpperCase()];
-    if (month) return `${month} ${Number(full[1])}, ${full[3]}`;
-  }
-  const monthYr = clean.match(/^([A-Z]{3})\s+(\d{4})$/i);
-  if (monthYr) {
-    const month = MONTH_NAMES[monthYr[1].toUpperCase()];
-    if (month) return `${month} ${monthYr[2]}`;
-  }
-  return clean;
-}
-
-function adaptSiblingSavedHistory(
-  savedMarkdown: string,
-  sourcePerson: Person,
-  targetPerson: Person,
-  headingTitle: string,
+function reframeHistoryAroundParents(
+  markdown: string,
+  anchorPerson: Person | undefined,
+  subject: HistorySubjectInfo,
+  track: HistoryBranchFilter,
 ): string {
-  const lines = savedMarkdown.split('\n');
-  if (lines.length === 0) return savedMarkdown;
+  let out = applyHistoryHeading(markdown, subject.title);
+  if (!subject.usesParents || !anchorPerson) return out;
 
-  const sourceFull = sourcePerson.fullName || 'Unknown';
+  const anchorFull = anchorPerson.fullName || '';
+  const anchorCall = getCallName(anchorPerson);
+  const fatherCall = subject.father ? getCallName(subject.father) : '';
+  const motherCall = subject.mother ? getCallName(subject.mother) : '';
 
-  if (lines[0].startsWith('# ')) {
-    lines[0] = `# ${headingTitle}`;
-  }
+  const parentSubjectLinks =
+    track === 'paternal' && subject.father
+      ? personLink(subject.father, true)
+      : track === 'maternal' && subject.mother
+        ? personLink(subject.mother, true)
+        : subject.father && subject.mother
+          ? `${personLink(subject.father, true)} and ${personLink(subject.mother, true)}`
+          : subject.father
+            ? personLink(subject.father, true)
+            : subject.mother
+              ? personLink(subject.mother, true)
+              : '';
 
-  const introIdx = lines.findIndex((line, i) => i > 0 && line.trim().length > 0);
+  if (!parentSubjectLinks) return out;
+
+  // Match the focal child's bold or plain person link with optional "(born ...)" parenthetical (which may contain nested wiki links)
+  const childLinkCore = `(?:\\*\\*)?\\[${escapeRegExp(anchorFull)}\\]\\(person:${escapeRegExp(anchorPerson.id)}\\)(?:\\*\\*)?`;
+  const bornParen = `(?:\\s*\\(born(?:[^()]|\\([^()]*\\))*\\))?`;
+  const childWithBirth = `${childLinkCore}${bornParen}`;
+  const parentLinkWithYears = `\\*\\*\\[[^\\]]+\\]\\(person:[^)]+\\)\\*\\*(?:\\s*\\([^()]*\\))?`;
+
+  const lines = out.split('\n');
+
+  // Reframe the opening narrative paragraph(s) around the parents instead of the child
+  const introIdx = lines.findIndex(
+    (line, i) => i > 0 && line.trim().length > 0 && !line.trim().startsWith('>'),
+  );
   if (introIdx !== -1) {
-    const humanDate = formatHumanDate(targetPerson.birth?.date);
-    const cleanPlace = (targetPerson.birth?.place || '')
-      .replace(/,\s*(?:USA|United States)$/i, '')
-      .trim();
-    const birthParts: string[] = [];
-    if (humanDate) birthParts.push(humanDate);
-    if (cleanPlace) birthParts.push(`in ${cleanPlace}`);
-    const birthParen = birthParts.length > 0 ? ` (born ${birthParts.join(', ')})` : '';
+    let intro = lines[introIdx];
 
-    const subjectLinkRe = new RegExp(
-      `\\*\\*\\[${escapeRegExp(sourceFull)}\\]\\(person:${escapeRegExp(sourcePerson.id)}\\)\\*\\*(?:\\s*\\(born(?:[^()]|\\([^()]*\\))*\\))?`,
-    );
-    let introLine = lines[introIdx].replace(
-      subjectLinkRe,
-      `${personLink(targetPerson, true)}${birthParen}`,
+    // Single-branch intro: "documented paternal ancestry of [Child] (born ...) through his father [Father] (1900 to 1965)"
+    intro = intro.replace(
+      new RegExp(
+        `(?:paternal|maternal)\\s+ancestry\\s+of\\s+${childWithBirth}\\s+through\\s+(?:his|her|their)\\s+(?:father|mother),?\\s+(${parentLinkWithYears}),?`,
+        'i',
+      ),
+      'ancestry of $1',
     );
 
-    const sourceCall = getCallName(sourcePerson);
-    const targetCall = getCallName(targetPerson);
-    if (sourceCall && targetCall && sourceCall !== targetCall) {
-      introLine = introLine.replace(
-        new RegExp(`\\b${escapeRegExp(sourceCall)}'s direct lineage\\b`),
-        `${targetCall}'s direct lineage`,
+    // Combined or generic intro: "ancestry of [Child] (born ...)"
+    const beforeCombined = intro;
+    intro = intro.replace(
+      new RegExp(`ancestry\\s+of\\s+${childWithBirth}`, 'i'),
+      `ancestry of ${parentSubjectLinks}`,
+    );
+    if (intro !== beforeCombined) {
+      intro = intro
+        .replace(/,\s+following both (?:his|her) /i, ', following both the ')
+        .replace(/ and (?:his|her) (colonial|paternal|maternal|Italian|American|English|French|German|Irish|Scottish)/i, ' and the $1');
+    }
+
+    // Remove parenthetical child-inclusion tallies such as "(13 generations including Bryan)" or "(159 people including Bryan)"
+    if (anchorCall) {
+      intro = intro.replace(
+        new RegExp(`\\s*\\([^()]*\\bincluding\\s+${escapeRegExp(anchorCall)}\\b[^()]*\\)`, 'gi'),
+        '',
       );
     }
 
-    lines[introIdx] = linkWikipediaTopicsInMarkdown(introLine);
+    lines[introIdx] = intro;
   }
 
-  return lines.join('\n');
+  out = lines.join('\n');
+
+  // Reframe possessive and perspective mentions of the child across the body when the child's
+  // call name is distinct from both parents' call names.
+  const canRewriteCallName =
+    Boolean(anchorCall) &&
+    anchorCall.toLowerCase() !== fatherCall.toLowerCase() &&
+    anchorCall.toLowerCase() !== motherCall.toLowerCase();
+
+  if (canRewriteCallName) {
+    const c = escapeRegExp(anchorCall);
+    const trackParentPoss =
+      track === 'paternal' && fatherCall
+        ? `${fatherCall}'s`
+        : track === 'maternal' && motherCall
+          ? `${motherCall}'s`
+          : null;
+
+    // Strip ": Full Name" suffix from subheadings that single out the root child
+    if (anchorFull) {
+      out = out.replace(
+        new RegExp(`^(#{2,3}\\s+[^\\n:]+):\\s*${escapeRegExp(anchorFull)}\\s*$`, 'gm'),
+        '$1',
+      );
+    }
+
+    // Table headers like "| Relation to Ralph |" -> "| Relation |"
+    out = out.replace(new RegExp(`\\bRelation to ${c}\\b`, 'g'), 'Relation');
+
+    // "Bryan's father **[Jay ...](person:...)**" -> "**[Jay ...](person:...)**"
+    if (subject.father) {
+      out = out.replace(
+        new RegExp(
+          `\\b${c}'s\\s+father\\s+(?=\\*\\*\\[${escapeRegExp(subject.father.fullName)}\\]\\(person:${escapeRegExp(subject.father.id)}\\))`,
+          'g',
+        ),
+        '',
+      );
+    }
+    if (subject.mother) {
+      out = out.replace(
+        new RegExp(
+          `\\b${c}'s\\s+mother\\s+(?=\\*\\*\\[${escapeRegExp(subject.mother.fullName)}\\]\\(person:${escapeRegExp(subject.mother.id)}\\))`,
+          'g',
+        ),
+        '',
+      );
+    }
+
+    // "Bryan's grandparents **[O.C. Johnson](person:I4)**..." -> "**[O.C. Johnson](person:I4)**..."
+    out = out.replace(new RegExp(`^${c}'s\\s+grandparents\\s+(?=\\*\\*\\[)`, 'gm'), '');
+
+    // Shift grandparent/great-grandparent kinship one generation up to the parents
+    if (fatherCall) {
+      out = out
+        .replace(new RegExp(`\\b${c}'s\\s+(other\\s+)?paternal\\s+great-great-grandfather\\b`, 'g'), `${fatherCall}'s $1great-grandfather`)
+        .replace(new RegExp(`\\b${c}'s\\s+(other\\s+)?paternal\\s+great-great-grandmother\\b`, 'g'), `${fatherCall}'s $1great-grandmother`)
+        .replace(new RegExp(`\\b${c}'s\\s+(other\\s+)?paternal\\s+great-grandfather\\b`, 'g'), `${fatherCall}'s $1grandfather`)
+        .replace(new RegExp(`\\b${c}'s\\s+(other\\s+)?paternal\\s+great-grandmother\\b`, 'g'), `${fatherCall}'s $1grandmother`)
+        .replace(new RegExp(`\\b${c}'s\\s+paternal\\s+grandfather\\b`, 'g'), `${fatherCall}'s father`)
+        .replace(new RegExp(`\\b${c}'s\\s+paternal\\s+grandmother\\b`, 'g'), `${fatherCall}'s mother`)
+        .replace(new RegExp(`\\b${c}'s\\s+two\\s+paternal\\s+lines\\b`, 'g'), `${fatherCall}'s two ancestral lines`)
+        .replace(
+          new RegExp(`\\b${c}'s\\s+(direct\\s+)?paternal\\s+(ancestry|ancestors|line|lines|tree|side|pedigree)\\b`, 'g'),
+          `${fatherCall}'s $1$2`,
+        );
+    }
+
+    if (motherCall) {
+      out = out
+        .replace(new RegExp(`\\b${c}'s\\s+(other\\s+)?maternal\\s+great-great-grandfather\\b`, 'g'), `${motherCall}'s $1great-grandfather`)
+        .replace(new RegExp(`\\b${c}'s\\s+(other\\s+)?maternal\\s+great-great-grandmother\\b`, 'g'), `${motherCall}'s $1great-grandmother`)
+        .replace(new RegExp(`\\b${c}'s\\s+(other\\s+)?maternal\\s+great-grandfather\\b`, 'g'), `${motherCall}'s $1grandfather`)
+        .replace(new RegExp(`\\b${c}'s\\s+(other\\s+)?maternal\\s+great-grandmother\\b`, 'g'), `${motherCall}'s $1grandmother`)
+        .replace(new RegExp(`\\b${c}'s\\s+maternal\\s+grandfather\\b`, 'g'), `${motherCall}'s father`)
+        .replace(new RegExp(`\\b${c}'s\\s+maternal\\s+grandmother\\b`, 'g'), `${motherCall}'s mother`)
+        .replace(new RegExp(`\\b${c}'s\\s+two\\s+maternal\\s+lines\\b`, 'g'), `${motherCall}'s two ancestral lines`)
+        .replace(
+          new RegExp(`\\b${c}'s\\s+(direct\\s+)?maternal\\s+(ancestry|ancestors|line|lines|tree|side|pedigree)\\b`, 'g'),
+          `${motherCall}'s $1$2`,
+        );
+    }
+
+    // "Unlike Ralph's colonial American maternal tree, his paternal line" -> "Unlike Gertrude's colonial American tree, Americo's line"
+    if (fatherCall && motherCall) {
+      out = out
+        .replace(
+          new RegExp(`\\bUnlike\\s+${c}'s\\s+([^,]+?)\\s+maternal\\s+tree,\\s+(?:his|her)\\s+paternal\\s+line\\b`, 'g'),
+          `Unlike ${motherCall}'s $1 tree, ${fatherCall}'s line`,
+        )
+        .replace(
+          new RegExp(`\\b${c}'s\\s+paternal\\s+and\\s+maternal\\s+lines\\b`, 'g'),
+          `${fatherCall}'s and ${motherCall}'s lines`,
+        );
+    }
+
+    // Generic possessive phrases ("Ralph's four grandparental lines", "in Ralph's pedigree", "both halves of Ralph's ancestry")
+    out = out
+      .replace(new RegExp(`(^|[.!?]\\s+)${c}'s\\s+(four\\s+grandparental\\s+lines)\\b`, 'gm'), '$1The $2')
+      .replace(new RegExp(`\\b${c}'s\\s+(four\\s+grandparental\\s+lines)\\b`, 'g'), 'the $1')
+      .replace(
+        new RegExp(`\\b${c}'s\\s+(direct\\s+)?(pedigree|lineage|ancestry)\\b`, 'g'),
+        trackParentPoss ? `${trackParentPoss} $1$2` : 'this $1$2',
+      );
+
+    // Remaining single-track kinship shifts ("Ralph's great-grandfather" on maternal track -> "Gertrude's grandfather")
+    if (trackParentPoss) {
+      out = out
+        .replace(new RegExp(`\\b${c}'s\\s+great-grandfather\\b`, 'g'), `${trackParentPoss} grandfather`)
+        .replace(new RegExp(`\\b${c}'s\\s+great-grandmother\\b`, 'g'), `${trackParentPoss} grandmother`)
+        .replace(new RegExp(`\\b${c}'s\\b`, 'g'), trackParentPoss);
+    } else {
+      out = out
+        .replace(new RegExp(`(^|[.!?]\\s+)${c}'s\\b`, 'gm'), "$1The family's")
+        .replace(new RegExp(`\\b${c}'s\\b`, 'g'), "the family's");
+    }
+  }
+
+  return out;
 }
 
 function isRootOrFullSibling(data: FamilyTreeData, personId: string, anchorId: string): boolean {
@@ -653,10 +770,11 @@ export function resolvePersonAncestorHistory(
     const trackNarrative = content.narratives[track]?.trim();
     const trackAnchor = trackCfg?.rootPersonId || rootId;
     if (trackNarrative && isRootOrFullSibling(data, personId, trackAnchor)) {
+      const anchorPerson = data.people[trackAnchor] || person;
       return {
-        markdown: applyHistoryHeading(trackNarrative, subject.title),
+        markdown: reframeHistoryAroundParents(trackNarrative, anchorPerson, subject, track),
         source: 'track',
-        sourcePerson: data.people[trackAnchor] || person,
+        sourcePerson: anchorPerson,
       };
     }
 
@@ -678,7 +796,7 @@ export function resolvePersonAncestorHistory(
 
   if (person.ancestorHistory?.trim()) {
     return {
-      markdown: applyHistoryHeading(person.ancestorHistory, subject.title),
+      markdown: reframeHistoryAroundParents(person.ancestorHistory, person, subject, track),
       source: 'own',
       sourcePerson: person,
     };
@@ -700,12 +818,7 @@ export function resolvePersonAncestorHistory(
         const sibling = data.people[siblingId];
         if (sibling?.ancestorHistory?.trim()) {
           return {
-            markdown: adaptSiblingSavedHistory(
-              sibling.ancestorHistory,
-              sibling,
-              person,
-              subject.title,
-            ),
+            markdown: reframeHistoryAroundParents(sibling.ancestorHistory, sibling, subject, track),
             source: 'sibling',
             sourcePerson: sibling,
           };
@@ -715,34 +828,48 @@ export function resolvePersonAncestorHistory(
   }
 
   if (isRootOrFullSibling(data, personId, rootId)) {
+    const anchorPerson = data.people[rootId] || person;
     if (content.narratives.all?.trim()) {
       return {
-        markdown: applyHistoryHeading(content.narratives.all.trim(), subject.title),
+        markdown: reframeHistoryAroundParents(
+          content.narratives.all.trim(),
+          anchorPerson,
+          subject,
+          track,
+        ),
         source: 'track',
-        sourcePerson: data.people[rootId] || person,
+        sourcePerson: anchorPerson,
       };
     }
     const pat = content.narratives.paternal?.trim();
     const mat = content.narratives.maternal?.trim();
     if (pat && mat) {
+      const patSubject = getHistorySubjectInfo(data, personId, 'paternal');
+      const matSubject = getHistorySubjectInfo(data, personId, 'maternal');
+      const reframedPat = demoteTopHeading(
+        reframeHistoryAroundParents(pat, anchorPerson, patSubject, 'paternal'),
+      );
+      const reframedMat = demoteTopHeading(
+        reframeHistoryAroundParents(mat, anchorPerson, matSubject, 'maternal'),
+      );
       return {
-        markdown: `# ${subject.title}\n\n${demoteTopHeading(pat)}\n\n---\n\n${demoteTopHeading(mat)}`,
+        markdown: `# ${subject.title}\n\n${reframedPat}\n\n---\n\n${reframedMat}`,
         source: 'track',
-        sourcePerson: data.people[rootId] || person,
+        sourcePerson: anchorPerson,
       };
     }
     if (pat) {
       return {
-        markdown: applyHistoryHeading(pat, subject.title),
+        markdown: reframeHistoryAroundParents(pat, anchorPerson, subject, track),
         source: 'track',
-        sourcePerson: data.people[rootId] || person,
+        sourcePerson: anchorPerson,
       };
     }
     if (mat) {
       return {
-        markdown: applyHistoryHeading(mat, subject.title),
+        markdown: reframeHistoryAroundParents(mat, anchorPerson, subject, track),
         source: 'track',
-        sourcePerson: data.people[rootId] || person,
+        sourcePerson: anchorPerson,
       };
     }
   }

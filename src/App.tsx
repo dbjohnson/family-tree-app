@@ -1,11 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BarChart3,
-  BookOpen,
-  ChevronDown,
-  Download,
-  FileCode2,
-  Image as ImageIcon,
+  Database,
   Loader2,
   Lock,
   Moon,
@@ -13,8 +8,6 @@ import {
   Search,
   Sun,
   Trees,
-  Upload,
-  UserPlus,
   Users,
 } from 'lucide-react';
 import type { FamilyTreeData, MediaItem, Person } from './types/familyTree.ts';
@@ -42,9 +35,7 @@ import { PersonDrawer } from './components/PersonDrawer.tsx';
 import { AddRelativeModal, type RelativeKind } from './components/AddRelativeModal.tsx';
 import { MediaLightbox, type LightboxMediaEntry } from './components/MediaLightbox.tsx';
 import { PeopleDirectory } from './components/PeopleDirectory.tsx';
-import { MediaGallery } from './components/MediaGallery.tsx';
-import { SourcesView } from './components/SourcesView.tsx';
-import { StatsView } from './components/StatsView.tsx';
+import { DataView } from './components/DataView.tsx';
 import { packGedcom } from './lib/gedcom.ts';
 import {
   buildUiStateUrl,
@@ -57,6 +48,7 @@ import {
   parseUiStateFromSearch,
   type ActiveSection,
   type CanvasViewportState,
+  type DataSubTab,
   type DrawerTab,
 } from './lib/urlState.ts';
 import {
@@ -147,6 +139,7 @@ export function App() {
 
   // Navigation state
   const [section, setSection] = useState<ActiveSection>('tree');
+  const [dataTab, setDataTab] = useState<DataSubTab>('overview');
   const [focusPersonId, setFocusPersonId] = useState<string>('');
   const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('overview');
@@ -166,8 +159,6 @@ export function App() {
 
   // Modals & Menus
   const [searchOpen, setSearchOpen] = useState(false);
-  const [fileMenuOpen, setFileMenuOpen] = useState(false);
-  const fileMenuRef = useRef<HTMLDivElement>(null);
   const [lightboxState, setLightboxState] = useState<{
     item: MediaItem;
     contextNote?: string;
@@ -178,8 +169,6 @@ export function App() {
     kind: RelativeKind;
     preferredFamilyId?: string;
   } | null>(null);
-
-  const importInputRef = useRef<HTMLInputElement>(null);
 
   const applyParsedUrlState = useCallback((loaded: FamilyTreeData, search: string, isInitial: boolean) => {
     if (isInitial) {
@@ -198,6 +187,7 @@ export function App() {
 
     setData(effectiveData);
     setSection(parsed.section);
+    setDataTab(parsed.dataTab);
     setViewMode(parsed.viewMode);
     setAncestorDepth(parsed.ancestorDepth);
     setDescendantDepth(parsed.descendantDepth);
@@ -241,6 +231,7 @@ export function App() {
       data,
       {
         section,
+        dataTab,
         rootPersonId: data.meta.rootPersonId,
         focusPersonId,
         selectedPersonId,
@@ -260,6 +251,7 @@ export function App() {
   }, [
     data,
     section,
+    dataTab,
     focusPersonId,
     selectedPersonId,
     drawerTab,
@@ -289,6 +281,7 @@ export function App() {
       data,
       {
         section,
+        dataTab,
         rootPersonId: data.meta.rootPersonId,
         focusPersonId,
         selectedPersonId,
@@ -306,6 +299,7 @@ export function App() {
   }, [
     data,
     section,
+    dataTab,
     focusPersonId,
     selectedPersonId,
     drawerTab,
@@ -411,9 +405,9 @@ export function App() {
     };
   }, [isHostedBuild, initializeLoadedTree]);
 
-  // Lazily fetch the compact factual seed baseline when the user opens the Overview tab
+  // Lazily fetch the compact factual seed baseline when the user opens Data -> Edits
   useEffect(() => {
-    if (section !== 'stats' || !data || seedBaselineLoaded) return;
+    if (section !== 'data' || dataTab !== 'edits' || !data || seedBaselineLoaded) return;
     let cancelled = false;
     (async () => {
       try {
@@ -437,7 +431,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [section, data, seedBaselineLoaded, isHostedBuild, siteConfig?.editable]);
+  }, [section, dataTab, data, seedBaselineLoaded, isHostedBuild, siteConfig?.editable]);
 
   const handleUnlockStatic = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -593,18 +587,6 @@ export function App() {
     void persistToDisk(next);
   }, [future, data, persistToDisk]);
 
-  // Close GEDCOM dropdown when clicking outside
-  useEffect(() => {
-    if (!fileMenuOpen) return;
-    const onPointer = (e: MouseEvent) => {
-      if (fileMenuRef.current && !fileMenuRef.current.contains(e.target as Node)) {
-        setFileMenuOpen(false);
-      }
-    };
-    window.addEventListener('mousedown', onPointer);
-    return () => window.removeEventListener('mousedown', onPointer);
-  }, [fileMenuOpen]);
-
   // Global keyboard shortcuts (Cmd/Ctrl+K search, Cmd/Ctrl+Z undo, Cmd/Ctrl+Shift+Z redo)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -647,7 +629,7 @@ export function App() {
     setHistoryIndex(idx);
     const id = focusHistory[idx];
     setFocusPersonId(id);
-    setSelectedPersonId(id);
+    setSelectedPersonId(null);
   };
 
   const goForward = () => {
@@ -656,8 +638,27 @@ export function App() {
     setHistoryIndex(idx);
     const id = focusHistory[idx];
     setFocusPersonId(id);
-    setSelectedPersonId(id);
+    setSelectedPersonId(null);
   };
+
+  const handleNavigateSection = useCallback((nextSection: ActiveSection) => {
+    setSection(nextSection);
+    setSelectedPersonId(null);
+  }, []);
+
+  const handleNavigateDataTab = useCallback((nextTab: DataSubTab) => {
+    setDataTab(nextTab);
+    setSelectedPersonId(null);
+  }, []);
+
+  const handleFocusInTree = useCallback(
+    (id: string) => {
+      navigateFocus(id);
+      setSection('tree');
+      setSelectedPersonId(null);
+    },
+    [navigateFocus],
+  );
 
   const mediaBacklinks = useMemo(
     () => (data ? getMediaBacklinks(data) : new Map<string, Person[]>()),
@@ -909,184 +910,71 @@ export function App() {
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#F6F2EA] text-[#1E2420]">
       {/* Top Application Header */}
-      <header className="z-30 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[#DDD5C7] bg-[#FFFDF9] px-4 shadow-2xs">
-        <div className="flex min-w-0 items-center gap-3">
-          {/* Brand */}
-          <div className="flex shrink-0 items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#2C5B46] text-white shadow-xs">
-              <Trees className="h-4 w-4" />
+      <header className="z-30 grid h-14 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 border-b border-[#DDD5C7] bg-[#FFFDF9] px-4 shadow-2xs">
+        {/* Brand */}
+        <div className="flex min-w-0 items-center gap-2.5 justify-self-start">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#2C5B46] text-white shadow-xs">
+            <Trees className="h-4 w-4" />
+          </div>
+          <div className="hidden min-w-0 sm:block">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate font-display text-lg font-bold leading-none text-[#1E2420]">
+                {data.meta.title}
+              </span>
             </div>
-            <div className="hidden sm:block">
-              <div className="flex items-center gap-1.5">
-                <span className="font-display text-lg font-bold leading-none text-[#1E2420]">
-                  {data.meta.title}
-                </span>
-              </div>
-              <div className="mt-0.5 text-[10px] leading-none text-[#7D847E] tabular-nums">
-                {data.meta.stats.peopleCount} people · {data.meta.stats.mediaCount} media
-              </div>
+            <div className="mt-0.5 truncate text-[10px] leading-none text-[#7D847E] tabular-nums">
+              {data.meta.stats.peopleCount} people · {data.meta.stats.mediaCount} media
             </div>
           </div>
-
-          <div className="hidden h-5 w-px bg-[#E5DDD0] sm:block" />
-
-          {/* Primary Navigation */}
-          <nav className="flex h-8 items-center gap-0.5 rounded-lg border border-[#E5DDD0] bg-[#F3EEE4] p-0.5">
-            {(
-              [
-                { id: 'tree', label: 'Tree', icon: Network },
-                { id: 'people', label: 'People', icon: Users },
-                { id: 'media', label: 'Media', icon: ImageIcon },
-                { id: 'sources', label: 'Sources', icon: BookOpen },
-                { id: 'stats', label: 'Overview', icon: BarChart3 },
-              ] as const
-            ).map(({ id, label, icon: Icon }) => {
-              const active = section === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setSection(id)}
-                  className={`flex h-full items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold whitespace-nowrap transition ${
-                    active
-                      ? 'bg-[#FFFDF9] text-[#2C5B46] shadow-2xs'
-                      : 'text-[#5C655F] hover:text-[#1E2420]'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5 shrink-0" />
-                  <span className="hidden md:inline">{label}</span>
-                </button>
-              );
-            })}
-          </nav>
         </div>
 
-        {/* Right Utilities */}
-        <div className="flex shrink-0 items-center gap-2">
+        {/* Centered Primary Navigation + Search */}
+        <nav className="flex h-8 items-center gap-0.5 justify-self-center rounded-lg border border-[#E5DDD0] bg-[#F3EEE4] p-0.5">
+          {(
+            [
+              { id: 'tree', label: 'Tree', icon: Network },
+              { id: 'people', label: 'People', icon: Users },
+              { id: 'data', label: 'Data', icon: Database },
+            ] as const
+          ).map(({ id, label, icon: Icon }) => {
+            const active = section === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => handleNavigateSection(id)}
+                className={`flex h-full items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold whitespace-nowrap transition ${
+                  active
+                    ? 'bg-[#FFFDF9] text-[#2C5B46] shadow-2xs'
+                    : 'text-[#5C655F] hover:text-[#1E2420]'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden md:inline">{label}</span>
+              </button>
+            );
+          })}
+
+          <div className="mx-0.5 h-4 w-px bg-[#DDD5C7]" />
+
           {/* Quick Search Trigger */}
           <button
             type="button"
             onClick={() => setSearchOpen(true)}
-            className="flex h-8 items-center gap-2 rounded-lg border border-[#DDD5C7] bg-[#FAF6EE] px-2.5 text-xs text-[#6B736D] transition hover:border-[#B9AF9E] hover:bg-white"
+            title="Search people and media (Ctrl+K)"
+            className="flex h-full items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold whitespace-nowrap text-[#5C655F] transition hover:bg-[#FFFDF9]/70 hover:text-[#1E2420]"
           >
             <Search className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden whitespace-nowrap lg:inline">Search...</span>
-            <kbd className="hidden rounded border border-[#DDD5C7] bg-white px-1 py-0.5 font-mono-code text-[10px] leading-none text-[#7D847E] xl:inline">
+            <span className="hidden md:inline">Search</span>
+            <kbd className="hidden rounded border border-[#DDD5C7] bg-[#FFFDF9] px-1 py-0.5 font-mono-code text-[10px] font-medium leading-none text-[#7D847E] lg:inline">
               Ctrl K
             </kbd>
           </button>
+        </nav>
 
-          {/* Theme Toggle */}
-          <button
-            type="button"
-            onClick={toggleTheme}
-            title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#DDD5C7] bg-white text-[#4E5751] transition hover:border-[#B9AF9E] hover:bg-[#FAF6EE]"
-          >
-            {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-          </button>
-
-          {/* Add Person CTA */}
-          {!readOnly && (
-            <button
-              type="button"
-              onClick={() => setAddRelativeState({ kind: 'standalone' })}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#2C5B46] px-3 text-xs font-semibold whitespace-nowrap text-white shadow-2xs transition hover:bg-[#224837]"
-            >
-              <UserPlus className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden sm:inline">Add Person</span>
-            </button>
-          )}
-
-          {/* GEDCOM Import / Export Menu */}
-          {!isHostedBuild && (
-            <input
-              ref={importInputRef}
-              type="file"
-              accept=".ged,.gedcom"
-              onChange={handleImportGedcom}
-              className="hidden"
-            />
-          )}
-          <div ref={fileMenuRef} className="relative">
-            <button
-              type="button"
-              onClick={() => setFileMenuOpen((v) => !v)}
-              title={isHostedBuild ? 'Export GEDCOM' : 'Import or export GEDCOM'}
-              className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium whitespace-nowrap transition ${
-                fileMenuOpen
-                  ? 'border-[#2C5B46] bg-[#FAF6EE] text-[#2C5B46]'
-                  : 'border-[#DDD5C7] bg-white text-[#4E5751] hover:border-[#B9AF9E] hover:bg-[#FAF6EE]'
-              }`}
-            >
-              <FileCode2 className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden md:inline">GEDCOM</span>
-              <ChevronDown className="h-3 w-3 opacity-60" />
-            </button>
-            {fileMenuOpen && (
-              <div className="absolute right-0 mt-1.5 w-64 overflow-hidden rounded-xl border border-[#DDD5C7] bg-[#FFFDF9] p-1 shadow-lg">
-                {readOnly ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFileMenuOpen(false);
-                      handleClientGedcomDownload();
-                    }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[#2E3631] transition hover:bg-[#F3EEE4]"
-                  >
-                    <Download className="h-3.5 w-3.5 shrink-0 text-[#2C5B46]" />
-                    Export GEDCOM (.ged)
-                  </button>
-                ) : (
-                  <>
-                    <a
-                      href="/api/export/gedcom-zip"
-                      onClick={() => setFileMenuOpen(false)}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-[#2E3631] transition hover:bg-[#F3EEE4]"
-                    >
-                      <Download className="h-3.5 w-3.5 shrink-0 text-[#2C5B46]" />
-                      Export GEDCOM + All Media (.zip)
-                    </a>
-                    <a
-                      href="/api/export/gedcom-zip?includeVideos=0"
-                      onClick={() => setFileMenuOpen(false)}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-[#2E3631] transition hover:bg-[#F3EEE4]"
-                    >
-                      <Download className="h-3.5 w-3.5 shrink-0 text-[#2C5B46]" />
-                      Export GEDCOM + Photos &amp; Docs (.zip)
-                    </a>
-                    <a
-                      href="/api/export/gedcom"
-                      onClick={() => setFileMenuOpen(false)}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-[#2E3631] transition hover:bg-[#F3EEE4]"
-                    >
-                      <Download className="h-3.5 w-3.5 shrink-0 text-[#5C655F]" />
-                      Export GEDCOM only (.ged)
-                    </a>
-                    {!isHostedBuild && (
-                      <>
-                        <div className="my-1 h-px bg-[#E7E0D3]" />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setFileMenuOpen(false);
-                            importInputRef.current?.click();
-                          }}
-                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[#2E3631] transition hover:bg-[#F3EEE4]"
-                        >
-                          <Upload className="h-3.5 w-3.5 shrink-0 text-[#5C655F]" />
-                          Import GEDCOM (.ged)
-                        </button>
-                      </>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Fixed-width Save Status Slot (reserved so buttons never shift while saving) */}
+        {/* Right Utilities */}
+        <div className="flex shrink-0 items-center justify-end gap-2 justify-self-end">
+          {/* Fixed-width Save Status Slot (placed to the left so right-edge buttons stay flush and never shift) */}
           {!readOnly && (
             <div
               title={
@@ -1115,6 +1003,17 @@ export function App() {
               )}
             </div>
           )}
+
+          {/* Theme Toggle */}
+          <button
+            type="button"
+            onClick={toggleTheme}
+            title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#DDD5C7] bg-white text-[#4E5751] transition hover:border-[#B9AF9E] hover:bg-[#FAF6EE]"
+          >
+            {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+          </button>
         </div>
       </header>
 
@@ -1158,7 +1057,10 @@ export function App() {
               onViewportChange={handleViewportChange}
               onCopyViewLink={handleCopyViewLink}
               onSelectPerson={(id) => setSelectedPersonId(id)}
-              onFocusPerson={(id) => navigateFocus(id)}
+              onFocusPerson={(id) => {
+                navigateFocus(id);
+                setSelectedPersonId(null);
+              }}
               onGoBack={goBack}
               onGoForward={goForward}
               onChangeViewMode={setViewMode}
@@ -1176,30 +1078,26 @@ export function App() {
               data={data}
               selectedPersonId={selectedPersonId}
               onSelectPerson={(id) => setSelectedPersonId(id)}
-              onFocusInTree={(id) => {
-                navigateFocus(id);
-                setSelectedPersonId(id);
-                setSection('tree');
-              }}
+              onFocusInTree={handleFocusInTree}
               onAddNewPerson={() => setAddRelativeState({ kind: 'standalone' })}
             />
           )}
 
-          {section === 'media' && (
-            <MediaGallery
+          {section === 'data' && (
+            <DataView
               data={data}
+              activeTab={dataTab}
+              onChangeTab={handleNavigateDataTab}
+              readOnly={readOnly}
+              isHostedBuild={isHostedBuild}
+              seedBaseline={seedBaseline}
+              seedBaselineLoading={!seedBaselineLoaded}
+              onSelectPerson={(id) => setSelectedPersonId(id)}
+              onFocusInTree={handleFocusInTree}
               onOpenMedia={(item, gallery) => setLightboxState({ item, gallery })}
               onUploadStandaloneMedia={
                 readOnly ? undefined : (files, onProgress) => handleUploadMedia(files, undefined, onProgress)
               }
-            />
-          )}
-
-          {section === 'sources' && (
-            <SourcesView
-              data={data}
-              onSelectPerson={(id) => setSelectedPersonId(id)}
-              onOpenMedia={(item, gallery) => setLightboxState({ item, gallery })}
               onUpdateSource={
                 readOnly
                   ? undefined
@@ -1213,20 +1111,8 @@ export function App() {
                       commitChange(next);
                     }
               }
-            />
-          )}
-
-          {section === 'stats' && (
-            <StatsView
-              data={data}
-              seedBaseline={seedBaseline}
-              seedBaselineLoading={!seedBaselineLoaded}
-              onSelectPerson={(id) => setSelectedPersonId(id)}
-              onFocusInTree={(id) => {
-                navigateFocus(id);
-                setSelectedPersonId(id);
-                setSection('tree');
-              }}
+              onClientGedcomDownload={handleClientGedcomDownload}
+              onImportGedcom={!readOnly && !isHostedBuild ? handleImportGedcom : undefined}
             />
           )}
         </main>
@@ -1241,10 +1127,7 @@ export function App() {
             onChangeTab={setDrawerTab}
             onClose={() => setSelectedPersonId(null)}
             onSelectPerson={(id) => setSelectedPersonId(id)}
-            onFocusPerson={(id) => {
-              navigateFocus(id);
-              setSection('tree');
-            }}
+            onFocusPerson={handleFocusInTree}
             onSetRootPerson={(id) => {
               const next: FamilyTreeData = {
                 ...data,

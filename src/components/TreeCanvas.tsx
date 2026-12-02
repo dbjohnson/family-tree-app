@@ -447,7 +447,6 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
               type="button"
               onClick={() => {
                 onFocusPerson(rootPerson.id);
-                onSelectPerson(rootPerson.id);
               }}
               title={`Return to root (${rootPerson.fullName})`}
               className="flex h-7 items-center gap-1 rounded-lg bg-[#2C5B46]/10 px-2 text-xs font-medium whitespace-nowrap text-[#2C5B46] transition hover:bg-[#2C5B46]/20"
@@ -756,7 +755,6 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
               onDoubleClick={(e) => {
                 e.stopPropagation();
                 onFocusPerson(person.id);
-                onSelectPerson(person.id);
               }}
               className={`group absolute flex cursor-pointer items-center gap-2 overflow-visible rounded-xl border bg-[#FFFDF9] px-2.5 ${
                 person.nickname ? 'py-1.5' : 'py-2'
@@ -846,7 +844,6 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
                   onClick={(e) => {
                     e.stopPropagation();
                     onFocusPerson(person.id);
-                    onSelectPerson(person.id);
                   }}
                   className="absolute top-1.5 right-1.5 rounded-md bg-[#FFFDF9]/90 p-1 text-[#6C756F] opacity-0 shadow-2xs ring-1 ring-[#DDD5C7] transition group-hover:opacity-100 hover:bg-[#2C5B46] hover:text-white"
                 >
@@ -862,7 +859,6 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
                   onClick={(e) => {
                     e.stopPropagation();
                     onFocusPerson(person.id);
-                    onSelectPerson(person.id);
                   }}
                   className={`absolute flex items-center justify-center rounded-full border border-[#C9C1B2] bg-[#FFFDF9] text-[#2C5B46] shadow-xs transition hover:border-[#2C5B46] hover:bg-[#2C5B46] hover:text-white ${
                     viewMode === 'horizontal'
@@ -882,7 +878,6 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
                   onClick={(e) => {
                     e.stopPropagation();
                     onFocusPerson(person.id);
-                    onSelectPerson(person.id);
                   }}
                   className={`absolute flex items-center justify-center rounded-full border border-[#C9C1B2] bg-[#FFFDF9] text-[#2C5B46] shadow-xs transition hover:border-[#2C5B46] hover:bg-[#2C5B46] hover:text-white ${
                     viewMode === 'horizontal'

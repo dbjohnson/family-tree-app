@@ -358,22 +358,12 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
     () =>
       printLayout === 'letter'
         ? {
-            title: historySubject.title,
-            headerSubtitle: historySubject.headerSubtitle,
-            dateLabel: printDateLabel,
-            headerLines: grandparentalLines,
+            footerLabel: historySubject.title,
             showPageNumbers: printShowPageNumbers,
             onPageCountChange: setPrintPageCount,
           }
         : undefined,
-    [
-      printLayout,
-      historySubject.title,
-      historySubject.headerSubtitle,
-      printDateLabel,
-      grandparentalLines,
-      printShowPageNumbers,
-    ],
+    [printLayout, historySubject.title, printShowPageNumbers],
   );
 
   const primaryPortrait = useMemo(
@@ -2386,7 +2376,6 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                       onFocusInTree={(targetId) => {
                         setHistoryReaderOpen(false);
                         setEditingHistory(false);
-                        onSelectPerson(targetId);
                         onFocusPerson(targetId);
                       }}
                     />

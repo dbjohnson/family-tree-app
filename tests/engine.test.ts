@@ -24,6 +24,7 @@ import {
 import {
   getHistoryInsetMaps,
   matchHistoryInsetMapId,
+  matchInsetMapLegendLines,
 } from '../src/lib/historyInsetMaps.ts';
 import { EUROPE_COUNTRIES_GEO } from '../src/lib/europeGeo.ts';
 import {
@@ -1138,7 +1139,13 @@ test('history documents title themselves after Father and Mother so they can be 
   withSib.people.I1.ancestorHistory = [
     '# History of the ancestors of Elena Orlandi',
     '',
-    'This history traces **[Elena Orlandi](person:I1)** across generations.',
+    'This history traces the documented ancestry of **[Elena Orlandi](person:I1)** (born March 1980 in Michigan) across **5 ancestral generations** (6 generations including Elena).',
+    '',
+    "Elena's paternal grandfather **[Giovanni Orlandi](person:I4)** and Elena's maternal grandmother **[Martha Bell](person:I7)** anchored the family.",
+    '',
+    '| Family Member | Relation to Elena |',
+    '| --- | --- |',
+    '| Giovanni Orlandi | Grandfather |',
   ].join('\n');
 
   // Subject helper uses "{Father} and {Mother}" for combined, single parent for tracks, and person fallback when no parents exist
@@ -1157,20 +1164,29 @@ test('history documents title themselves after Father and Mother so they can be 
   assert.equal(noParentSubj.title, 'History of Giovanni Orlandi');
   assert.equal(noParentSubj.usesParents, false);
 
-  // Both siblings get the exact same parent-based H1 heading on saved histories
+  // Both siblings get identical parent-centered Markdown with zero mentions of either child
   const elenaHist = resolvePersonAncestorHistory(withSib, 'I1');
   const lucasHist = resolvePersonAncestorHistory(withSib, sib.personId);
   assert.equal(elenaHist.source, 'own');
   assert.equal(lucasHist.source, 'sibling');
+  assert.equal(elenaHist.markdown, lucasHist.markdown);
   assert.match(elenaHist.markdown, /^# History of Marco Orlandi and Claire Mercer\n/);
-  assert.match(lucasHist.markdown, /^# History of Marco Orlandi and Claire Mercer\n/);
+  assert.match(
+    elenaHist.markdown,
+    /This history traces the documented ancestry of \*\*\[Marco Orlandi\]\(person:I2\)\*\* and \*\*\[Claire Mercer\]\(person:I3\)\*\* across \*\*5 ancestral generations\*\*\./,
+  );
+  assert.match(elenaHist.markdown, /Marco's father \*\*\[Giovanni Orlandi\]\(person:I4\)\*\*/);
+  assert.match(elenaHist.markdown, /Claire's mother \*\*\[Martha Bell\]\(person:I7\)\*\*/);
+  assert.match(elenaHist.markdown, /\| Family Member \| Relation \|/);
+  assert.doesNotMatch(elenaHist.markdown, /\bElena\b|\bLucas\b|person:I1\b/);
 
-  // Generated histories also title and introduce themselves around Father and Mother
+  // Generated histories also title and introduce themselves around Father and Mother without mentioning the child
   const genAll = generateAncestorHistory(withSib, sib.personId, { branchFilter: 'all' });
   const genPat = generateAncestorHistory(withSib, sib.personId, { branchFilter: 'paternal' });
   const genMat = generateAncestorHistory(withSib, sib.personId, { branchFilter: 'maternal' });
   assert.match(genAll, /^# History of Marco Orlandi and Claire Mercer\n/);
   assert.match(genAll, /ancestry of \*\*\[Marco Orlandi\]\(person:I2\)\*\*.* and \*\*\[Claire Mercer\]\(person:I3\)\*\*/);
+  assert.doesNotMatch(genAll, /\bLucas\b/);
   assert.match(genPat, /^# History of Marco Orlandi\n/);
   assert.match(genMat, /^# History of Claire Mercer\n/);
 });
@@ -1220,4 +1236,51 @@ test('paginateFlowItems packs 8.5 x 11 pages, keeps headings with content, split
     'block-5': 2,
     bottom: 5,
   });
+});
+
+test('matchInsetMapLegendLines maps map legend keys and slot IDs onto grandparental lines', () => {
+  const tree = makeSyntheticTree();
+  const gpIndex = buildGrandparentalLineIndex(tree, 'I1');
+
+  // Matching by lowercase surname resolves all four grandparental lines
+  const allMatched = matchInsetMapLegendLines(
+    ['orlandi', 'conti', 'mercer', 'kowalski'],
+    gpIndex.lines,
+  );
+  assert.equal(allMatched.length, gpIndex.lines.length);
+  assert.deepEqual(
+    allMatched.map((l) => l.slot),
+    gpIndex.lines.map((l) => l.slot),
+  );
+
+  // Matching by slot ID also works
+  const partial = matchInsetMapLegendLines(
+    ['paternal-grandfather', 'maternal-grandmother'],
+    gpIndex.lines,
+  );
+  assert.deepEqual(
+    partial.map((l) => l.slot),
+    ['paternal-grandfather', 'maternal-grandmother'],
+  );
+
+  // Verify ?section=data&dataTab=... and legacy section aliases map cleanly into Data sub-tabs
+  const parsedDataDefault = parseUiStateFromSearch(tree, '?section=data');
+  assert.equal(parsedDataDefault.section, 'data');
+  assert.equal(parsedDataDefault.dataTab, 'overview');
+
+  const parsedStatsAlias = parseUiStateFromSearch(tree, '?section=stats');
+  assert.equal(parsedStatsAlias.section, 'data');
+  assert.equal(parsedStatsAlias.dataTab, 'overview');
+
+  const parsedEdits = parseUiStateFromSearch(tree, '?section=edits');
+  assert.equal(parsedEdits.section, 'data');
+  assert.equal(parsedEdits.dataTab, 'edits');
+
+  const parsedGedcom = parseUiStateFromSearch(tree, '?section=data&dataTab=gedcom');
+  assert.equal(parsedGedcom.section, 'data');
+  assert.equal(parsedGedcom.dataTab, 'gedcom');
+
+  const parsedMediaAlias = parseUiStateFromSearch(tree, '?section=media');
+  assert.equal(parsedMediaAlias.section, 'data');
+  assert.equal(parsedMediaAlias.dataTab, 'media');
 });

@@ -8,6 +8,7 @@ import { GrandparentLineChips } from './GrandparentLineChip.tsx';
 interface HistoryDocumentPlateProps {
   spec: HistoryDocumentPlateSpec;
   lines?: GrandparentalLine[];
+  totalLineCount?: number;
   printable?: boolean;
   onOpenMediaById?: (mediaId: string) => void;
 }
@@ -21,6 +22,7 @@ function getSingleWidthClass(layout?: HistoryDocumentItem['layout']): string {
 export const HistoryDocumentPlate: React.FC<HistoryDocumentPlateProps> = ({
   spec,
   lines = [],
+  totalLineCount,
   printable = false,
   onOpenMediaById,
 }) => {
@@ -74,14 +76,29 @@ export const HistoryDocumentPlate: React.FC<HistoryDocumentPlateProps> = ({
     );
   };
 
+  const showLineChips =
+    lines.length > 0 && !(totalLineCount && totalLineCount >= 2 && lines.length >= totalLineCount);
+
   return (
     <figure className="history-print-doc my-3.5 overflow-hidden rounded-xl border border-[#D8D0C2] bg-[#FAF6EE] shadow-sm dark:border-[#343C37] dark:bg-[#19201C]">
       <div className="flex flex-wrap items-center justify-between gap-2 bg-[var(--plate-header-bg)] px-3.5 py-2">
         <span className="text-[10px] font-bold tracking-[0.14em] text-[var(--plate-header-accent)] uppercase">
           {spec.tag}
         </span>
-        {canInspect && (
-          <span className="text-[10px] text-[#C5C0B6]">Click scan to inspect</span>
+        {(showLineChips || canInspect) && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {showLineChips && (
+              <GrandparentLineChips
+                lines={lines}
+                compact
+                forceLight={printable}
+                omitWhenAllCount={totalLineCount}
+              />
+            )}
+            {canInspect && (
+              <span className="text-[10px] text-[#C5C0B6]">Click scan to inspect</span>
+            )}
+          </div>
         )}
       </div>
 
@@ -98,13 +115,8 @@ export const HistoryDocumentPlate: React.FC<HistoryDocumentPlateProps> = ({
       </div>
 
       <figcaption className="border-t border-[#DFD7C8] bg-[#FAF8F4] px-3.5 py-2.5 dark:border-[#2F3934] dark:bg-[#1B221E]">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="font-display text-[14px] font-bold leading-snug text-[#1E2420]">
-            {spec.title}
-          </span>
-          {lines.length > 0 && (
-            <GrandparentLineChips lines={lines} compact forceLight={printable} />
-          )}
+        <div className="font-display text-[14px] font-bold leading-snug text-[#1E2420]">
+          {spec.title}
         </div>
         <p className="mt-0.5 text-[11.5px] leading-relaxed text-[#4E5751]">{spec.caption}</p>
       </figcaption>

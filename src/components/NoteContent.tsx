@@ -29,7 +29,11 @@ import {
 import { GrandparentLineChips } from './GrandparentLineChip.tsx';
 import { PersonAvatar } from './PersonAvatar.tsx';
 import { HistoryInsetMap } from './HistoryInsetMap.tsx';
-import { getHistoryInsetMaps, matchHistoryInsetMapId } from '../lib/historyInsetMaps.ts';
+import {
+  getHistoryInsetMaps,
+  matchHistoryInsetMapId,
+  matchInsetMapLegendLines,
+} from '../lib/historyInsetMaps.ts';
 import { HistoryDocumentPlate } from './HistoryDocumentPlate.tsx';
 import {
   PaginatedLetterView,
@@ -616,8 +620,7 @@ export const NoteContent: React.FC<NoteContentProps> = ({
     return null;
   }, [treeData, showLineChips, showDocuments, lineRootPersonId]);
 
-  const insetMapByBlockIdx = useMemo(() => {
-    if (!showInsetMaps) return new Map<number, string>();
+  const matchedInsetMapByBlockIdx = useMemo(() => {
     const insetMaps = getHistoryInsetMaps();
     const map = new Map<number, string>();
     const used = new Set<string>();
@@ -630,7 +633,12 @@ export const NoteContent: React.FC<NoteContentProps> = ({
       }
     });
     return map;
-  }, [blocks, showInsetMaps]);
+  }, [blocks]);
+
+  const insetMapByBlockIdx = useMemo(
+    () => (showInsetMaps ? matchedInsetMapByBlockIdx : new Map<number, string>()),
+    [showInsetMaps, matchedInsetMapByBlockIdx],
+  );
 
   const sectionLinesByHeadingIdx = useMemo(() => {
     const headingMap = new Map<number, GrandparentalLine[]>();
@@ -638,14 +646,38 @@ export const NoteContent: React.FC<NoteContentProps> = ({
       return headingMap;
     }
     const idsByHeadingIdx = collectSectionPersonIdsByHeadingIdx(blocks);
-    for (const [headingIdx, ids] of idsByHeadingIdx.entries()) {
-      const lines = collectLinesForPersonIds(ids, lineIndex);
-      if (lines.length > 0) {
-        headingMap.set(headingIdx, lines);
+    const insetMaps = getHistoryInsetMaps();
+
+    for (let i = 0; i < blocks.length; i++) {
+      const b = blocks[i];
+      if (b.kind !== 'heading' || b.level === 1) continue;
+
+      const foundSlots = new Set<GrandparentSlot>();
+      for (const l of collectLinesForPersonIds(idsByHeadingIdx.get(i) || [], lineIndex)) {
+        foundSlots.add(l.slot);
+      }
+
+      for (let j = i; j < blocks.length; j++) {
+        const cur = blocks[j];
+        if (j > i && cur.kind === 'heading' && cur.level <= b.level) break;
+        if (cur.kind !== 'heading') continue;
+        const mapId = matchedInsetMapByBlockIdx.get(j);
+        const spec = mapId ? insetMaps[mapId] : undefined;
+        if (!spec?.legendLines) continue;
+        for (const l of matchInsetMapLegendLines(spec.legendLines, lineIndex.lines)) {
+          foundSlots.add(l.slot);
+        }
+      }
+
+      if (foundSlots.size > 0) {
+        headingMap.set(
+          i,
+          lineIndex.lines.filter((l) => foundSlots.has(l.slot)),
+        );
       }
     }
     return headingMap;
-  }, [blocks, showLineChips, lineIndex]);
+  }, [blocks, showLineChips, lineIndex, matchedInsetMapByBlockIdx]);
 
   const documentPlatesAfterBlockIdx = useMemo(() => {
     const platesMap = new Map<number, HistoryDocumentPlateSpec[]>();
@@ -706,26 +738,7 @@ export const NoteContent: React.FC<NoteContentProps> = ({
     const firstH1 = blocks.findIndex((b) => b.kind === 'heading' && b.level === 1);
     const insetMaps = showInsetMaps ? getHistoryInsetMaps() : {};
 
-    const pushLegendAndToc = () => {
-      if (showLineChips && lineIndex && lineIndex.lines.length > 0) {
-        units.push({
-          kind: 'node',
-          id: 'line-legend',
-          gapBefore: 8,
-          node: (
-            <div
-              aria-label="Family line color key"
-              className="history-print-legend flex flex-wrap items-center gap-1.5 rounded-lg border border-[#D9D2C5] bg-[#FAF8F4] px-3.5 py-2"
-            >
-              <span className="mr-1 text-[10px] font-bold tracking-[0.14em] text-[#4E5650] uppercase">
-                Family lines
-              </span>
-              <GrandparentLineChips lines={lineIndex.lines} compact forceLight />
-            </div>
-          ),
-        });
-      }
-
+    const pushToc = () => {
       if (showToc && tocItems.length >= 2) {
         const entries = tocItems.map((item) => ({
           key: `block-${item.blockIdx}`,
@@ -752,13 +765,20 @@ export const NoteContent: React.FC<NoteContentProps> = ({
           kind: 'node',
           id: `plate-${blockIdx}-${spec.id}`,
           gapBefore: 10,
-          node: <HistoryDocumentPlate spec={spec} lines={lines} printable />,
+          node: (
+            <HistoryDocumentPlate
+              spec={spec}
+              lines={lines}
+              totalLineCount={lineIndex?.lines.length}
+              printable
+            />
+          ),
         });
       }
     };
 
     if (firstH1 === -1) {
-      pushLegendAndToc();
+      pushToc();
     }
 
     blocks.forEach((block, idx) => {
@@ -780,6 +800,9 @@ export const NoteContent: React.FC<NoteContentProps> = ({
                 ? 'history-print-heading font-display text-[20px] font-bold leading-snug tracking-tight text-[#1E2420]'
                 : 'history-print-heading font-display text-[16px] font-semibold leading-snug text-[#2C5B46]';
           const headingLines = sectionLinesByHeadingIdx.get(idx) || [];
+          const totalLines = lineIndex?.lines.length ?? 0;
+          const showHeadingChips =
+            headingLines.length > 0 && !(totalLines >= 2 && headingLines.length >= totalLines);
           units.push({
             kind: 'node',
             id: `heading-${idx}`,
@@ -788,19 +811,24 @@ export const NoteContent: React.FC<NoteContentProps> = ({
             gapBefore: block.level === 1 ? 0 : block.level === 2 ? 14 : 12,
             node: (
               <div
-                className={`${sizeClass} ${headingLines.length > 0 ? 'flex flex-wrap items-center gap-x-2 gap-y-1' : ''}`}
+                className={`${sizeClass} ${showHeadingChips ? 'flex flex-wrap items-center gap-x-2 gap-y-1' : ''}`}
               >
                 <span>{renderTokens(block.tokens, printTokenOpts)}</span>
-                {headingLines.length > 0 && (
+                {showHeadingChips && (
                   <span className="inline-flex flex-wrap items-center gap-1 font-sans font-normal tracking-normal">
-                    <GrandparentLineChips lines={headingLines} compact forceLight />
+                    <GrandparentLineChips
+                      lines={headingLines}
+                      compact
+                      forceLight
+                      omitWhenAllCount={totalLines}
+                    />
                   </span>
                 )}
               </div>
             ),
           });
           if (idx === firstH1) {
-            pushLegendAndToc();
+            pushToc();
           }
           const mapId = insetMapByBlockIdx.get(idx);
           if (mapId && insetMaps[mapId]) {
@@ -1047,6 +1075,7 @@ export const NoteContent: React.FC<NoteContentProps> = ({
           key={spec.id}
           spec={spec}
           lines={lines}
+          totalLineCount={lineIndex?.lines.length}
           printable={printable}
           onOpenMediaById={onOpenMediaById}
         />
@@ -1078,18 +1107,26 @@ export const NoteContent: React.FC<NoteContentProps> = ({
                     ? 'history-print-heading font-display text-xl sm:text-[22px] font-bold leading-snug tracking-tight text-[#1E2420] pt-3 scroll-mt-3'
                     : 'history-print-heading font-display text-base sm:text-[17px] font-semibold leading-snug text-[#2C5B46] pt-2 scroll-mt-3';
               const headingLines = sectionLinesByHeadingIdx.get(idx) || [];
+              const totalLines = lineIndex?.lines.length ?? 0;
+              const showHeadingChips =
+                headingLines.length > 0 && !(totalLines >= 2 && headingLines.length >= totalLines);
               return (
                 <React.Fragment key={idx}>
                   <div
                     ref={(el) => {
                       if (block.level === 2) headingRefs.current[idx] = el;
                     }}
-                    className={`${sizeClass} ${headingLines.length > 0 ? 'flex flex-wrap items-center gap-x-2 gap-y-1' : ''}`}
+                    className={`${sizeClass} ${showHeadingChips ? 'flex flex-wrap items-center gap-x-2 gap-y-1' : ''}`}
                   >
                     <span>{renderTokens(block.tokens, baseTokenOpts)}</span>
-                    {headingLines.length > 0 && (
+                    {showHeadingChips && (
                       <span className="inline-flex flex-wrap items-center gap-1 font-sans font-normal tracking-normal">
-                        <GrandparentLineChips lines={headingLines} compact forceLight={printable} />
+                        <GrandparentLineChips
+                          lines={headingLines}
+                          compact
+                          forceLight={printable}
+                          omitWhenAllCount={totalLines}
+                        />
                       </span>
                     )}
                   </div>

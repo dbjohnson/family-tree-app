@@ -3,7 +3,8 @@ import type { TreeViewMode } from './treeLayout.ts';
 import { getActiveFamilyContent } from './familyContent.ts';
 import { getPersonSlug, resolvePersonFromParam } from './personLinks.ts';
 
-export type ActiveSection = 'tree' | 'people' | 'media' | 'sources' | 'stats';
+export type ActiveSection = 'tree' | 'people' | 'data';
+export type DataSubTab = 'overview' | 'media' | 'sources' | 'edits' | 'gedcom';
 export type DrawerTab = 'overview' | 'timeline' | 'media' | 'edit';
 
 export interface CanvasViewportState {
@@ -18,6 +19,7 @@ export interface ParsedUiState {
   hasExplicitSelected: boolean;
   drawerTab: DrawerTab;
   section: ActiveSection;
+  dataTab: DataSubTab;
   viewMode: TreeViewMode;
   ancestorDepth: number;
   descendantDepth: number;
@@ -27,6 +29,7 @@ export interface ParsedUiState {
 
 export interface LinkableUiState {
   section: ActiveSection;
+  dataTab?: DataSubTab;
   rootPersonId: string;
   focusPersonId: string;
   selectedPersonId: string | null;
@@ -65,7 +68,8 @@ export function getDefaultRootPersonId(data: FamilyTreeData): string {
   return Object.keys(data.people)[0] || '';
 }
 
-const VALID_SECTIONS = new Set<ActiveSection>(['tree', 'people', 'media', 'sources', 'stats']);
+const VALID_SECTIONS = new Set<ActiveSection>(['tree', 'people', 'data']);
+const VALID_DATA_TABS = new Set<DataSubTab>(['overview', 'media', 'sources', 'edits', 'gedcom']);
 const VALID_DRAWER_TABS = new Set<DrawerTab>(['overview', 'timeline', 'media', 'edit']);
 
 function parseViewMode(raw: string | null): TreeViewMode {
@@ -136,8 +140,23 @@ export function parseUiStateFromSearch(data: FamilyTreeData, search: string): Pa
     }
   }
 
-  const rawSection = (params.get('section') || '').trim().toLowerCase() as ActiveSection;
-  const section: ActiveSection = VALID_SECTIONS.has(rawSection) ? rawSection : 'tree';
+  const rawSection = (params.get('section') || '').trim().toLowerCase();
+  const rawDataTabParam = (params.get('dataTab') || '').trim().toLowerCase();
+  const normalizedDataTab = (rawDataTabParam === 'stats' ? 'overview' : rawDataTabParam) as DataSubTab;
+  let section: ActiveSection = 'tree';
+  let dataTab: DataSubTab = VALID_DATA_TABS.has(normalizedDataTab) ? normalizedDataTab : 'overview';
+
+  if (VALID_SECTIONS.has(rawSection as ActiveSection)) {
+    section = rawSection as ActiveSection;
+  } else if (rawSection === 'stats') {
+    // Support legacy top-level ?section=stats URL
+    section = 'data';
+    dataTab = 'overview';
+  } else if (VALID_DATA_TABS.has(rawSection as DataSubTab)) {
+    // Support legacy top-level ?section=overview|media|sources|edits|gedcom URLs
+    section = 'data';
+    dataTab = rawSection as DataSubTab;
+  }
 
   const rawLayout = (params.get('layout') || params.get('view') || '').trim().toLowerCase();
   const viewMode = parseViewMode(rawLayout);
@@ -160,6 +179,7 @@ export function parseUiStateFromSearch(data: FamilyTreeData, search: string): Pa
     hasExplicitSelected,
     drawerTab,
     section,
+    dataTab,
     viewMode,
     ancestorDepth,
     descendantDepth,
@@ -188,6 +208,7 @@ export function buildUiStateUrl(
     'selected',
     'tab',
     'section',
+    'dataTab',
     'layout',
     'view',
     'anc',
@@ -221,6 +242,9 @@ export function buildUiStateUrl(
 
   if (state.section !== 'tree') {
     p.set('section', state.section);
+    if (state.section === 'data' && state.dataTab && state.dataTab !== 'overview') {
+      p.set('dataTab', state.dataTab);
+    }
   }
 
   if (state.viewMode !== DEFAULT_VIEW_MODE) {

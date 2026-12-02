@@ -1,4 +1,5 @@
 import { getActiveFamilyContent } from './familyContent.ts';
+import type { GrandparentalLine } from './relationships.ts';
 import type {
   HistoryInsetMapSpec,
   InsetLineColorSpec,
@@ -56,4 +57,36 @@ export function matchHistoryInsetMapId(headingText: string): string | null {
     if (re.test(clean)) return rule.mapId;
   }
   return null;
+}
+
+/**
+ * Resolve an inset map's legend line keys (e.g. "johnson", "evans", or slot IDs)
+ * to matching grandparental lines from the active line index.
+ */
+export function matchInsetMapLegendLines(
+  legendLines: string[] | undefined,
+  availableLines: GrandparentalLine[],
+): GrandparentalLine[] {
+  if (!legendLines || legendLines.length === 0 || availableLines.length === 0) return [];
+  const matchedSlots = new Set<GrandparentalLine['slot']>();
+
+  for (const rawKey of legendLines) {
+    const key = rawKey.trim().toLowerCase();
+    if (!key) continue;
+    const colorLabel = resolveInsetLineColor(rawKey).label.trim().toLowerCase();
+    for (const line of availableLines) {
+      const surname = line.surname.trim().toLowerCase();
+      const label = line.label.trim().toLowerCase();
+      if (
+        key === line.slot ||
+        key === surname ||
+        key === label ||
+        (colorLabel && (colorLabel === surname || colorLabel === label))
+      ) {
+        matchedSlots.add(line.slot);
+      }
+    }
+  }
+
+  return availableLines.filter((line) => matchedSlots.has(line.slot));
 }
