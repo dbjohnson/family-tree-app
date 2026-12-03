@@ -65,48 +65,8 @@ const PAGE_SAFETY_BUFFER = 14;
 function renderLetterToc(
   entries: Array<{ key: string; label: string; indent?: boolean }>,
   pageByTocKey: Record<string, number>,
-  showPageNumbers: boolean,
   isMeasuring: boolean,
 ): React.ReactNode {
-  if (showPageNumbers) {
-    return (
-      <nav
-        aria-label="Table of contents"
-        className="history-print-toc rounded-lg border border-[#D9D2C5] bg-[#FAF8F4] px-4 py-3"
-      >
-        <div className="mb-2 text-[10px] font-bold tracking-[0.14em] text-[#4E5650] uppercase">
-          Table of Contents
-        </div>
-        <ol className="space-y-1 text-[11.5px] leading-snug text-[#2A312C]">
-          {entries.map((entry) => {
-            const pageLabel = isMeasuring
-              ? '88'
-              : pageByTocKey[entry.key] !== undefined
-                ? String(pageByTocKey[entry.key])
-                : '';
-            return (
-              <li
-                key={entry.key}
-                className={`flex items-baseline gap-1.5 ${entry.indent ? 'pl-4 text-[11px] text-[#4A534D]' : ''}`}
-              >
-                <span className={`min-w-0 shrink ${entry.indent ? 'text-[#3C453F]' : 'text-[#1A1F1C]'}`}>
-                  {entry.label}
-                </span>
-                <span
-                  aria-hidden="true"
-                  className="min-w-[16px] flex-1 border-b border-dotted border-[#BDB4A3]"
-                />
-                <span className="shrink-0 font-mono-code text-[11px] font-medium tabular-nums text-[#4A4338]">
-                  {pageLabel}
-                </span>
-              </li>
-            );
-          })}
-        </ol>
-      </nav>
-    );
-  }
-
   return (
     <nav
       aria-label="Table of contents"
@@ -115,20 +75,31 @@ function renderLetterToc(
       <div className="mb-2 text-[10px] font-bold tracking-[0.14em] text-[#4E5650] uppercase">
         Table of Contents
       </div>
-      <ol className="columns-1 gap-x-8 space-y-1 text-[11.5px] leading-snug text-[#2A312C] sm:columns-2">
-        {entries.map((entry, idx) => (
-          <li
-            key={entry.key}
-            className={`break-inside-avoid ${entry.indent ? 'pl-4 text-[11px] text-[#4A534D]' : ''}`}
-          >
-            {!entry.indent && (
-              <span className="mr-1.5 font-mono-code text-[10px] text-[#6B736D]">
-                {String(idx + 1).padStart(2, '0')}.
+      <ol className="space-y-1 text-[11.5px] leading-snug text-[#2A312C]">
+        {entries.map((entry) => {
+          const pageLabel = isMeasuring
+            ? '88'
+            : pageByTocKey[entry.key] !== undefined
+              ? String(pageByTocKey[entry.key])
+              : '';
+          return (
+            <li
+              key={entry.key}
+              className={`flex items-baseline gap-1.5 ${entry.indent ? 'pl-4 text-[11px] text-[#4A534D]' : ''}`}
+            >
+              <span className={`min-w-0 shrink ${entry.indent ? 'text-[#3C453F]' : 'text-[#1A1F1C]'}`}>
+                {entry.label}
               </span>
-            )}
-            <span>{entry.label}</span>
-          </li>
-        ))}
+              <span
+                aria-hidden="true"
+                className="min-w-[16px] flex-1 border-b border-dotted border-[#BDB4A3]"
+              />
+              <span className="shrink-0 font-mono-code text-[11px] font-medium tabular-nums text-[#4A4338]">
+                {pageLabel}
+              </span>
+            </li>
+          );
+        })}
       </ol>
     </nav>
   );
@@ -399,12 +370,7 @@ export const PaginatedLetterView: React.FC<PaginatedLetterViewProps> = ({
             style={wrapStyle}
           >
             {u.kind === 'toc'
-              ? renderLetterToc(
-                  u.entries,
-                  pagination.pageByTocKey,
-                  config.showPageNumbers,
-                  isMeasuring,
-                )
+              ? renderLetterToc(u.entries, pagination.pageByTocKey, isMeasuring)
               : u.node}
           </div>
         );

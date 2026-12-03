@@ -168,6 +168,7 @@ export interface MediaItem {
   sourceLabel?: string; // e.g. "Internet Archive: 1930 Census Roll 2245 (Page 7)"
   iconFile?: string; // Optional cropped face icon path (e.g. ./media/icons/I1-face.jpg) for avatars
   iconCrop?: MediaCrop; // Legacy fallback crop on the media item; per-person crops live on MediaRef.crop
+  textFile?: string; // Optional extracted plain-text/HTML sidecar path (e.g. ./media/extracted/M50.txt) for PDF/DOC files
   highlights?: MediaHighlight[];
   tags?: MediaPersonTag[];
 }

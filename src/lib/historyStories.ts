@@ -11,7 +11,7 @@ import {
 import { getMediaBacklinks } from './treeOps.ts';
 
 const INLINE_STORY_FORMATS = new Set(['htm', 'html', 'txt', 'md']);
-const REFERENCE_DOC_FORMATS = new Set(['pdf', 'doc', 'docx', 'rtf']);
+const REFERENCE_DOC_FORMATS = new Set(['doc', 'docx', 'rtf']);
 
 export interface HistoryStoryPersonRef {
   person: Person;
@@ -25,6 +25,8 @@ export interface HistoryStoryEntry {
   label: string;
   media: MediaItem;
   kind: 'story' | 'reference';
+  /** True when full text is loaded from an extracted PDF/DOC/DOCX sidecar (`media.textFile`) */
+  isExtractedDocument?: boolean;
   title: string;
   formatLabel: string;
   people: HistoryStoryPersonRef[];
@@ -55,13 +57,15 @@ function getNormalizedFormat(item: Pick<MediaItem, 'format' | 'filename'>): stri
   return dot >= 0 ? item.filename.slice(dot + 1).trim().toLowerCase() : '';
 }
 
-export function isInlineStoryMedia(item: Pick<MediaItem, 'format' | 'filename'>): boolean {
+export function isInlineStoryMedia(item: Pick<MediaItem, 'format' | 'filename' | 'textFile'>): boolean {
+  if (item.textFile && item.textFile.trim().length > 0) return true;
   return INLINE_STORY_FORMATS.has(getNormalizedFormat(item));
 }
 
-export function isReferenceDocumentMedia(item: Pick<MediaItem, 'type' | 'format' | 'filename'>): boolean {
+export function isReferenceDocumentMedia(item: Pick<MediaItem, 'type' | 'format' | 'filename' | 'textFile'>): boolean {
+  if (item.textFile && item.textFile.trim().length > 0) return false;
   const fmt = getNormalizedFormat(item);
-  if (INLINE_STORY_FORMATS.has(fmt)) return false;
+  if (INLINE_STORY_FORMATS.has(fmt) || fmt === 'pdf') return false;
   return REFERENCE_DOC_FORMATS.has(fmt) || isDocumentMedia(item);
 }
 
@@ -250,6 +254,7 @@ export function buildHistoryStoriesAppendix(
   interface RawEntry {
     media: MediaItem;
     kind: 'story' | 'reference';
+    isExtractedDocument: boolean;
     title: string;
     formatLabel: string;
     people: HistoryStoryPersonRef[];
@@ -328,9 +333,13 @@ export function buildHistoryStoriesAppendix(
     }
 
     const fmt = getNormalizedFormat(item).toUpperCase() || 'DOC';
+    const isExtractedDocument = Boolean(
+      isStory && item.textFile && item.textFile.trim().length > 0 && !INLINE_STORY_FORMATS.has(getNormalizedFormat(item)),
+    );
     rawEntries.push({
       media: item,
       kind: isStory ? 'story' : 'reference',
+      isExtractedDocument,
       title: cleanStoryTitle(item),
       formatLabel: fmt,
       people: scopedPeople,
@@ -427,6 +436,7 @@ export function buildHistoryStoriesAppendix(
       label: `Story ${letter}.${sIdx + 1}`,
       media: e.media,
       kind: 'story',
+      ...(e.isExtractedDocument ? { isExtractedDocument: true } : {}),
       title: e.title,
       formatLabel: e.formatLabel,
       people: e.people,

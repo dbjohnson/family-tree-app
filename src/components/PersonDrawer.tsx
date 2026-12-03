@@ -2213,131 +2213,138 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
 
       {historyReaderOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
-          onClick={() => {
-            setHistoryReaderOpen(false);
-            setEditingHistory(false);
-          }}
+          role="region"
+          aria-label={historySubject.title}
+          className="fixed inset-0 z-40 flex flex-col bg-[#FFFDF9]"
         >
-          <div
-            className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#DDD5C7] bg-[#FFFDF9] shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5DDD0] bg-[#FAF6EE] px-6 py-3.5">
-              <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-                <div className="flex min-w-0 items-center gap-2">
-                  <ScrollText className="h-4 w-4 shrink-0 text-[#2C5B46]" />
-                  <h3 className="truncate font-display text-base font-bold text-[#1E2420]">
-                    {historySubject.title}
-                  </h3>
-                </div>
-                {showHistoryTrackSwitcher && !editingHistory && (
-                  <div
-                    role="tablist"
-                    aria-label="History line filter"
-                    className="inline-flex rounded-lg border border-[#D8D0C2] bg-white p-0.5 text-[11px]"
-                  >
-                    {(
-                      [
-                        { id: 'all', label: 'Combined' },
-                        { id: 'paternal', label: 'Paternal Line' },
-                        { id: 'maternal', label: 'Maternal Line' },
-                      ] as const
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={historyTrack === opt.id}
-                        onClick={() => setHistoryTrack(opt.id)}
-                        className={`rounded-md px-2 py-0.5 font-medium transition ${
-                          historyTrack === opt.id
-                            ? 'bg-[#2C5B46] text-white'
-                            : 'text-[#4E5751] hover:text-[#1E2420]'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
+          <header className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 border-b border-[#E5DDD0] bg-[#FAF6EE]/95 px-4 py-3 backdrop-blur-sm sm:px-6">
+            <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setHistoryReaderOpen(false);
+                  setHistoryPrintView(false);
+                  setEditingHistory(false);
+                }}
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#D8D0C2] bg-white px-2.5 text-xs font-medium text-[#2D3530] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Back to Tree
+              </button>
+              <div className="flex min-w-0 items-center gap-2">
+                <ScrollText className="h-4 w-4 shrink-0 text-[#2C5B46]" />
+                <h3 className="truncate font-display text-base font-bold text-[#1E2420] sm:text-lg">
+                  {historySubject.title}
+                </h3>
               </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                {!editingHistory && (
-                  <button
-                    type="button"
-                    onClick={() => setHistoryPrintView(true)}
-                    title="Open clean print-ready view or save as PDF"
-                    className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[#D8D0C2] bg-white px-2.5 text-[11px] font-medium text-[#2D3530] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
-                  >
-                    <Printer className="h-3 w-3" />
-                    Print View
-                  </button>
-                )}
-                {!readOnly && !editingHistory && (
-                  <>
-                    {!hasSavedHistory && !sharedHistoryFrom ? (
-                      <button
-                        type="button"
-                        onClick={() => handleSaveGeneratedHistory(activeHistoryMarkdown)}
-                        className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-[#2C5B46] px-2.5 text-[11px] font-semibold text-white transition hover:bg-[#224837]"
-                      >
-                        <Save className="h-3 w-3" />
-                        Save to Person
-                      </button>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setHistoryDraft(activeHistoryMarkdown);
-                            setEditingHistory(true);
-                          }}
-                          className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[#D8D0C2] bg-white px-2.5 text-[11px] font-medium text-[#2D3530] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
-                        >
-                          <Edit3 className="h-3 w-3" />
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const fresh = generateAncestorHistory(data, person.id, {
-                              branchFilter: historyTrack,
-                            });
-                            setHistoryDraft(fresh);
-                            setEditingHistory(true);
-                          }}
-                          title="Regenerate draft from current tree data"
-                          className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[#D8D0C2] bg-white px-2.5 text-[11px] font-medium text-[#2D3530] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
-                        >
-                          <RefreshCw className="h-3 w-3" />
-                          Regenerate
-                        </button>
-                      </>
-                    )}
-                  </>
-                )}
+              {showHistoryTrackSwitcher && !editingHistory && (
+                <div
+                  role="tablist"
+                  aria-label="History line filter"
+                  className="inline-flex rounded-lg border border-[#D8D0C2] bg-white p-0.5 text-[11px]"
+                >
+                  {(
+                    [
+                      { id: 'all', label: 'Combined' },
+                      { id: 'paternal', label: 'Paternal Line' },
+                      { id: 'maternal', label: 'Maternal Line' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={historyTrack === opt.id}
+                      onClick={() => setHistoryTrack(opt.id)}
+                      className={`rounded-md px-2 py-0.5 font-medium transition ${
+                        historyTrack === opt.id
+                          ? 'bg-[#2C5B46] text-white'
+                          : 'text-[#4E5751] hover:text-[#1E2420]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {!editingHistory && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setHistoryReaderOpen(false);
-                    setHistoryPrintView(false);
-                    setEditingHistory(false);
-                  }}
-                  aria-label="Close reader view"
-                  className="rounded-lg p-1.5 text-[#5E6761] transition hover:bg-[#ECE5D8]"
+                  onClick={() => setHistoryPrintView(true)}
+                  title="Open clean print-ready view or save as PDF"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#D8D0C2] bg-white px-3 text-xs font-medium text-[#2D3530] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
                 >
-                  <X className="h-4 w-4" />
+                  <Printer className="h-3.5 w-3.5" />
+                  Print View
                 </button>
-              </div>
+              )}
+              {!readOnly && !editingHistory && (
+                <>
+                  {!hasSavedHistory && !sharedHistoryFrom ? (
+                    <button
+                      type="button"
+                      onClick={() => handleSaveGeneratedHistory(activeHistoryMarkdown)}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#2C5B46] px-3 text-xs font-semibold text-white transition hover:bg-[#224837]"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      Save to Person
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHistoryDraft(activeHistoryMarkdown);
+                          setEditingHistory(true);
+                        }}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#D8D0C2] bg-white px-3 text-xs font-medium text-[#2D3530] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const fresh = generateAncestorHistory(data, person.id, {
+                            branchFilter: historyTrack,
+                          });
+                          setHistoryDraft(fresh);
+                          setEditingHistory(true);
+                        }}
+                        title="Regenerate draft from current tree data"
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#D8D0C2] bg-white px-3 text-xs font-medium text-[#2D3530] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        Regenerate
+                      </button>
+                    </>
+                  )}
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setHistoryReaderOpen(false);
+                  setHistoryPrintView(false);
+                  setEditingHistory(false);
+                }}
+                aria-label="Close history view"
+                className="rounded-lg p-1.5 text-[#5E6761] transition hover:bg-[#ECE5D8]"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto px-8 py-6">
+          </header>
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="mx-auto w-full max-w-4xl px-5 py-7 sm:px-10 sm:py-10">
               {editingHistory && !readOnly ? (
                 <div className="space-y-3">
                   <textarea
                     value={historyDraft}
                     onChange={(e) => setHistoryDraft(e.target.value)}
-                    rows={22}
+                    rows={28}
                     className="w-full rounded-xl border border-[#D4CBB9] bg-white p-3.5 font-mono-code text-xs leading-relaxed text-[#1E2420] focus:border-[#2C5B46] focus:outline-none"
                   />
                   <div className="flex items-center justify-between gap-2">
@@ -2372,7 +2379,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
               ) : (
                 <NoteContent
                   text={activeHistoryMarkdown}
-                  className="space-y-3 text-[14px] leading-7"
+                  className="space-y-3 text-[15px] leading-7"
                   treeData={data}
                   showToc
                   showInsetMaps

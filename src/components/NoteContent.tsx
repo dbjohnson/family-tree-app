@@ -327,24 +327,20 @@ function renderTokens(
     onHoverWiki: (slug: string, label: string, el: HTMLElement) => void;
     onLeaveHover: () => void;
     printable?: boolean;
+    printBoldMode?: 'all' | 'lead-in' | 'none';
   },
 ): React.ReactNode {
   return tokens.map((tok, idx) => {
+    const allowPrintBold =
+      !opts.printable ||
+      opts.printBoldMode === undefined ||
+      opts.printBoldMode === 'all' ||
+      (opts.printBoldMode === 'lead-in' && idx === 0);
+
     switch (tok.kind) {
       case 'link': {
         if (opts.printable) {
-          if (tok.url.startsWith('person:')) {
-            return tok.bold ? (
-              <strong key={idx} className="font-semibold text-[#1A1F1C]">
-                {tok.label}
-              </strong>
-            ) : (
-              <span key={idx} className="font-medium text-[#1A1F1C]">
-                {tok.label}
-              </span>
-            );
-          }
-          return tok.bold ? (
+          return allowPrintBold && tok.bold ? (
             <strong key={idx} className="font-semibold text-[#1A1F1C]">
               {tok.label}
             </strong>
@@ -476,15 +472,31 @@ function renderTokens(
         );
       }
       case 'bold':
+        if (opts.printable && !allowPrintBold) {
+          return (
+            <React.Fragment key={idx}>
+              {tok.tokens
+                ? renderTokens(tok.tokens, { ...opts, printBoldMode: 'none' })
+                : tok.text}
+            </React.Fragment>
+          );
+        }
         return (
           <strong key={idx} className="font-semibold text-[#1E2420]">
-            {tok.tokens ? renderTokens(tok.tokens, opts) : tok.text}
+            {tok.tokens
+              ? renderTokens(tok.tokens, opts.printable ? { ...opts, printBoldMode: 'all' } : opts)
+              : tok.text}
           </strong>
         );
       case 'italic':
         return (
           <em key={idx} className="italic">
-            {tok.tokens ? renderTokens(tok.tokens, opts) : tok.text}
+            {tok.tokens
+              ? renderTokens(
+                  tok.tokens,
+                  opts.printable && !allowPrintBold ? { ...opts, printBoldMode: 'none' } : opts,
+                )
+              : tok.text}
           </em>
         );
       case 'code':
@@ -754,7 +766,10 @@ export const NoteContent: React.FC<NoteContentProps> = ({
       onHoverWiki: () => {},
       onLeaveHover: () => {},
       printable: true,
+      printBoldMode: 'all' as const,
     };
+    const printProseOpts = { ...printTokenOpts, printBoldMode: 'none' as const };
+    const printListOpts = { ...printTokenOpts, printBoldMode: 'lead-in' as const };
 
     const units: PrintFlowUnit[] = [];
     const firstH1 = blocks.findIndex((b) => b.kind === 'heading' && b.level === 1);
@@ -878,7 +893,9 @@ export const NoteContent: React.FC<NoteContentProps> = ({
               id: `table-${idx}-row-${rIdx}`,
               tableGroupId,
               headers,
-              cells: row.map((cell) => renderTokens(cell, printTokenOpts)),
+              cells: row.map((cell, cIdx) =>
+                renderTokens(cell, cIdx === 0 ? printListOpts : printProseOpts),
+              ),
               gapBefore: 10,
             });
           });
@@ -896,7 +913,7 @@ export const NoteContent: React.FC<NoteContentProps> = ({
               listKind: block.kind,
               itemIndex: itemIdx,
               gapBefore: 8,
-              node: renderTokens(item, printTokenOpts),
+              node: renderTokens(item, printListOpts),
             });
           });
           pushPlatesAfter(idx);
@@ -910,7 +927,7 @@ export const NoteContent: React.FC<NoteContentProps> = ({
             node: (
               <blockquote className="border-l-2 border-[#C7BEB0] pl-2.5 italic text-[#59625C]">
                 {block.lines.map((line, j) => (
-                  <div key={j}>{renderTokens(line, printTokenOpts)}</div>
+                  <div key={j}>{renderTokens(line, printProseOpts)}</div>
                 ))}
               </blockquote>
             ),
@@ -928,7 +945,7 @@ export const NoteContent: React.FC<NoteContentProps> = ({
                 {block.lines.map((line, j) => (
                   <React.Fragment key={j}>
                     {j > 0 && <br />}
-                    {renderTokens(line, printTokenOpts)}
+                    {renderTokens(line, printProseOpts)}
                   </React.Fragment>
                 ))}
               </p>
@@ -1014,22 +1031,16 @@ export const NoteContent: React.FC<NoteContentProps> = ({
           className="history-print-toc my-4 rounded-lg border border-[#D9D2C5] bg-[#FAF8F4] px-4 py-3"
         >
           <div className="mb-2 text-[10px] font-bold tracking-[0.14em] text-[#4E5650] uppercase">
-            Contents
+            Table of Contents
           </div>
-          <ol className="columns-1 gap-x-8 space-y-1 text-[11.5px] leading-snug text-[#2A312C] sm:columns-2">
-            {tocItems.map((item, i) => (
+          <ul className="space-y-1 text-[11.5px] leading-snug text-[#2A312C]">
+            {tocItems.map((item) => (
               <li key={item.blockIdx} className="break-inside-avoid">
-                <span className="mr-1.5 font-mono-code text-[10px] text-[#6B736D]">
-                  {String(i + 1).padStart(2, '0')}.
-                </span>
                 <span>{item.label}</span>
               </li>
             ))}
             {bottomSlot && bottomLabel && (
               <li className="break-inside-avoid">
-                <span className="mr-1.5 font-mono-code text-[10px] text-[#6B736D]">
-                  {String(tocItems.length + 1).padStart(2, '0')}.
-                </span>
                 <span>{bottomLabel}</span>
               </li>
             )}
@@ -1038,15 +1049,10 @@ export const NoteContent: React.FC<NoteContentProps> = ({
                 key={entry.key}
                 className={`break-inside-avoid ${entry.indent ? 'pl-4 text-[11px] text-[#4A534D]' : ''}`}
               >
-                {!entry.indent && (
-                  <span className="mr-1.5 font-mono-code text-[10px] text-[#6B736D]">
-                    {String(tocItems.length + (bottomSlot && bottomLabel ? 2 : 1)).padStart(2, '0')}.
-                  </span>
-                )}
                 <span>{entry.label}</span>
               </li>
             ))}
-          </ol>
+          </ul>
         </nav>
       ) : (
         <nav
@@ -1130,7 +1136,10 @@ export const NoteContent: React.FC<NoteContentProps> = ({
     onHoverWiki: handleHoverWiki,
     onLeaveHover: handleLeaveHover,
     printable,
+    printBoldMode: 'all' as const,
   };
+  const proseTokenOpts = printable ? { ...baseTokenOpts, printBoldMode: 'none' as const } : baseTokenOpts;
+  const listTokenOpts = printable ? { ...baseTokenOpts, printBoldMode: 'lead-in' as const } : baseTokenOpts;
 
   const renderPlatesAfter = (blockIdx: number): React.ReactNode => {
     const plates = documentPlatesAfterBlockIdx.get(blockIdx);
@@ -1151,7 +1160,7 @@ export const NoteContent: React.FC<NoteContentProps> = ({
   };
 
   const renderListItems = (items: InlineToken[][]) =>
-    items.map((item, j) => <li key={j}>{renderTokens(item, baseTokenOpts)}</li>);
+    items.map((item, j) => <li key={j}>{renderTokens(item, listTokenOpts)}</li>);
 
   return (
     <>
@@ -1238,7 +1247,7 @@ export const NoteContent: React.FC<NoteContentProps> = ({
                           <tr key={rIdx} className="align-top">
                             {row.map((cell, cIdx) => (
                               <td key={cIdx} className="px-2.5 py-1.5 text-[#383F3A]">
-                                {renderTokens(cell, baseTokenOpts)}
+                                {renderTokens(cell, cIdx === 0 ? listTokenOpts : proseTokenOpts)}
                               </td>
                             ))}
                           </tr>
@@ -1272,7 +1281,7 @@ export const NoteContent: React.FC<NoteContentProps> = ({
                 <React.Fragment key={idx}>
                   <blockquote className="border-l-2 border-[#C7BEB0] pl-2.5 italic text-[#59625C]">
                     {block.lines.map((line, j) => (
-                      <div key={j}>{renderTokens(line, baseTokenOpts)}</div>
+                      <div key={j}>{renderTokens(line, proseTokenOpts)}</div>
                     ))}
                   </blockquote>
                   {renderPlatesAfter(idx)}
@@ -1285,7 +1294,7 @@ export const NoteContent: React.FC<NoteContentProps> = ({
                     {block.lines.map((line, j) => (
                       <React.Fragment key={j}>
                         {j > 0 && <br />}
-                        {renderTokens(line, baseTokenOpts)}
+                        {renderTokens(line, proseTokenOpts)}
                       </React.Fragment>
                     ))}
                   </p>

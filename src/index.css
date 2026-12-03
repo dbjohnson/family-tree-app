@@ -1231,15 +1231,26 @@
 .history-print-document .text-\[\#2E3631\],
 .history-print-document .text-\[\#383F3A\],
 .history-print-document .text-\[\#2A312C\],
-.history-print-document .text-\[\#1A1F1C\] {
+.history-print-document .text-\[\#1A1F1C\],
+.history-print-document .text-\[\#2D3530\],
+.history-print-document .text-\[\#3B443E\],
+.history-print-document .text-\[\#3C453F\],
+.history-print-document .text-\[\#37403A\] {
   color: #1a1f1c !important;
 }
 .history-print-document .text-\[\#4E5650\],
 .history-print-document .text-\[\#4E5751\],
+.history-print-document .text-\[\#4A534D\],
+.history-print-document .text-\[\#59625C\],
 .history-print-document .text-\[\#5C655F\],
 .history-print-document .text-\[\#6B736D\],
+.history-print-document .text-\[\#7D847E\],
+.history-print-document .text-\[\#8A918B\],
 .history-print-document .text-\[\#4A4338\] {
   color: #4a4338 !important;
+}
+.history-print-document .text-\[\#8B532B\] {
+  color: #7a4622 !important;
 }
 .history-print-document .text-\[\#2C5B46\] {
   color: #234b39 !important;
@@ -1289,8 +1300,12 @@
 .history-print-document .border-\[\#E5DDD0\],
 .history-print-document .border-\[\#D8D0C2\],
 .history-print-document .border-\[\#DDD5C7\],
-.history-print-document .border-\[\#D4CBB9\] {
-  border-color: #d8d0c2 !important;
+.history-print-document .border-\[\#D4CBB9\],
+.history-print-document .border-\[\#C7BEB0\],
+.history-print-document .border-\[\#E2DACB\],
+.history-print-document .border-\[\#ECE5D8\],
+.history-print-document .border-\[\#BDB4A3\] {
+  border-color: #d4cbb9 !important;
 }
 .history-print-document .divide-\[\#ECE5D8\] > :not(:last-child) {
   border-color: #e7e1d5 !important;

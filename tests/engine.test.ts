@@ -13,7 +13,9 @@ import {
 } from '../src/lib/ancestorHistory.ts';
 import {
   decodeHtmlEntities,
+  getDocumentTextFormat,
   parseArchivalHtmlToBlocks,
+  plainTextToSafeHtml,
   sanitizeArchivalHtml,
 } from '../src/lib/archivalHtml.ts';
 import {
@@ -1384,9 +1386,9 @@ test('buildHistoryStoriesAppendix organizes stories and PDF/DOC references by li
     },
     M3: {
       id: 'M3',
-      file: './media/mercer_will.pdf',
-      filename: 'mercer_will.pdf',
-      format: 'pdf',
+      file: './media/mercer_will.docx',
+      filename: 'mercer_will.docx',
+      format: 'docx',
       type: 'DOCUMENT',
       title: 'Will of Arthur Mercer',
     },
@@ -1447,7 +1449,7 @@ test('buildHistoryStoriesAppendix organizes stories and PDF/DOC references by li
   assert.equal(combined.sections[0].stories[0].title, 'Letters from Bologna');
   assert.equal(combined.sections[1].stories[0].label, 'Story B.1');
   assert.equal(combined.sections[2].references[0].label, 'Ref C.1');
-  assert.equal(combined.sections[2].references[0].formatLabel, 'PDF');
+  assert.equal(combined.sections[2].references[0].formatLabel, 'DOCX');
   assert.equal(combined.sections[3].stories[0].label, 'Story D.1');
   assert.equal(combined.sections[3].stories[0].lines.length, 2);
 
@@ -1513,4 +1515,58 @@ test('parseArchivalHtmlToBlocks sanitizes Ancestry metadataxml stories, splits l
   const brBlocks = parseArchivalHtmlToBlocks(brStory, 'htm');
   assert.equal(brBlocks.length, 3);
   assert.equal(decodeHtmlEntities('Tom &amp; Jerry&#39;s &mdash; &quot;Story&quot;'), 'Tom & Jerry\'s \u2014 "Story"');
+
+  // Legacy 1990s layout <blockquote> wrapping numbered descendant entries parses as normal paragraphs, not choppy quotes
+  const layoutBq =
+    '<metadataxml><content><blockquote><p>1. <strong>PHILLIP BRASHEAR</strong> b 1755.</p><p>2. <strong>BAZZEL BRASHEAR</strong> b 1781.</p></blockquote></content></metadataxml>';
+  const bqBlocks = parseArchivalHtmlToBlocks(layoutBq, 'htm');
+  assert.equal(bqBlocks.length, 2);
+  assert.ok(bqBlocks.every((b) => b.kind === 'paragraph'));
+
+  // Extracted PDF/DOC sidecars (`textFile`) promote binary documents into inline stories while PDFs without text content are skipped
+  const tree = makeSyntheticTree();
+  tree.media = {
+    M10: {
+      id: 'M10',
+      file: './media/bragg_bio.doc',
+      filename: 'bragg_bio.doc',
+      format: 'doc',
+      type: 'DOCUMENT',
+      title: 'Biography of Henry Bragg',
+      textFile: './media/extracted/M10.txt',
+    },
+    M11: {
+      id: 'M11',
+      file: './media/scanned_bible.pdf',
+      filename: 'scanned_bible.pdf',
+      format: 'pdf',
+      type: 'DOCUMENT',
+      title: 'Scanned Family Bible',
+    },
+    M12: {
+      id: 'M12',
+      file: './media/birth_record.pdf',
+      filename: 'birth_record.pdf',
+      format: 'pdf',
+      type: 'DOCUMENT',
+      title: '1841 Birth Record',
+      textFile: './media/extracted/M12.txt',
+    },
+  };
+  tree.people.I4.media.push({ mediaId: 'M10' }, { mediaId: 'M11' }, { mediaId: 'M12' });
+  const app = buildHistoryStoriesAppendix(tree, 'I1');
+  assert.equal(app.totalStories, 2);
+  assert.equal(app.totalReferences, 0);
+  assert.deepEqual(
+    app.sections[0].stories.map((s) => s.media.id).sort(),
+    ['M10', 'M12'],
+  );
+  const bragg = app.sections[0].stories.find((s) => s.media.id === 'M10')!;
+  assert.equal(bragg.isExtractedDocument, true);
+  assert.equal(bragg.formatLabel, 'DOC');
+  assert.equal(getDocumentTextFormat(tree.media.M10), 'txt');
+  assert.equal(
+    plainTextToSafeHtml('First <para> & note.\n\nSecond paragraph.'),
+    '<p>First &lt;para&gt; &amp; note.</p>\n<p>Second paragraph.</p>',
+  );
 });

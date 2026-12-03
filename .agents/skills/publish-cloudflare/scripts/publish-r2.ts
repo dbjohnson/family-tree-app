@@ -1030,6 +1030,9 @@ async function runStatusOrPull(
     if (item.iconFile && item.iconFile.startsWith('./media/')) {
       referencedMediaRelPaths.add(item.iconFile.replace(/^\.\/media\//, ''));
     }
+    if (item.textFile && item.textFile.startsWith('./media/')) {
+      referencedMediaRelPaths.add(item.textFile.replace(/^\.\/media\//, ''));
+    }
   }
   for (const [key, remoteSize] of remoteMediaObjects.entries()) {
     const relPath = key.slice(`${dataPrefix}media/`.length);

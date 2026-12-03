@@ -12,13 +12,66 @@ interface HistoryInsetMapProps {
 }
 
 const SVG_W = 716;
-const HEADER_H = 38;
+const SINGLE_ROW_HEADER_H = 38;
+const TWO_ROW_HEADER_H = 54;
 const MAP_H = 372;
-const SVG_H = HEADER_H + MAP_H;
 
 export const HistoryInsetMap: React.FC<HistoryInsetMapProps> = ({ spec }) => {
   const rawUid = useId();
   const clipId = `hist-inset-${spec.id}-${rawUid.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+
+  const hasEventPins = useMemo(
+    () => spec.pins.some((p) => p.shape === 'diamond'),
+    [spec.pins],
+  );
+
+  const legendItems = useMemo(() => {
+    const items: Array<{ key: string; label: string; color: string; diamond?: boolean }> = [
+      ...(spec.legendLines ?? []).map((lineKey, idx) => {
+        const colorSpec = resolveInsetLineColor(lineKey, idx);
+        return {
+          key: lineKey,
+          label: colorSpec.label,
+          color: colorSpec.pillDot,
+        };
+      }),
+      ...(hasEventPins
+        ? [{ key: 'event', label: 'Event', color: EVENT_MARKER_COLOR, diamond: true }]
+        : []),
+    ];
+    return items;
+  }, [spec.legendLines, hasEventPins]);
+
+  const headerLayout = useMemo(() => {
+    const compactLegend = legendItems.length >= 5;
+    const itemWidths = legendItems.map((it) =>
+      Math.round(it.label.length * (compactLegend ? 5.8 : 6.4) + (compactLegend ? 20 : 24)),
+    );
+    const totalLegendW = itemWidths.reduce((sum, w) => sum + w, 0);
+    const baseCaptionFont = compactLegend ? 10.4 : 11.2;
+    const baseLetterSpacing = compactLegend ? 1.1 : 1.45;
+    const estCaptionW = spec.caption.length * (baseCaptionFont * 0.65 + baseLetterSpacing);
+    const twoRow = legendItems.length > 0 && 16 + estCaptionW + 20 + totalLegendW + 12 > SVG_W;
+    const headerH = twoRow ? TWO_ROW_HEADER_H : SINGLE_ROW_HEADER_H;
+    // Scale down very long captions slightly so they always stay inside the 716px frame
+    const maxCaptionW = SVG_W - 32;
+    const captionScale = estCaptionW > maxCaptionW ? maxCaptionW / estCaptionW : 1;
+    const captionFontSize = Number(Math.max(9.2, baseCaptionFont * captionScale).toFixed(2));
+    const captionLetterSpacing = Number(Math.max(0.6, baseLetterSpacing * captionScale).toFixed(2));
+
+    return {
+      twoRow,
+      headerH,
+      svgH: headerH + MAP_H,
+      compactLegend,
+      itemWidths,
+      captionFontSize,
+      captionLetterSpacing,
+    };
+  }, [spec.caption, legendItems]);
+
+  const HEADER_H = headerLayout.headerH;
+  const SVG_H = headerLayout.svgH;
 
   const rendered = useMemo(() => {
     const { lonMin, lonMax, latMin, latMax } = spec;
@@ -230,10 +283,8 @@ export const HistoryInsetMap: React.FC<HistoryInsetMapProps> = ({ spec }) => {
       };
     });
 
-    const hasEventPins = pins.some((p) => p.shape === 'diamond');
-
-    return { polygons, labels, regions, arcs, pins, hasEventPins };
-  }, [spec]);
+    return { polygons, labels, regions, arcs, pins };
+  }, [spec, HEADER_H]);
 
   return (
     <figure className="history-print-map my-3 overflow-hidden rounded-xl border border-[#D8D0C2] bg-[#FAF6EE] shadow-sm dark:border-[#343C37] dark:bg-[#19201C]">
@@ -251,55 +302,43 @@ export const HistoryInsetMap: React.FC<HistoryInsetMapProps> = ({ spec }) => {
 
         {/* Header Strip */}
         <rect x={0} y={0} width={SVG_W} height={HEADER_H} fill="var(--plate-header-bg, #18221D)" />
-        {(() => {
-          const legendCount = (spec.legendLines?.length ?? 0) + (rendered.hasEventPins ? 1 : 0);
-          const compactHeader = legendCount >= 5;
-          return (
-            <text
-              x={16}
-              y={23.5}
-              fontFamily="var(--font-sans, system-ui, sans-serif)"
-              fontSize={compactHeader ? 10.6 : 11.4}
-              fontWeight={700}
-              letterSpacing={compactHeader ? 1.15 : 1.6}
-              fill="var(--plate-header-accent, #D5BA82)"
-            >
-              {spec.caption}
-            </text>
-          );
-        })()}
+        <text
+          x={16}
+          y={headerLayout.twoRow ? 21 : 23.5}
+          fontFamily="var(--font-sans, system-ui, sans-serif)"
+          fontSize={headerLayout.captionFontSize}
+          fontWeight={700}
+          letterSpacing={headerLayout.captionLetterSpacing}
+          fill="var(--plate-header-accent, #D5BA82)"
+        >
+          {spec.caption}
+        </text>
 
-        {/* Compact 4-line + Event key on right of header */}
-        {((spec.legendLines && spec.legendLines.length > 0) || rendered.hasEventPins) && (
+        {/* Compact line + Event key (right-aligned on row 1 when it fits, cleanly on row 2 otherwise) */}
+        {legendItems.length > 0 && (
           <g>
             {(() => {
-              const items: Array<{ key: string; label: string; color: string; diamond?: boolean }> = [
-                ...(spec.legendLines ?? []).map((lineKey, idx) => {
-                  const colorSpec = resolveInsetLineColor(lineKey, idx);
-                  return {
-                    key: lineKey,
-                    label: colorSpec.label,
-                    color: colorSpec.pillDot,
-                  };
-                }),
-                ...(rendered.hasEventPins
-                  ? [{ key: 'event', label: 'Event', color: EVENT_MARKER_COLOR, diamond: true }]
-                  : []),
-              ];
-              const compact = items.length >= 5;
-              const widths = items.map((it) =>
-                Math.round(it.label.length * (compact ? 5.6 : 6.2) + (compact ? 19 : 23)),
-              );
-              let cursor = SVG_W - 12;
-              const xs = new Array<number>(items.length);
-              for (let i = items.length - 1; i >= 0; i--) {
-                cursor -= widths[i];
-                xs[i] = cursor;
+              const compact = headerLayout.compactLegend;
+              const widths = headerLayout.itemWidths;
+              const xs = new Array<number>(legendItems.length);
+              if (headerLayout.twoRow) {
+                let cursor = 16;
+                for (let i = 0; i < legendItems.length; i++) {
+                  xs[i] = cursor;
+                  cursor += widths[i];
+                }
+              } else {
+                let cursor = SVG_W - 12;
+                for (let i = legendItems.length - 1; i >= 0; i--) {
+                  cursor -= widths[i];
+                  xs[i] = cursor;
+                }
               }
-              return items.map((item, idx) => {
+              const rowY = headerLayout.twoRow ? 40 : 19;
+              return legendItems.map((item, idx) => {
                 const gx = xs[idx];
                 return (
-                  <g key={item.key} transform={`translate(${gx}, 19)`}>
+                  <g key={item.key} transform={`translate(${gx}, ${rowY})`}>
                     {item.diamond ? (
                       <polygon
                         points={compact ? '3.5,-3.8 7.3,0 3.5,3.8 -0.3,0' : '4,-4.2 8.2,0 4,4.2 -0.2,0'}

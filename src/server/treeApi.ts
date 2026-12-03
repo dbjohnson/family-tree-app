@@ -638,17 +638,24 @@ export function createTreeMiddleware(rootDir: string) {
         return;
       }
 
-      // Parse an .htm media document cleanly for inline viewing
+      // Parse an .htm/.txt media document (including ./media/extracted/* sidecars) cleanly for inline viewing
       if (pathname === '/api/media/document' && req.method === 'GET') {
         const filename = urlObj.searchParams.get('file') || '';
-        const base = path.basename(filename.replace(/^\.\/media\//, ''));
-        const resolved = path.resolve(mediaDir, base);
-        if (!resolved.startsWith(path.resolve(mediaDir) + path.sep) || !fs.existsSync(resolved)) {
+        const rel = filename.replace(/\\/g, '/').replace(/^\.\/media\//, '').replace(/^media\//, '');
+        const parts = rel.split('/');
+        const safeRel =
+          rel &&
+          !rel.startsWith('/') &&
+          !rel.includes('\0') &&
+          parts.every((seg) => seg && seg !== '.' && seg !== '..');
+        const mediaRoot = path.resolve(mediaDir);
+        const resolved = safeRel ? path.resolve(mediaRoot, ...parts) : '';
+        if (!resolved || !resolved.startsWith(mediaRoot + path.sep) || !fs.existsSync(resolved)) {
           sendJson(res, 404, { error: 'Document not found' });
           return;
         }
         const html = fs.readFileSync(resolved, 'utf-8');
-        sendJson(res, 200, { filename: base, html });
+        sendJson(res, 200, { filename: rel, html });
         return;
       }
 

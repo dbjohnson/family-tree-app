@@ -438,7 +438,15 @@ export function parseArchivalHtmlToBlocks(raw: string, format?: string): StoryCo
       }
     } else if (/^<blockquote\b/i.test(elem)) {
       const inner = elem.replace(/^<blockquote\b[^>]*>/i, '').replace(/<\/blockquote>$/i, '');
-      pushFragmentParagraphs(blocks, inner, 'quote');
+      const plain = stripTagsToText(inner);
+      const pTagCount = (inner.match(/<p\b/gi) || []).length;
+      const brPairCount = (inner.match(/<br\s*\/?>\s*(?:&nbsp;|\s)*<br\s*\/?>/gi) || []).length;
+      const looksLikeNumberedList = /^\d+\.\s+/.test(plain);
+      // 1990s Ancestry / FrontPage HTML routinely used <blockquote> as a page-margin wrapper
+      // around entire multi-paragraph biographies or numbered descendant lists.
+      const isLayoutIndentWrapper =
+        pTagCount > 1 || brPairCount > 0 || plain.length > 700 || looksLikeNumberedList;
+      pushFragmentParagraphs(blocks, inner, isLayoutIndentWrapper ? 'paragraph' : 'quote');
     } else if (/^<pre\b/i.test(elem)) {
       const inner = elem.replace(/^<pre\b[^>]*>/i, '').replace(/<\/pre>$/i, '');
       const text = decodeHtmlEntities(inner.replace(/<[^>]+>/g, ''));
@@ -508,24 +516,61 @@ export function parseArchivalHtmlToBlocks(raw: string, format?: string): StoryCo
   return blocks;
 }
 
+export function getDocumentTextFormat(item: { format?: string; filename?: string; textFile?: string }): string {
+  if (item.textFile) {
+    const dot = item.textFile.lastIndexOf('.');
+    if (dot >= 0) return item.textFile.slice(dot + 1).trim().toLowerCase();
+    return 'txt';
+  }
+  const fmt = (item.format || '').replace(/^\./, '').trim().toLowerCase();
+  if (fmt) return fmt;
+  const dot = (item.filename || '').lastIndexOf('.');
+  return dot >= 0 ? (item.filename || '').slice(dot + 1).trim().toLowerCase() : '';
+}
+
+export function plainTextToSafeHtml(rawText: string): string {
+  const escape = (s: string) =>
+    s
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  const blocks = parsePlainTextToBlocks(rawText);
+  return blocks
+    .map((b) =>
+      b.kind === 'paragraph'
+        ? `<p>${escape(b.runs.map((r) => r.text).join(''))}</p>`
+        : '',
+    )
+    .filter(Boolean)
+    .join('\n');
+}
+
 const docCache = new Map<string, Promise<string>>();
 
 /**
- * Fetch an archival HTML/text media document (using static paths in R2 static export
- * or `/api/media/document` in local dev and Cloudflare Worker mode), cached per filename.
+ * Fetch an archival HTML/text media document or extracted sidecar text file
+ * (using static paths in R2 static export or `/api/media/document` in local dev
+ * and Cloudflare Worker mode), cached per path.
  */
-export function fetchArchivalDocumentRaw(item: { file: string; filename: string }): Promise<string> {
-  const key = item.filename || item.file;
+export function fetchArchivalDocumentRaw(item: {
+  file: string;
+  filename: string;
+  textFile?: string;
+}): Promise<string> {
+  const targetFile = item.textFile?.trim() || item.file || `./media/${item.filename}`;
+  const relPath = targetFile.replace(/\\/g, '/').replace(/^\.\/media\//, '').replace(/^media\//, '');
+  const key = relPath || item.filename || item.file;
   const cached = docCache.get(key);
   if (cached) return cached;
 
   const promise = (
     useStaticAssetPaths()
-      ? fetch(formatMediaUrl(item.file)).then((r) => {
+      ? fetch(formatMediaUrl(targetFile)).then((r) => {
           if (!r.ok) throw new Error(`HTTP ${r.status}`);
           return r.text();
         })
-      : fetch(`/api/media/document?file=${encodeURIComponent(item.filename)}`, {
+      : fetch(`/api/media/document?file=${encodeURIComponent(relPath || item.filename)}`, {
           headers: getRemoteAuthHeaders(),
           credentials: 'same-origin',
         })

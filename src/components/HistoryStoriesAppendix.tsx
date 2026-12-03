@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { BookOpen, ExternalLink, FileText, Loader2 } from 'lucide-react';
 import {
+  decodeHtmlEntities,
   fetchArchivalDocumentRaw,
+  getDocumentTextFormat,
   parseArchivalHtmlToBlocks,
   type StoryContentBlock,
   type StoryTextRun,
@@ -26,7 +28,7 @@ export interface LoadedStoriesState {
 const parsedBlocksCache = new Map<string, StoryContentBlock[]>();
 
 function cacheKeyForStory(entry: HistoryStoryEntry): string {
-  return `${entry.media.id}:${entry.media.filename}:${entry.media.format}`;
+  return `${entry.media.id}:${entry.media.textFile || entry.media.filename}:${entry.media.format}`;
 }
 
 /**
@@ -97,7 +99,7 @@ export function useLoadedStoryBlocks(
         try {
           const raw = await fetchArchivalDocumentRaw(entry.media);
           if (cancelled) return;
-          const blocks = parseArchivalHtmlToBlocks(raw, entry.media.format);
+          const blocks = parseArchivalHtmlToBlocks(raw, getDocumentTextFormat(entry.media));
           parsedBlocksCache.set(cacheKeyForStory(entry), blocks);
           setBlocksByMediaId((prev) => ({ ...prev, [entry.media.id]: blocks }));
           setErrorByMediaId((prev) => {
@@ -247,6 +249,25 @@ function formatSectionCountBadge(section: HistoryStoryLineSection): string {
   return parts.join(' · ');
 }
 
+function formatArchiveNote(raw: string | undefined, printable: boolean): string {
+  if (!raw || !raw.trim()) return '';
+  let text = decodeHtmlEntities(raw).replace(/\s+/g, ' ').trim();
+  if (printable) {
+    // Strip bare URLs and orphaned "uploaded from another site" / "From ... site" URL stubs in print
+    text = text
+      .replace(/https?:\/\/\S+/gi, '')
+      .replace(/\(\s*[,;:\s]*\)/g, '')
+      .replace(/\s+([,.;:])/g, '$1')
+      .replace(/\s+/g, ' ')
+      .replace(/[,;:\-–—\s]+$/, '')
+      .trim();
+    if (/^(?:from|source|uploaded\s+from\s+another\s+site|url|link)\b[\s:.-]*$/i.test(text)) {
+      return '';
+    }
+  }
+  return text;
+}
+
 function StoryEntryHeaderCard({
   entry,
   printable,
@@ -258,6 +279,7 @@ function StoryEntryHeaderCard({
   onSelectPerson?: (personId: string) => void;
   onOpenMediaById?: (mediaId: string) => void;
 }) {
+  const cleanNote = formatArchiveNote(entry.media.note, printable);
   return (
     <div
       className={
@@ -278,11 +300,16 @@ function StoryEntryHeaderCard({
             >
               {entry.label}
             </span>
+            {entry.isExtractedDocument && (
+              <span className="rounded border border-[#D4CBB9] bg-white px-1.5 py-0.5 font-mono-code text-[9.5px] font-semibold text-[#8B532B] uppercase">
+                {entry.formatLabel}
+              </span>
+            )}
             {entry.lines.length > 0 && (
               <GrandparentLineChips lines={entry.lines} compact forceLight={printable} />
             )}
             {entry.media.date && (
-              <span className="rounded bg-[#EFE9DC] px-1.5 py-0.5 font-mono-code text-[10px] text-[#59625C]">
+              <span className="rounded bg-[#EFE9DC] px-1.5 py-0.5 font-mono-code text-[10px] text-[#4E5751]">
                 {entry.media.date}
               </span>
             )}
@@ -290,7 +317,7 @@ function StoryEntryHeaderCard({
           <h4
             className={
               printable
-                ? 'mt-1.5 font-display text-[15px] font-bold leading-snug text-[#1E2420]'
+                ? 'mt-1.5 font-display text-[15.5px] font-bold leading-snug text-[#1E2420]'
                 : 'mt-1.5 font-display text-base font-bold leading-snug text-[#1E2420]'
             }
           >
@@ -311,15 +338,15 @@ function StoryEntryHeaderCard({
 
       {entry.people.length > 0 && (
         <div className="mt-1.5 text-[11.5px] leading-snug text-[#4E5751]">
-          <span className="font-semibold text-[#3B443E]">Associated with: </span>
+          <span className="font-semibold text-[#1E2420]">Associated with: </span>
           {formatStoryPeopleLabel(entry.people, printable, onSelectPerson)}
         </div>
       )}
 
-      {entry.media.note && entry.media.note.trim().length > 0 && (
-        <div className="mt-1 text-[11px] leading-snug text-[#5C655F]">
-          <span className="font-semibold text-[#3B443E]">Archive note: </span>
-          {entry.media.note.trim()}
+      {cleanNote && (
+        <div className="mt-1 text-[11px] leading-snug text-[#4E5751]">
+          <span className="font-semibold text-[#1E2420]">Archive note: </span>
+          {cleanNote}
         </div>
       )}
     </div>
@@ -370,13 +397,15 @@ function ReferenceEntryRow({
         )}
       </div>
       {entry.people.length > 0 && (
-        <div className="mt-1 text-[11px] leading-snug text-[#59625C]">
-          <span className="font-semibold text-[#3B443E]">Associated with: </span>
+        <div className="mt-1 text-[11px] leading-snug text-[#4E5751]">
+          <span className="font-semibold text-[#1E2420]">Associated with: </span>
           {formatStoryPeopleLabel(entry.people, printable, onSelectPerson)}
         </div>
       )}
-      {entry.media.note && entry.media.note.trim().length > 0 && (
-        <div className="mt-0.5 text-[11px] text-[#6B736D]">{entry.media.note.trim()}</div>
+      {formatArchiveNote(entry.media.note, printable) && (
+        <div className="mt-0.5 text-[11px] text-[#4E5751]">
+          {formatArchiveNote(entry.media.note, printable)}
+        </div>
       )}
       {printable && (
         <div className="mt-0.5 font-mono-code text-[10px] text-[#6B736D]">
@@ -418,7 +447,7 @@ function renderStoryBlockNode(
       return (
         <blockquote
           key={key}
-          className="border-l-2 border-[#C7BEB0] pl-2.5 italic text-[#59625C]"
+          className="border-l-2 border-[#D4CBB9] pl-3 text-[#383F3A]"
         >
           {renderStoryRuns(block.runs, printable)}
         </blockquote>
@@ -589,7 +618,7 @@ export function buildStoriesAppendixPrintFlowUnits(
         kind: 'node',
         id: `${sid}-header`,
         keepWithNext: true,
-        gapBefore: 14,
+        gapBefore: 18,
         node: <StoryEntryHeaderCard entry={story} printable />,
       });
 
@@ -795,9 +824,9 @@ export const HistoryStoriesAppendixView: React.FC<HistoryStoriesAppendixViewProp
         </div>
       )}
 
-      <div className="mt-6 space-y-8">
+      <div className="mt-6 space-y-9">
         {appendix.sections.map((sec) => (
-          <div key={sec.key} className="space-y-5">
+          <div key={sec.key} className="space-y-6">
             <div
               id={`history-appendix-${sec.key}`}
               ref={(el) => registerAnchorRef?.(`appendix-section-${sec.key}`, el)}

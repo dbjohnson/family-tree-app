@@ -30,7 +30,12 @@ import {
   isDocumentMedia,
   isVideoMedia,
 } from '../lib/dates.ts';
-import { fetchArchivalDocumentRaw, sanitizeArchivalHtml } from '../lib/archivalHtml.ts';
+import {
+  fetchArchivalDocumentRaw,
+  getDocumentTextFormat,
+  plainTextToSafeHtml,
+  sanitizeArchivalHtml,
+} from '../lib/archivalHtml.ts';
 import { NoteContent } from './NoteContent.tsx';
 
 export interface LightboxMediaEntry {
@@ -72,6 +77,10 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
   const isDoc = isDocumentMedia(item);
   const isVideo = isVideoMedia(item);
   const isImage = !isDoc && !isVideo;
+  const docFormat = (item.format || '').replace(/^\./, '').toLowerCase();
+  const isNativePdfEmbed = isDoc && docFormat === 'pdf' && !item.textFile;
+  const isBinaryDownloadOnly =
+    isDoc && !item.textFile && !['htm', 'html', 'txt', 'md', 'pdf'].includes(docFormat);
   const [view, setView] = useState({ zoom: 1, x: 0, y: 0 });
   const zoom = view.zoom;
   const pan = { x: view.x, y: view.y };
@@ -341,14 +350,20 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
   }, [isVideo, mediaUrl]);
 
   useEffect(() => {
-    if (!isDoc) return;
+    if (!isDoc || isNativePdfEmbed || isBinaryDownloadOnly) return;
     let active = true;
     setDocHtml(null);
     setDocError(null);
 
+    const textFmt = getDocumentTextFormat(item);
     fetchArchivalDocumentRaw(item)
-      .then((rawHtml) => {
-        if (active) setDocHtml(sanitizeArchivalHtml(rawHtml));
+      .then((rawText) => {
+        if (!active) return;
+        setDocHtml(
+          textFmt === 'txt' || textFmt === 'md'
+            ? plainTextToSafeHtml(rawText)
+            : sanitizeArchivalHtml(rawText),
+        );
       })
       .catch((err) => {
         if (active) setDocError(err instanceof Error ? err.message : 'Failed to load document');
@@ -356,7 +371,7 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
     return () => {
       active = false;
     };
-  }, [isDoc, item.filename, item.file]);
+  }, [isDoc, isNativePdfEmbed, isBinaryDownloadOnly, item.filename, item.file, item.textFile, item.format]);
 
   // Non-passive wheel listener so cursor-centered zooming and trackpad pinch stay smooth and never scroll the page
   useEffect(() => {
@@ -918,18 +933,46 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
           }`}
         >
           {isDoc ? (
-            <div className="mx-auto max-w-3xl bg-[#FFFDF9] px-8 py-8 shadow-xs sm:my-6 sm:rounded-xl sm:border sm:border-[#E6DFD2]">
-              {docError ? (
-                <div className="rounded-lg bg-red-50 p-4 text-sm text-red-700">{docError}</div>
-              ) : docHtml === null ? (
-                <div className="py-12 text-center text-sm text-[#6B736D]">Loading archival document...</div>
-              ) : (
-                <div
-                  className="archival-doc text-[15px] text-[#282E2A]"
-                  dangerouslySetInnerHTML={{ __html: docHtml }}
+            isNativePdfEmbed ? (
+              <div className="flex h-full min-h-[75vh] w-full flex-col bg-[#1D211E]">
+                <iframe
+                  src={mediaUrl}
+                  title={item.title || item.filename}
+                  className="h-full min-h-[75vh] w-full flex-1 border-0 bg-white"
                 />
-              )}
-            </div>
+              </div>
+            ) : isBinaryDownloadOnly ? (
+              <div className="mx-auto max-w-xl bg-[#FFFDF9] px-8 py-12 text-center shadow-xs sm:my-8 sm:rounded-xl sm:border sm:border-[#E6DFD2]">
+                <FileText className="mx-auto mb-3 h-10 w-10 text-[#8B532B]" />
+                <div className="font-display text-lg font-bold text-[#1E2420]">
+                  {item.title || item.filename}
+                </div>
+                <p className="mt-1.5 text-xs text-[#59625C]">
+                  This {docFormat.toUpperCase()} archive file cannot be previewed inline.
+                </p>
+                <a
+                  href={mediaUrl}
+                  download={item.filename}
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[#2C5B46] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#224837]"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Download {item.filename}
+                </a>
+              </div>
+            ) : (
+              <div className="mx-auto max-w-3xl bg-[#FFFDF9] px-8 py-8 shadow-xs sm:my-6 sm:rounded-xl sm:border sm:border-[#E6DFD2]">
+                {docError ? (
+                  <div className="rounded-lg bg-red-50 p-4 text-sm text-red-700">{docError}</div>
+                ) : docHtml === null ? (
+                  <div className="py-12 text-center text-sm text-[#6B736D]">Loading archival document...</div>
+                ) : (
+                  <div
+                    className="archival-doc text-[15px] text-[#282E2A]"
+                    dangerouslySetInnerHTML={{ __html: docHtml }}
+                  />
+                )}
+              </div>
+            )
           ) : isVideo ? (
             <video
               ref={videoRef}
