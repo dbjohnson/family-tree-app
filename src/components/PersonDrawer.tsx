@@ -366,9 +366,15 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
 
   const printBottomSlot = useMemo(
     () =>
-      printIncludeMaps && person ? (
-        <StaticMigrationMap data={data} rootPersonId={person.id} />
-      ) : undefined,
+      printIncludeMaps && person
+        ? (sectionNumber?: number) => (
+            <StaticMigrationMap
+              data={data}
+              rootPersonId={person.id}
+              sectionNumber={sectionNumber}
+            />
+          )
+        : undefined,
     [printIncludeMaps, data, person],
   );
 
@@ -2382,6 +2388,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                   className="space-y-3 text-[15px] leading-7"
                   treeData={data}
                   showToc
+                  numberSections
                   showInsetMaps
                   showLineChips
                   showDocuments
@@ -2389,12 +2396,13 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                   bottomLabel="Interactive migration map"
                   storiesAppendix={hasStoriesAppendix ? storiesAppendix : undefined}
                   loadedStories={hasStoriesAppendix ? loadedStories : undefined}
-                  bottomSlot={
+                  bottomSlot={(sectionNumber) => (
                     <MigrationView
                       data={data}
                       rootPersonId={person.id}
                       selectedPersonId={person.id}
                       embedded
+                      sectionNumber={sectionNumber}
                       onSelectPerson={(targetId) => {
                         setHistoryReaderOpen(false);
                         setEditingHistory(false);
@@ -2406,7 +2414,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                         onFocusPerson(targetId);
                       }}
                     />
-                  }
+                  )}
                   onSelectPerson={(targetId) => {
                     setHistoryReaderOpen(false);
                     setHistoryPrintView(false);
@@ -2563,6 +2571,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                   className="space-y-3 text-[13px] leading-[1.62]"
                   treeData={data}
                   showToc={printIncludeToc}
+                  numberSections
                   showInsetMaps={printIncludeMaps}
                   showLineChips
                   showDocuments={printIncludeDocs}
@@ -2598,6 +2607,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                     className="space-y-3 text-[13.5px] leading-[1.68]"
                     treeData={data}
                     showToc={printIncludeToc}
+                    numberSections
                     showInsetMaps={printIncludeMaps}
                     showLineChips
                     showDocuments={printIncludeDocs}

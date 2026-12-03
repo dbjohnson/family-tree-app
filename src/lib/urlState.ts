@@ -75,6 +75,17 @@ const VALID_DRAWER_TABS = new Set<DrawerTab>(['overview', 'timeline', 'media', '
 function parseViewMode(raw: string | null): TreeViewMode {
   const val = (raw || '').trim().toLowerCase();
   if (val === 'vertical' || val === 'hourglass' || val === 'descendants') return 'vertical';
+  if (
+    val === 'icicle' ||
+    val === 'partition' ||
+    val === 'columns' ||
+    val === 'miller' ||
+    val === 'fan' ||
+    val === 'radial'
+  ) {
+    return 'icicle';
+  }
+  if (val === 'outline' || val === 'list' || val === 'pedigree') return 'outline';
   return DEFAULT_VIEW_MODE;
 }
 
@@ -162,7 +173,7 @@ export function parseUiStateFromSearch(data: FamilyTreeData, search: string): Pa
   const viewMode = parseViewMode(rawLayout);
 
   const defaultAnc = rawLayout === 'descendants' ? 0 : DEFAULT_ANCESTOR_DEPTH;
-  const ancestorDepth = parseClampedInt(params.get('anc'), 0, 6, defaultAnc);
+  const ancestorDepth = parseClampedInt(params.get('anc'), 0, 7, defaultAnc);
   const descendantDepth = parseClampedInt(params.get('desc'), 0, 7, getDefaultDescendantDepth());
   const showSiblings = parseBoolParam(params.get('sib') ?? params.get('siblings'), DEFAULT_SHOW_SIBLINGS);
 

@@ -53,7 +53,10 @@ import {
 } from '../src/lib/mediaUpload.ts';
 import { cleanupTreeData, normalizePlace } from '../src/lib/normalize.ts';
 import {
+  applySectionNumberToTokens,
   collectSectionPersonIdsByHeadingIdx,
+  formatNumberedSectionLabel,
+  organizeLeadIntroIntoSections,
   parseNoteBlocks,
   sanitizeBlocksForPrint,
   type InlineToken,
@@ -66,7 +69,12 @@ import {
 } from '../src/lib/relationships.ts';
 import { deriveFolderSecret } from '../src/lib/staticSite.ts';
 import { buildSeedBaseline, computeSeedEdits } from '../src/lib/seedDiff.ts';
-import { computeTreeLayout } from '../src/lib/treeLayout.ts';
+import {
+  computeTreeLayout,
+  formatAncestorRelation,
+  getAncestorLineSlot,
+  type TreeViewMode,
+} from '../src/lib/treeLayout.ts';
 import {
   addChildToFamily,
   addParentToPerson,
@@ -1568,5 +1576,232 @@ test('parseArchivalHtmlToBlocks sanitizes Ancestry metadataxml stories, splits l
   assert.equal(
     plainTextToSafeHtml('First <para> & note.\n\nSecond paragraph.'),
     '<p>First &lt;para&gt; &amp; note.</p>\n<p>Second paragraph.</p>',
+  );
+});
+
+test('tree compaction options reduce bounds without overlaps and urlState round-trips all 6 view modes', () => {
+  // Build an asymmetric 5-generation ancestor tree: deep paternal grandfather line, shallow maternal line
+  let tree = makeSyntheticTree();
+  // Add deeper generations onto paternal great-grandfather branch to create asymmetry
+  const deepChain = (childId: string, prefix: string, depth: number) => {
+    if (depth <= 0) return;
+    const f = createPerson(tree, { givenName: `${prefix}F`, surname: 'Orlandi', sex: 'M' });
+    tree = addParentToPerson(f.data, childId, f.personId, 'father');
+    const m = createPerson(tree, { givenName: `${prefix}M`, surname: 'Rossi', sex: 'F' });
+    tree = addParentToPerson(m.data, childId, m.personId, 'mother');
+    deepChain(f.personId, `${prefix}F`, depth - 1);
+    deepChain(m.personId, `${prefix}M`, depth - 1);
+  };
+  // Find paternal grandfather I4 and extend only his father's side 3 extra generations
+  deepChain('I4', 'D', 3);
+
+  const assertNoOverlap = (nodes: { x: number; y: number; width: number; height: number; key: string }[]) => {
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const a = nodes[i];
+        const b = nodes[j];
+        const overlapX = a.x < b.x + b.width - 0.5 && a.x + a.width > b.x + 0.5;
+        const overlapY = a.y < b.y + b.height - 0.5 && a.y + a.height > b.y + 0.5;
+        assert.ok(!(overlapX && overlapY), `Nodes overlapped: ${a.key} and ${b.key}`);
+      }
+    }
+  };
+
+  for (const mode of ['horizontal', 'vertical'] as const) {
+    const classic = computeTreeLayout(tree, 'I1', mode, 5, 1, false);
+    const contour = computeTreeLayout(tree, 'I1', mode, 5, 1, false, { contourPacking: true });
+    const scaled = computeTreeLayout(tree, 'I1', mode, 5, 1, false, {
+      contourPacking: true,
+      generationScaledCards: true,
+      inlineParentTriggers: true,
+    });
+
+    assertNoOverlap(classic.nodes);
+    assertNoOverlap(contour.nodes);
+    assertNoOverlap(scaled.nodes);
+
+    if (mode === 'horizontal') {
+      assert.ok(
+        contour.bounds.height <= classic.bounds.height,
+        `Contour height (${contour.bounds.height}) should not exceed classic (${classic.bounds.height})`,
+      );
+      assert.ok(
+        scaled.bounds.height < classic.bounds.height * 0.65,
+        `Scaled + inline horizontal height (${scaled.bounds.height}) should drop substantially below classic (${classic.bounds.height})`,
+      );
+      assert.equal(scaled.placeholders.length, 0);
+      assert.ok(scaled.nodes.some((n) => n.density === 'compact'));
+      assert.ok(scaled.nodes.some((n) => n.density === 'micro'));
+      assert.ok(scaled.nodes.some((n) => n.missingFather || n.missingMother));
+    } else {
+      assert.ok(
+        scaled.bounds.width < classic.bounds.width * 0.8,
+        `Scaled vertical width (${scaled.bounds.width}) should shrink below classic (${classic.bounds.width})`,
+      );
+    }
+  }
+
+  // Per-branch expand and collapse
+  const base2 = computeTreeLayout(tree, 'I1', 'horizontal', 2, 0, false, { inlineParentTriggers: true });
+  const i4Node = base2.nodes.find((n) => n.personId === 'I4');
+  assert.ok(i4Node?.hasMoreAncestors);
+
+  const expanded = computeTreeLayout(tree, 'I1', 'horizontal', 2, 0, false, {
+    inlineParentTriggers: true,
+    expandedAncestors: new Set(['I4']),
+  });
+  assert.ok(expanded.nodes.length > base2.nodes.length);
+  assert.equal(expanded.nodes.find((n) => n.personId === 'I4')?.canCollapseAncestors, true);
+
+  const collapsed = computeTreeLayout(tree, 'I1', 'horizontal', 2, 0, false, {
+    inlineParentTriggers: true,
+    collapsedAncestors: new Set(['I2']),
+  });
+  assert.ok(collapsed.nodes.length < base2.nodes.length);
+  assert.equal(collapsed.nodes.find((n) => n.personId === 'I2')?.hasMoreAncestors, true);
+
+  // Ancestor line slot & relation helpers
+  assert.equal(getAncestorLineSlot(1), 'focus');
+  assert.equal(getAncestorLineSlot(4), 'paternal-grandfather');
+  assert.equal(getAncestorLineSlot(8), 'paternal-grandfather');
+  assert.equal(getAncestorLineSlot(5), 'paternal-grandmother');
+  assert.equal(getAncestorLineSlot(6), 'maternal-grandfather');
+  assert.equal(getAncestorLineSlot(15), 'maternal-grandmother');
+  assert.equal(formatAncestorRelation(1, 2, 'M'), 'Father');
+  assert.equal(formatAncestorRelation(2, 7, 'F'), 'Maternal Grandmother');
+  assert.equal(formatAncestorRelation(4, 16, 'M'), '2x Great-Grandfather');
+
+  // All 4 view modes round-trip through urlState (and legacy columns/fan redirect to icicle)
+  const allModes: TreeViewMode[] = ['horizontal', 'vertical', 'icicle', 'outline'];
+  for (const mode of allModes) {
+    const built = buildUiStateUrl(
+      tree,
+      {
+        section: 'tree',
+        rootPersonId: 'I1',
+        focusPersonId: 'I1',
+        selectedPersonId: null,
+        drawerTab: 'overview',
+        viewMode: mode,
+        ancestorDepth: 5,
+        descendantDepth: 2,
+        showSiblings: true,
+        viewport: { zoom: 'fit' },
+      },
+      'https://example.org/',
+    );
+    const parsed = parseUiStateFromSearch(tree, new URL(built).search);
+    assert.equal(parsed.viewMode, mode);
+    assert.equal(parsed.ancestorDepth, 5);
+  }
+  assert.equal(parseUiStateFromSearch(tree, '?layout=columns').viewMode, 'icicle');
+  assert.equal(parseUiStateFromSearch(tree, '?layout=fan').viewMode, 'icicle');
+  assert.equal(
+    computeTreeLayout(tree, 'I1', 'horizontal', 3, 0, false).nodes.find((n) => n.personId === 'I4')?.lineSlot,
+    'paternal-grandfather',
+  );
+});
+
+test('paginateFlowItems honors pageBreakAfter on TOC and section numbering helpers renumber all sections sequentially', () => {
+  const items: PaginatableItem[] = [
+    { id: 'h1', height: 36, keepWithNext: true, gapBefore: 0 },
+    { id: 'toc', height: 200, pageBreakAfter: true, gapBefore: 12 },
+    { id: 'intro', height: 80, gapBefore: 8 },
+    { id: 'sec1', height: 28, keepWithNext: true, tocKey: 'block-2', gapBefore: 14 },
+    { id: 'p1', height: 100, gapBefore: 8 },
+    { id: 'map', height: 260, tocKey: 'bottom', gapBefore: 12 },
+  ];
+
+  const result = paginateFlowItems(items, {
+    firstPageBodyHeight: 800,
+    otherPageBodyHeight: 800,
+    defaultGap: 10,
+  });
+
+  // Page 1 contains only title + TOC even though intro and sections would otherwise fit
+  assert.deepEqual(result.pages[0], ['h1', 'toc']);
+  assert.deepEqual(result.pages[1], ['intro', 'sec1', 'p1', 'map']);
+  assert.deepEqual(result.pageByTocKey, {
+    'block-2': 2,
+    bottom: 2,
+  });
+
+  // Section numbering adds sequential prefixes and strips existing numbers without double-numbering
+  assert.equal(
+    formatNumberedSectionLabel('Overview of the lineage and migration arc', 1),
+    '1. Overview of the lineage and migration arc',
+  );
+  assert.equal(
+    formatNumberedSectionLabel('1. European origins and colonial settlement (1620 to 1785)', 2),
+    '2. European origins and colonial settlement (1620 to 1785)',
+  );
+  assert.equal(
+    formatNumberedSectionLabel('Open research questions in this lineage', 9),
+    '9. Open research questions in this lineage',
+  );
+  assert.equal(formatNumberedSectionLabel('Ancestral migration map', 10), '10. Ancestral migration map');
+
+  const numberedTokens = applySectionNumberToTokens(
+    [{ kind: 'text', text: '14. From the Florida citrus freeze to Detroit' }],
+    15,
+  );
+  assert.deepEqual(numberedTokens, [
+    { kind: 'text', text: '15. From the Florida citrus freeze to Detroit' },
+  ]);
+
+  // Lead intro prose folds into an Overview H2 (preserving any leading documentary callout quote)
+  const overviewBlocks = organizeLeadIntroIntoSections(
+    parseNoteBlocks(
+      [
+        '# History of the ancestors',
+        '',
+        '> **Family documentary:** Watch the video.',
+        '',
+        'This history traces the documented ancestry.',
+        '',
+        'Every section below separates primary evidence.',
+        '',
+        '---',
+        '',
+        '## Overview of the lineage and migration arc',
+        '',
+        'Four grandparental lines converged.',
+      ].join('\n'),
+    ),
+  );
+  assert.deepEqual(
+    overviewBlocks.map((b) => b.kind),
+    ['heading', 'quote', 'heading', 'paragraph', 'paragraph', 'paragraph'],
+  );
+  assert.equal(
+    overviewBlocks[2].kind === 'heading' && overviewBlocks[2].tokens[0].kind === 'text'
+      ? overviewBlocks[2].tokens[0].text
+      : '',
+    'Overview of the lineage and migration arc',
+  );
+
+  // Lead intro prose before a non-Overview H2 gets its own Introduction heading
+  const nonOverviewBlocks = organizeLeadIntroIntoSections(
+    parseNoteBlocks(
+      [
+        '# History of the ancestors',
+        '',
+        'This history traces the documented ancestry.',
+        '',
+        '## 1. European origins',
+        '',
+        'Early immigrants crossed the Atlantic.',
+      ].join('\n'),
+    ),
+  );
+  assert.deepEqual(
+    nonOverviewBlocks.map((b) => b.kind),
+    ['heading', 'heading', 'paragraph', 'heading', 'paragraph'],
+  );
+  assert.equal(
+    nonOverviewBlocks[1].kind === 'heading' && nonOverviewBlocks[1].tokens[0].kind === 'text'
+      ? nonOverviewBlocks[1].tokens[0].text
+      : '',
+    'Introduction',
   );
 });

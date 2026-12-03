@@ -17,6 +17,7 @@ export type PrintFlowUnit =
       id: string;
       node: React.ReactNode;
       keepWithNext?: boolean;
+      pageBreakAfter?: boolean;
       isDivider?: boolean;
       tocKey?: string;
       gapBefore?: number;
@@ -25,6 +26,7 @@ export type PrintFlowUnit =
       kind: 'toc';
       id: string;
       entries: Array<{ key: string; label: string; indent?: boolean }>;
+      pageBreakAfter?: boolean;
       gapBefore?: number;
     }
   | {
@@ -236,6 +238,7 @@ export const PaginatedLetterView: React.FC<PaginatedLetterViewProps> = ({
           id: unit.id,
           height,
           gapBefore: unit.gapBefore ?? DEFAULT_BLOCK_GAP,
+          pageBreakAfter: unit.pageBreakAfter,
         };
       }
 
@@ -244,6 +247,7 @@ export const PaginatedLetterView: React.FC<PaginatedLetterViewProps> = ({
         height,
         gapBefore: unit.gapBefore ?? DEFAULT_BLOCK_GAP,
         keepWithNext: unit.keepWithNext,
+        pageBreakAfter: unit.pageBreakAfter,
         isDivider: unit.isDivider,
         tocKey: unit.tocKey,
       };

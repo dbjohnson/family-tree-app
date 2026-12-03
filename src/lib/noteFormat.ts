@@ -647,3 +647,94 @@ export function collectSectionPersonIdsByHeadingIdx(blocks: NoteBlock[]): Map<nu
   }
   return byHeadingIdx;
 }
+
+const LEADING_SECTION_NUMBER_RE = /^\s*\d+\.\s+/;
+
+/**
+ * Strip any leading "1. ", "12. " numbering prefix from inline heading tokens
+ * so sequential section numbers can be applied uniformly without double-numbering.
+ */
+export function stripLeadingSectionNumberFromTokens(tokens: InlineToken[]): InlineToken[] {
+  if (tokens.length === 0) return tokens;
+  const first = tokens[0];
+  if (first.kind !== 'text') return tokens;
+  const stripped = first.text.replace(LEADING_SECTION_NUMBER_RE, '');
+  if (stripped === first.text) return tokens;
+  if (!stripped) return tokens.slice(1);
+  return [{ kind: 'text', text: stripped }, ...tokens.slice(1)];
+}
+
+/**
+ * Format a plain section label with a sequential 1-based section number,
+ * replacing any existing leading numeric prefix.
+ */
+export function formatNumberedSectionLabel(label: string, sectionNumber: number): string {
+  const clean = label.replace(LEADING_SECTION_NUMBER_RE, '').trim();
+  return `${sectionNumber}. ${clean}`;
+}
+
+/**
+ * Prefix inline heading tokens with a sequential 1-based section number,
+ * replacing any existing leading numeric prefix.
+ */
+export function applySectionNumberToTokens(tokens: InlineToken[], sectionNumber: number): InlineToken[] {
+  const clean = stripLeadingSectionNumberFromTokens(tokens);
+  const prefix = `${sectionNumber}. `;
+  if (clean.length > 0 && clean[0].kind === 'text') {
+    return [{ kind: 'text', text: prefix + clean[0].text }, ...clean.slice(1)];
+  }
+  return [{ kind: 'text', text: prefix }, ...clean];
+}
+
+/**
+ * Prevent introductory prose between the document title (H1) and the first H2 section
+ * from appearing unlabeled. If the first H2 is an Overview section, fold the lead prose
+ * directly into that Overview section (dropping any dividing horizontal rule between them);
+ * otherwise insert a dedicated "Introduction" H2 heading before the lead prose.
+ * Any leading callout quotes right after H1 (such as a documentary video banner in screen view)
+ * stay above the first H2.
+ */
+export function organizeLeadIntroIntoSections(blocks: NoteBlock[]): NoteBlock[] {
+  const firstH2Idx = blocks.findIndex((b) => b.kind === 'heading' && b.level === 2);
+  if (firstH2Idx === -1) return blocks;
+
+  const firstH1Idx = blocks.findIndex((b) => b.kind === 'heading' && b.level === 1);
+  const leadStart = firstH1Idx !== -1 && firstH1Idx < firstH2Idx ? firstH1Idx + 1 : 0;
+
+  let proseStart = leadStart;
+  while (
+    proseStart < firstH2Idx &&
+    (blocks[proseStart].kind === 'quote' || blocks[proseStart].kind === 'hr')
+  ) {
+    proseStart++;
+  }
+  if (proseStart >= firstH2Idx) return blocks;
+
+  const prefix = blocks.slice(0, proseStart);
+  while (prefix.length > leadStart && prefix[prefix.length - 1].kind === 'hr') {
+    prefix.pop();
+  }
+
+  const leadBody = blocks.slice(proseStart, firstH2Idx);
+  while (leadBody.length > 0 && leadBody[leadBody.length - 1].kind === 'hr') {
+    leadBody.pop();
+  }
+  if (leadBody.length === 0) return blocks;
+
+  const firstH2 = blocks[firstH2Idx];
+  const firstH2Label =
+    firstH2.kind === 'heading'
+      ? firstH2.tokens.map(tokenPlainText).join('').replace(LEADING_SECTION_NUMBER_RE, '').trim()
+      : '';
+
+  if (/^overview\b/i.test(firstH2Label)) {
+    return [...prefix, firstH2, ...leadBody, ...blocks.slice(firstH2Idx + 1)];
+  }
+
+  const introHeading: NoteBlock = {
+    kind: 'heading',
+    level: 2,
+    tokens: [{ kind: 'text', text: 'Introduction' }],
+  };
+  return [...prefix, introHeading, ...leadBody, ...blocks.slice(firstH2Idx)];
+}

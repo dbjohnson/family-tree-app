@@ -1,7 +1,33 @@
 import type { FamilyTreeData } from '../types/familyTree.ts';
 import { extractYear } from './dates.ts';
 
-export type TreeViewMode = 'vertical' | 'horizontal';
+export type TreeViewMode = 'vertical' | 'horizontal' | 'icicle' | 'outline';
+export type CardDensity = 'full' | 'compact' | 'micro';
+export type AncestorLineSlot =
+  | 'focus'
+  | 'paternal'
+  | 'maternal'
+  | 'paternal-grandfather'
+  | 'paternal-grandmother'
+  | 'maternal-grandfather'
+  | 'maternal-grandmother';
+
+export interface TreeLayoutOptions {
+  /** Shrink outer generations (gen 3-4 compact rows, gen 5+ slim chips) */
+  generationScaledCards?: boolean;
+  /** Reingold-Tilford contour packing so shallow branches nestle next to deeper ones */
+  contourPacking?: boolean;
+  /** Hide full-size missing-parent placeholders and show inline +Father/+Mother edge buttons */
+  inlineParentTriggers?: boolean;
+  /** Person IDs whose ancestors are expanded beyond the global ancestorDepth */
+  expandedAncestors?: ReadonlySet<string>;
+  /** Person IDs whose ancestors are collapsed even within the global ancestorDepth */
+  collapsedAncestors?: ReadonlySet<string>;
+  /** Person IDs whose descendants are expanded beyond the global descendantDepth */
+  expandedDescendants?: ReadonlySet<string>;
+  /** Person IDs whose descendants are collapsed even within the global descendantDepth */
+  collapsedDescendants?: ReadonlySet<string>;
+}
 
 export interface PositionedNode {
   key: string;
@@ -11,12 +37,19 @@ export interface PositionedNode {
   width: number;
   height: number;
   generation: number; // 0 = focus, negative = ancestors, positive = descendants
+  density?: CardDensity;
+  ahnen?: number;
+  lineSlot?: AncestorLineSlot;
   isFocus?: boolean;
   isSpouse?: boolean;
   isSibling?: boolean;
   isHalfSibling?: boolean;
   hasMoreAncestors?: boolean;
   hasMoreDescendants?: boolean;
+  canCollapseAncestors?: boolean;
+  canCollapseDescendants?: boolean;
+  missingFather?: boolean;
+  missingMother?: boolean;
 }
 
 export interface PlaceholderNode {
@@ -65,7 +98,15 @@ const PED_COL_GAP = 56;
 const PED_ROW_GAP = 14;
 const PED_SPOUSE_GAP = 14;
 
-function getParents(data: FamilyTreeData, personId: string): { fatherId?: string; motherId?: string; familyId?: string } {
+const MAX_BRANCH_EXPAND_DEPTH = 10;
+
+// ============================================================================
+// Shared Family Traversal & Labeling Helpers
+// ============================================================================
+export function getParents(
+  data: FamilyTreeData,
+  personId: string,
+): { fatherId?: string; motherId?: string; familyId?: string } {
   const p = data.people[personId];
   if (!p) return {};
   for (const fid of p.familyAsChildIds) {
@@ -81,7 +122,14 @@ function getParents(data: FamilyTreeData, personId: string): { fatherId?: string
   return {};
 }
 
-function getSpouseFamilies(data: FamilyTreeData, personId: string) {
+export interface SpouseFamilyInfo {
+  familyId: string;
+  spouseId?: string;
+  marriageYear?: number;
+  children: string[];
+}
+
+export function getSpouseFamilies(data: FamilyTreeData, personId: string): SpouseFamilyInfo[] {
   const p = data.people[personId];
   if (!p) return [];
   return p.familyAsSpouseIds
@@ -91,7 +139,11 @@ function getSpouseFamilies(data: FamilyTreeData, personId: string) {
       const spouseId = fam.husbandId === personId ? fam.wifeId : fam.husbandId;
       const children = fam.childIds
         .filter((cid) => Boolean(data.people[cid]))
-        .sort((a, b) => (extractYear(data.people[a]?.birth?.date) ?? 9999) - (extractYear(data.people[b]?.birth?.date) ?? 9999));
+        .sort(
+          (a, b) =>
+            (extractYear(data.people[a]?.birth?.date) ?? 9999) -
+            (extractYear(data.people[b]?.birth?.date) ?? 9999),
+        );
       return {
         familyId: fid,
         spouseId: spouseId && data.people[spouseId] ? spouseId : undefined,
@@ -102,13 +154,13 @@ function getSpouseFamilies(data: FamilyTreeData, personId: string) {
     .filter((x): x is NonNullable<typeof x> => x !== null);
 }
 
-interface GroupedSiblings {
+export interface GroupedSiblings {
   full: string[];
   paternalHalf: string[];
   maternalHalf: string[];
 }
 
-function getGroupedSiblings(
+export function getGroupedSiblings(
   data: FamilyTreeData,
   personId: string,
   excludeIds: Set<string>,
@@ -180,17 +232,218 @@ function getGroupedSiblings(
   };
 }
 
+/**
+ * Determine which grandparental branch an Ahnentafel index belongs to.
+ * 1 = focus, 2 = father, 3 = mother,
+ * 4/8/9/... = paternal grandfather, 5/10/11/... = paternal grandmother,
+ * 6/12/13/... = maternal grandfather, 7/14/15/... = maternal grandmother.
+ */
+export function getAncestorLineSlot(ahnen: number): AncestorLineSlot {
+  if (ahnen <= 1) return 'focus';
+  if (ahnen === 2) return 'paternal';
+  if (ahnen === 3) return 'maternal';
+  let k = ahnen;
+  while (k >= 8) {
+    k = Math.floor(k / 2);
+  }
+  if (k === 4) return 'paternal-grandfather';
+  if (k === 5) return 'paternal-grandmother';
+  if (k === 6) return 'maternal-grandfather';
+  return 'maternal-grandmother';
+}
+
+export interface GrandparentLegendEntry {
+  slot: 'paternal-grandfather' | 'paternal-grandmother' | 'maternal-grandfather' | 'maternal-grandmother';
+  label: string;
+  colorVar: string;
+}
+
+export function getGrandparentLegend(data: FamilyTreeData, focusPersonId: string): GrandparentLegendEntry[] {
+  const { fatherId, motherId } = getParents(data, focusPersonId);
+  const pat = fatherId ? getParents(data, fatherId) : {};
+  const mat = motherId ? getParents(data, motherId) : {};
+
+  const specs: {
+    slot: GrandparentLegendEntry['slot'];
+    personId?: string;
+    fallback: string;
+    colorVar: string;
+  }[] = [
+    {
+      slot: 'paternal-grandfather',
+      personId: pat.fatherId,
+      fallback: 'Paternal GF',
+      colorVar: 'var(--mig-line-pat-gf)',
+    },
+    {
+      slot: 'paternal-grandmother',
+      personId: pat.motherId,
+      fallback: 'Paternal GM',
+      colorVar: 'var(--mig-line-pat-gm)',
+    },
+    {
+      slot: 'maternal-grandfather',
+      personId: mat.fatherId,
+      fallback: 'Maternal GF',
+      colorVar: 'var(--mig-line-mat-gf)',
+    },
+    {
+      slot: 'maternal-grandmother',
+      personId: mat.motherId,
+      fallback: 'Maternal GM',
+      colorVar: 'var(--mig-line-mat-gm)',
+    },
+  ];
+
+  const entries: GrandparentLegendEntry[] = [];
+  for (const s of specs) {
+    if (!s.personId) continue;
+    const p = data.people[s.personId];
+    if (!p) continue;
+    const raw = (p.surname || p.givenName || '').trim();
+    const label = raw && !/^unk/i.test(raw) ? raw : s.fallback;
+    entries.push({ slot: s.slot, label, colorVar: s.colorVar });
+  }
+  return entries;
+}
+
+export function formatAncestorRelation(gen: number, ahnen: number, sex?: 'M' | 'F' | 'U'): string {
+  if (gen === 0) return 'Focus';
+  const isMale = sex === 'M' || (sex !== 'F' && ahnen % 2 === 0);
+  const isFemale = sex === 'F' || (sex !== 'M' && ahnen % 2 === 1);
+  const parentWord = isMale ? 'Father' : isFemale ? 'Mother' : 'Parent';
+  const grandWord = isMale ? 'Grandfather' : isFemale ? 'Grandmother' : 'Grandparent';
+  if (gen === 1) return parentWord;
+  if (gen === 2) {
+    const side = ahnen <= 5 ? 'Paternal' : 'Maternal';
+    return `${side} ${grandWord}`;
+  }
+  if (gen === 3) return `Great-${grandWord}`;
+  return `${gen - 2}x Great-${grandWord}`;
+}
+
+export function formatDescendantRelation(gen: number, sex?: 'M' | 'F' | 'U'): string {
+  if (gen === 0) return 'Focus';
+  const childWord = sex === 'M' ? 'Son' : sex === 'F' ? 'Daughter' : 'Child';
+  const grandWord = sex === 'M' ? 'Grandson' : sex === 'F' ? 'Granddaughter' : 'Grandchild';
+  if (gen === 1) return childWord;
+  if (gen === 2) return grandWord;
+  if (gen === 3) return `Great-${grandWord}`;
+  return `${gen - 2}x Great-${grandWord}`;
+}
+
 // ============================================================================
-// Ancestor Subtree (Upward)
+// Sizing Metrics (Classic vs Generation-Scaled)
+// ============================================================================
+interface VertMetrics {
+  w: number;
+  h: number;
+  hGap: number;
+  spouseGap: number;
+  vGap: number;
+  density: CardDensity;
+}
+
+function getVertMetrics(absGen: number, scaled: boolean): VertMetrics {
+  if (!scaled || absGen <= 2) {
+    return { w: CARD_W, h: CARD_H, hGap: H_GAP, spouseGap: SPOUSE_GAP, vGap: V_GAP, density: 'full' };
+  }
+  if (absGen <= 4) {
+    return { w: 146, h: 40, hGap: 14, spouseGap: 12, vGap: 40, density: 'compact' };
+  }
+  return { w: 114, h: 28, hGap: 8, spouseGap: 8, vGap: 30, density: 'micro' };
+}
+
+interface HorizMetrics {
+  w: number;
+  h: number;
+  rowGap: number;
+  spouseGap: number;
+  colGap: number;
+  density: CardDensity;
+}
+
+function getHorizMetrics(absGen: number, scaled: boolean): HorizMetrics {
+  if (!scaled || absGen <= 2) {
+    return {
+      w: PED_W,
+      h: PED_H,
+      rowGap: PED_ROW_GAP,
+      spouseGap: PED_SPOUSE_GAP,
+      colGap: PED_COL_GAP,
+      density: 'full',
+    };
+  }
+  if (absGen <= 4) {
+    return { w: 184, h: 32, rowGap: 6, spouseGap: 8, colGap: 40, density: 'compact' };
+  }
+  return { w: 152, h: 22, rowGap: 4, spouseGap: 6, colGap: 30, density: 'micro' };
+}
+
+/** Cumulative left-edge X for horizontal ancestor column `gen` (gen >= 0). */
+function getHorizAncColX(gen: number, scaled: boolean): number {
+  let x = 0;
+  for (let g = 0; g < gen; g++) {
+    const m = getHorizMetrics(g, scaled);
+    const nextM = getHorizMetrics(g + 1, scaled);
+    x += m.w + nextM.colGap;
+  }
+  return x;
+}
+
+/** Cumulative left-edge X for horizontal descendant column `gen` (gen >= 0, goes left). */
+function getHorizDescColX(gen: number, scaled: boolean): number {
+  let x = 0;
+  for (let g = 1; g <= gen; g++) {
+    const m = getHorizMetrics(g, scaled);
+    x -= m.w + m.colGap;
+  }
+  return x;
+}
+
+/** Cumulative top-edge Y for vertical ancestor row `gen` (gen >= 0, goes up). */
+function getVertAncRowTopY(gen: number, scaled: boolean): number {
+  let y = 0;
+  for (let g = 1; g <= gen; g++) {
+    const m = getVertMetrics(g, scaled);
+    y -= m.h + m.vGap;
+  }
+  return y;
+}
+
+/** Cumulative top-edge Y for vertical descendant row `gen` (gen >= 0, goes down). */
+function getVertDescRowTopY(gen: number, scaled: boolean): number {
+  let y = 0;
+  for (let g = 0; g < gen; g++) {
+    const m = getVertMetrics(g, scaled);
+    const nextM = getVertMetrics(g + 1, scaled);
+    y += m.h + nextM.vGap;
+  }
+  return y;
+}
+
+// ============================================================================
+// Ancestor Subtree (Vertical - Upward)
 // ============================================================================
 interface AncBox {
   personId: string;
-  width: number;
+  depth: number;
+  ahnen: number;
+  cardW: number;
+  cardH: number;
+  density: CardDensity;
   father?: AncBox;
   mother?: AncBox;
+  fatherOffsetX: number;
+  motherOffsetX: number;
+  leftContour: number[];
+  rightContour: number[];
   familyId?: string;
   marriageYear?: number;
   hasHiddenParents: boolean;
+  canCollapseAncestors: boolean;
+  missingFather: boolean;
+  missingMother: boolean;
 }
 
 function measureAncestors(
@@ -199,18 +452,38 @@ function measureAncestors(
   depth: number,
   maxDepth: number,
   visited: Set<string>,
+  opts: TreeLayoutOptions,
+  ahnen = 1,
 ): AncBox {
+  const scaled = Boolean(opts.generationScaledCards);
+  const contour = Boolean(opts.contourPacking);
+  const m = getVertMetrics(depth, scaled);
   const { fatherId, motherId, familyId } = getParents(data, personId);
   const fam = familyId ? data.families[familyId] : undefined;
   const marriageYear = extractYear(fam?.marriage?.date);
 
-  if (depth >= maxDepth) {
+  const isCollapsed = Boolean(opts.collapsedAncestors?.has(personId));
+  const isExpanded = Boolean(opts.expandedAncestors?.has(personId));
+  const shouldRecurse = !isCollapsed && (depth < maxDepth || (isExpanded && depth < MAX_BRANCH_EXPAND_DEPTH));
+
+  if (!shouldRecurse) {
     return {
       personId,
-      width: CARD_W,
+      depth,
+      ahnen,
+      cardW: m.w,
+      cardH: m.h,
+      density: m.density,
+      fatherOffsetX: 0,
+      motherOffsetX: 0,
+      leftContour: [-m.w / 2],
+      rightContour: [m.w / 2],
       familyId,
       marriageYear,
       hasHiddenParents: Boolean(fatherId || motherId),
+      canCollapseAncestors: false,
+      missingFather: !fatherId,
+      missingMother: !motherId,
     };
   }
 
@@ -220,77 +493,145 @@ function measureAncestors(
   if (fatherId && !visited.has(fatherId)) {
     const nextVisited = new Set(visited);
     nextVisited.add(fatherId);
-    father = measureAncestors(data, fatherId, depth + 1, maxDepth, nextVisited);
+    father = measureAncestors(data, fatherId, depth + 1, maxDepth, nextVisited, opts, ahnen * 2);
   }
   if (motherId && !visited.has(motherId)) {
     const nextVisited = new Set(visited);
     nextVisited.add(motherId);
-    mother = measureAncestors(data, motherId, depth + 1, maxDepth, nextVisited);
+    mother = measureAncestors(data, motherId, depth + 1, maxDepth, nextVisited, opts, ahnen * 2 + 1);
   }
 
-  let parentsWidth = 0;
+  let fatherOffsetX = 0;
+  let motherOffsetX = 0;
+  const leftContour: number[] = [-m.w / 2];
+  const rightContour: number[] = [m.w / 2];
+
   if (father && mother) {
-    const gap = father.father || father.mother || mother.father || mother.mother ? H_GAP : SPOUSE_GAP;
-    parentsWidth = father.width + gap + mother.width;
-  } else if (father) {
-    parentsWidth = father.width;
-  } else if (mother) {
-    parentsWidth = mother.width;
+    const nextM = getVertMetrics(depth + 1, scaled);
+    const hasGrandparents = Boolean(father.father || father.mother || mother.father || mother.mother);
+    const level0Gap = hasGrandparents ? nextM.hGap : nextM.spouseGap;
+
+    let sep = father.cardW / 2 + mother.cardW / 2 + level0Gap;
+    if (contour) {
+      const shared = Math.min(father.rightContour.length, mother.leftContour.length);
+      for (let lvl = 0; lvl < shared; lvl++) {
+        const gap = lvl === 0 ? level0Gap : getVertMetrics(depth + 1 + lvl, scaled).hGap;
+        sep = Math.max(sep, father.rightContour[lvl] - mother.leftContour[lvl] + gap);
+      }
+    } else {
+      const fMax = Math.max(...father.rightContour);
+      const mMin = Math.min(...mother.leftContour);
+      sep = Math.max(sep, fMax - mMin + level0Gap);
+    }
+
+    fatherOffsetX = -sep / 2;
+    motherOffsetX = sep / 2;
+
+    const maxLen = Math.max(father.leftContour.length, mother.leftContour.length);
+    for (let lvl = 0; lvl < maxLen; lvl++) {
+      const fL = lvl < father.leftContour.length ? father.leftContour[lvl] + fatherOffsetX : Infinity;
+      const mL = lvl < mother.leftContour.length ? mother.leftContour[lvl] + motherOffsetX : Infinity;
+      const fR = lvl < father.rightContour.length ? father.rightContour[lvl] + fatherOffsetX : -Infinity;
+      const mR = lvl < mother.rightContour.length ? mother.rightContour[lvl] + motherOffsetX : -Infinity;
+      leftContour.push(Math.min(fL, mL));
+      rightContour.push(Math.max(fR, mR));
+    }
+  } else if (father || mother) {
+    const single = (father || mother)!;
+    for (let lvl = 0; lvl < single.leftContour.length; lvl++) {
+      leftContour.push(single.leftContour[lvl]);
+      rightContour.push(single.rightContour[lvl]);
+    }
   }
 
   return {
     personId,
-    width: Math.max(CARD_W, parentsWidth),
+    depth,
+    ahnen,
+    cardW: m.w,
+    cardH: m.h,
+    density: m.density,
     father,
     mother,
+    fatherOffsetX,
+    motherOffsetX,
+    leftContour,
+    rightContour,
     familyId,
     marriageYear,
     hasHiddenParents: false,
+    canCollapseAncestors: Boolean(father || mother),
+    missingFather: !fatherId,
+    missingMother: !motherId,
   };
 }
 
 function placeAncestorsAbove(
   box: AncBox,
   childCenterX: number,
-  childTopY: number,
   generation: number,
   nodes: PositionedNode[],
   edges: TreeEdge[],
   marriages: MarriageBadge[],
   skipSelf: boolean,
   keyPrefix: string,
+  scaled: boolean,
 ): void {
+  const childTopY = getVertAncRowTopY(box.depth, scaled);
+
   if (!skipSelf) {
     nodes.push({
       key: `${keyPrefix}-${box.personId}`,
       personId: box.personId,
-      x: childCenterX - CARD_W / 2,
+      x: childCenterX - box.cardW / 2,
       y: childTopY,
-      width: CARD_W,
-      height: CARD_H,
+      width: box.cardW,
+      height: box.cardH,
       generation,
+      density: box.density,
+      ahnen: box.ahnen,
+      lineSlot: getAncestorLineSlot(box.ahnen),
       hasMoreAncestors: box.hasHiddenParents,
+      canCollapseAncestors: box.canCollapseAncestors,
+      missingFather: box.missingFather,
+      missingMother: box.missingMother,
     });
   }
 
-  const parentY = childTopY - (CARD_H + V_GAP);
+  const nextDepth = box.depth + 1;
+  const parentTopY = getVertAncRowTopY(nextDepth, scaled);
+  const nextM = getVertMetrics(nextDepth, scaled);
+
   if (box.father && box.mother) {
-    const gap =
-      box.father.father || box.father.mother || box.mother.father || box.mother.mother
-        ? H_GAP
-        : SPOUSE_GAP;
-    const totalW = box.father.width + gap + box.mother.width;
-    const leftEdge = childCenterX - totalW / 2;
-    const fatherCenterX = leftEdge + box.father.width / 2;
-    const motherCenterX = leftEdge + box.father.width + gap + box.mother.width / 2;
+    const fatherCenterX = childCenterX + box.fatherOffsetX;
+    const motherCenterX = childCenterX + box.motherOffsetX;
 
-    placeAncestorsAbove(box.father, fatherCenterX, parentY, generation - 1, nodes, edges, marriages, false, `${keyPrefix}F`);
-    placeAncestorsAbove(box.mother, motherCenterX, parentY, generation - 1, nodes, edges, marriages, false, `${keyPrefix}M`);
+    placeAncestorsAbove(
+      box.father,
+      fatherCenterX,
+      generation - 1,
+      nodes,
+      edges,
+      marriages,
+      false,
+      `${keyPrefix}F`,
+      scaled,
+    );
+    placeAncestorsAbove(
+      box.mother,
+      motherCenterX,
+      generation - 1,
+      nodes,
+      edges,
+      marriages,
+      false,
+      `${keyPrefix}M`,
+      scaled,
+    );
 
-    // Spouse horizontal connector between father right and mother left
-    const fatherRight = fatherCenterX + CARD_W / 2;
-    const motherLeft = motherCenterX - CARD_W / 2;
-    const midY = parentY + CARD_H / 2;
+    const fatherRight = fatherCenterX + box.father.cardW / 2;
+    const motherLeft = motherCenterX - box.mother.cardW / 2;
+    const midY = parentTopY + box.father.cardH / 2;
     const unionX = (fatherRight + motherLeft) / 2;
 
     edges.push({
@@ -299,9 +640,8 @@ function placeAncestorsAbove(
       d: `M ${fatherRight} ${midY} L ${motherLeft} ${midY}`,
     });
 
-    if (box.familyId && box.marriageYear) {
-      // Place badge cleanly above the connector when cards are close together
-      const badgeY = motherLeft - fatherRight < 52 ? parentY - 11 : midY;
+    if (box.familyId && box.marriageYear && box.father.density !== 'micro') {
+      const badgeY = motherLeft - fatherRight < 52 ? parentTopY - 11 : midY;
       marriages.push({
         key: `anc-marr-${keyPrefix}`,
         familyId: box.familyId,
@@ -311,8 +651,7 @@ function placeAncestorsAbove(
       });
     }
 
-    // Orthogonal elbow from union point down to child top center
-    const elbowY = childTopY - V_GAP / 2;
+    const elbowY = childTopY - nextM.vGap / 2;
     edges.push({
       key: `anc-ch-${keyPrefix}`,
       kind: 'parent-child',
@@ -321,32 +660,49 @@ function placeAncestorsAbove(
   } else if (box.father || box.mother) {
     const single = (box.father || box.mother)!;
     const parentCenterX = childCenterX;
-    placeAncestorsAbove(single, parentCenterX, parentY, generation - 1, nodes, edges, marriages, false, `${keyPrefix}P`);
+    placeAncestorsAbove(
+      single,
+      parentCenterX,
+      generation - 1,
+      nodes,
+      edges,
+      marriages,
+      false,
+      `${keyPrefix}P`,
+      scaled,
+    );
     edges.push({
       key: `anc-single-${keyPrefix}`,
       kind: 'parent-child',
-      d: `M ${parentCenterX} ${parentY + CARD_H} L ${childCenterX} ${childTopY}`,
+      d: `M ${parentCenterX} ${parentTopY + single.cardH} L ${childCenterX} ${childTopY}`,
     });
   }
 }
 
 // ============================================================================
-// Descendant Subtree (Downward)
+// Descendant Subtree (Vertical - Downward)
 // ============================================================================
 interface DescFamilyBox {
   familyId: string;
   spouseId?: string;
   marriageYear?: number;
   children: DescBox[];
-  childrenTotalWidth: number;
 }
 
 interface DescBox {
   personId: string;
+  depth: number;
+  cardW: number;
+  cardH: number;
+  spouseGap: number;
+  density: CardDensity;
   families: DescFamilyBox[];
   topRowWidth: number;
-  width: number;
+  childOffsetsX: number[][]; // per family, offset from this person's centerX
+  leftContour: number[]; // relative to this person's centerX = 0
+  rightContour: number[];
   hasHiddenDescendants: boolean;
+  canCollapseDescendants: boolean;
 }
 
 function measureDescendants(
@@ -355,12 +711,19 @@ function measureDescendants(
   depth: number,
   maxDepth: number,
   visited: Set<string>,
+  opts: TreeLayoutOptions,
 ): DescBox {
+  const scaled = Boolean(opts.generationScaledCards);
+  const contour = Boolean(opts.contourPacking);
+  const m = getVertMetrics(depth, scaled);
   const spFams = getSpouseFamilies(data, personId);
   const hasChildren = spFams.some((f) => f.children.length > 0);
 
-  if (depth >= maxDepth) {
-    // Still show spouse(s) on the bottom leaf if depth === 0 (focus person), otherwise just the person
+  const isCollapsed = Boolean(opts.collapsedDescendants?.has(personId));
+  const isExpanded = Boolean(opts.expandedDescendants?.has(personId));
+  const shouldRecurse = !isCollapsed && (depth < maxDepth || (isExpanded && depth < MAX_BRANCH_EXPAND_DEPTH));
+
+  if (!shouldRecurse) {
     const families: DescFamilyBox[] =
       depth === 0
         ? spFams.map((f) => ({
@@ -368,96 +731,164 @@ function measureDescendants(
             spouseId: f.spouseId,
             marriageYear: f.marriageYear,
             children: [],
-            childrenTotalWidth: 0,
           }))
         : [];
     const spouseCount = families.filter((f) => Boolean(f.spouseId)).length;
-    const topRowWidth = CARD_W + spouseCount * (CARD_W + SPOUSE_GAP);
+    const topRowWidth = m.w + spouseCount * (m.w + m.spouseGap);
     return {
       personId,
+      depth,
+      cardW: m.w,
+      cardH: m.h,
+      spouseGap: m.spouseGap,
+      density: m.density,
       families,
       topRowWidth,
-      width: topRowWidth,
+      childOffsetsX: families.map(() => []),
+      leftContour: [-m.w / 2],
+      rightContour: [topRowWidth - m.w / 2],
       hasHiddenDescendants: hasChildren,
+      canCollapseDescendants: false,
     };
   }
 
   const families: DescFamilyBox[] = [];
-  let totalChildrenWidth = 0;
-
   for (const f of spFams) {
     const childBoxes: DescBox[] = [];
     for (const cid of f.children) {
       if (visited.has(cid)) continue;
       const nextVisited = new Set(visited);
       nextVisited.add(cid);
-      childBoxes.push(measureDescendants(data, cid, depth + 1, maxDepth, nextVisited));
+      childBoxes.push(measureDescendants(data, cid, depth + 1, maxDepth, nextVisited, opts));
     }
-    const childrenTotalWidth =
-      childBoxes.length > 0
-        ? childBoxes.reduce((sum, cb) => sum + cb.width, 0) + (childBoxes.length - 1) * H_GAP
-        : 0;
     families.push({
       familyId: f.familyId,
       spouseId: f.spouseId,
       marriageYear: f.marriageYear,
       children: childBoxes,
-      childrenTotalWidth,
     });
-    if (childrenTotalWidth > 0) {
-      totalChildrenWidth += (totalChildrenWidth > 0 ? H_GAP : 0) + childrenTotalWidth;
-    }
   }
 
   const spouseCount = families.filter((f) => Boolean(f.spouseId)).length;
-  const topRowWidth = CARD_W + spouseCount * (CARD_W + SPOUSE_GAP);
+  const topRowWidth = m.w + spouseCount * (m.w + m.spouseGap);
+
+  // Flatten all children across families for sequential left-to-right packing
+  const flatChildren: { fi: number; ci: number; box: DescBox }[] = [];
+  families.forEach((f, fi) => {
+    f.children.forEach((box, ci) => {
+      flatChildren.push({ fi, ci, box });
+    });
+  });
+
+  const leftContour: number[] = [-m.w / 2];
+  const rightContour: number[] = [topRowWidth - m.w / 2];
+  const childOffsetsX: number[][] = families.map((f) => new Array<number>(f.children.length).fill(0));
+
+  if (flatChildren.length > 0) {
+    const rawOffsets: number[] = [];
+    let accLeft: number[] = [];
+    let accRight: number[] = [];
+
+    for (let idx = 0; idx < flatChildren.length; idx++) {
+      const { box } = flatChildren[idx];
+      let offset = 0;
+      if (idx > 0) {
+        if (contour) {
+          const shared = Math.min(accRight.length, box.leftContour.length);
+          offset = -Infinity;
+          for (let lvl = 0; lvl < shared; lvl++) {
+            const gap = getVertMetrics(depth + 1 + lvl, scaled).hGap;
+            offset = Math.max(offset, accRight[lvl] - box.leftContour[lvl] + gap);
+          }
+          if (!Number.isFinite(offset)) {
+            offset = accRight[0] - box.leftContour[0] + getVertMetrics(depth + 1, scaled).hGap;
+          }
+        } else {
+          const gap = getVertMetrics(depth + 1, scaled).hGap;
+          const prevMax = Math.max(...accRight);
+          const curMin = Math.min(...box.leftContour);
+          offset = prevMax - curMin + gap;
+        }
+      }
+      rawOffsets.push(offset);
+
+      const newLen = Math.max(accLeft.length, box.leftContour.length);
+      const nextLeft: number[] = [];
+      const nextRight: number[] = [];
+      for (let lvl = 0; lvl < newLen; lvl++) {
+        const aL = lvl < accLeft.length ? accLeft[lvl] : Infinity;
+        const bL = lvl < box.leftContour.length ? box.leftContour[lvl] + offset : Infinity;
+        const aR = lvl < accRight.length ? accRight[lvl] : -Infinity;
+        const bR = lvl < box.rightContour.length ? box.rightContour[lvl] + offset : -Infinity;
+        nextLeft.push(Math.min(aL, bL));
+        nextRight.push(Math.max(aR, bR));
+      }
+      accLeft = nextLeft;
+      accRight = nextRight;
+    }
+
+    // Center child block under anchorMidX (union midpoint if 1 spouse, else person center 0)
+    const anchorMidX = spouseCount === 1 && families[0]?.spouseId ? m.w / 2 + m.spouseGap / 2 : 0;
+    const spanCenter = (rawOffsets[0] + rawOffsets[rawOffsets.length - 1]) / 2;
+    const shift = anchorMidX - spanCenter;
+
+    flatChildren.forEach(({ fi, ci }, idx) => {
+      childOffsetsX[fi][ci] = rawOffsets[idx] + shift;
+    });
+
+    for (let lvl = 0; lvl < accLeft.length; lvl++) {
+      leftContour.push(accLeft[lvl] + shift);
+      rightContour.push(accRight[lvl] + shift);
+    }
+  }
 
   return {
     personId,
+    depth,
+    cardW: m.w,
+    cardH: m.h,
+    spouseGap: m.spouseGap,
+    density: m.density,
     families,
     topRowWidth,
-    width: Math.max(topRowWidth, totalChildrenWidth),
+    childOffsetsX,
+    leftContour,
+    rightContour,
     hasHiddenDescendants: false,
+    canCollapseDescendants: flatChildren.length > 0,
   };
 }
 
 function placeDescendants(
   box: DescBox,
-  centerX: number,
-  topY: number,
+  personCenterX: number,
   generation: number,
   nodes: PositionedNode[],
   edges: TreeEdge[],
   marriages: MarriageBadge[],
   keyPrefix: string,
+  scaled: boolean,
   focusPersonId?: string,
-  anchorPersonCenterX?: number,
 ): { personCenterX: number } {
-  // Position primary person + spouses horizontally
-  const spouses = box.families.filter((f) => Boolean(f.spouseId));
-  let startX = centerX - box.topRowWidth / 2;
-  if (anchorPersonCenterX !== undefined) {
-    startX = anchorPersonCenterX - CARD_W / 2;
-  }
-
-  const personX = startX;
-  const personCenterX = personX + CARD_W / 2;
+  const topY = getVertDescRowTopY(box.depth, scaled);
+  const personX = personCenterX - box.cardW / 2;
 
   nodes.push({
     key: `${keyPrefix}-${box.personId}`,
     personId: box.personId,
     x: personX,
     y: topY,
-    width: CARD_W,
-    height: CARD_H,
+    width: box.cardW,
+    height: box.cardH,
     generation,
+    density: box.density,
     isFocus: box.personId === focusPersonId && generation === 0,
     hasMoreDescendants: box.hasHiddenDescendants,
+    canCollapseDescendants: box.canCollapseDescendants,
   });
 
-  // Track union anchor x for each family
   const familyUnionX = new Map<string, { x: number; y: number }>();
-  let curSpouseX = personX + CARD_W + SPOUSE_GAP;
+  let curSpouseX = personX + box.cardW + box.spouseGap;
 
   for (let i = 0; i < box.families.length; i++) {
     const fam = box.families[i];
@@ -467,120 +898,104 @@ function placeDescendants(
         personId: fam.spouseId,
         x: curSpouseX,
         y: topY,
-        width: CARD_W,
-        height: CARD_H,
+        width: box.cardW,
+        height: box.cardH,
         generation,
+        density: box.density,
         isSpouse: true,
       });
 
-      const leftEdge = i === 0 ? personX + CARD_W : curSpouseX - SPOUSE_GAP;
-      const midY = topY + CARD_H / 2;
-      const unionX = curSpouseX - SPOUSE_GAP / 2;
+      const leftEdge = i === 0 ? personX + box.cardW : curSpouseX - box.spouseGap;
+      const midY = topY + box.cardH / 2;
+      const unionX = curSpouseX - box.spouseGap / 2;
 
       if (i === 0) {
         edges.push({
           key: `desc-sp-${keyPrefix}-${i}`,
           kind: 'spouse',
-          d: `M ${personX + CARD_W} ${midY} L ${curSpouseX} ${midY}`,
+          d: `M ${personX + box.cardW} ${midY} L ${curSpouseX} ${midY}`,
         });
       } else {
-        // Subtle top bridge for 2nd+ marriage
         const bridgeY = topY - 12;
         edges.push({
           key: `desc-sp-${keyPrefix}-${i}`,
           kind: 'spouse',
-          d: `M ${personCenterX} ${topY} L ${personCenterX} ${bridgeY} L ${curSpouseX + CARD_W / 2} ${bridgeY} L ${curSpouseX + CARD_W / 2} ${topY}`,
+          d: `M ${personCenterX} ${topY} L ${personCenterX} ${bridgeY} L ${curSpouseX + box.cardW / 2} ${bridgeY} L ${curSpouseX + box.cardW / 2} ${topY}`,
         });
       }
 
-      if (fam.marriageYear) {
+      if (fam.marriageYear && box.density !== 'micro') {
         marriages.push({
           key: `desc-marr-${keyPrefix}-${i}`,
           familyId: fam.familyId,
-          x: i === 0 ? unionX : curSpouseX + CARD_W / 2,
+          x: i === 0 ? unionX : curSpouseX + box.cardW / 2,
           y: i === 0 ? topY - 11 : topY - 14,
           label: `m. ${fam.marriageYear}`,
         });
       }
 
       familyUnionX.set(fam.familyId, {
-        x: i === 0 ? (leftEdge + curSpouseX) / 2 : curSpouseX + CARD_W / 2,
-        y: i === 0 ? midY : topY + CARD_H,
+        x: i === 0 ? (leftEdge + curSpouseX) / 2 : curSpouseX + box.cardW / 2,
+        y: i === 0 ? midY : topY + box.cardH,
       });
 
-      curSpouseX += CARD_W + SPOUSE_GAP;
+      curSpouseX += box.cardW + box.spouseGap;
     } else {
-      familyUnionX.set(fam.familyId, { x: personCenterX, y: topY + CARD_H });
+      familyUnionX.set(fam.familyId, { x: personCenterX, y: topY + box.cardH });
     }
   }
 
-  // Place children below
-  const familiesWithChildren = box.families.filter((f) => f.children.length > 0);
-  if (familiesWithChildren.length > 0) {
-    const totalAllChildrenW =
-      familiesWithChildren.reduce((s, f) => s + f.childrenTotalWidth, 0) +
-      (familiesWithChildren.length - 1) * H_GAP;
+  const nextDepth = box.depth + 1;
+  const childY = getVertDescRowTopY(nextDepth, scaled);
+  const nextM = getVertMetrics(nextDepth, scaled);
+  const busY = topY + box.cardH + nextM.vGap / 2;
 
-    const anchorMidX =
-      spouses.length === 1 && box.families[0]?.spouseId
-        ? personX + CARD_W + SPOUSE_GAP / 2
-        : personCenterX;
+  for (let fi = 0; fi < box.families.length; fi++) {
+    const fam = box.families[fi];
+    if (fam.children.length === 0) continue;
+    const union = familyUnionX.get(fam.familyId) || { x: personCenterX, y: topY + box.cardH };
+    const childCenters: number[] = [];
 
-    let cursorX = anchorMidX - totalAllChildrenW / 2;
-    const childY = topY + CARD_H + V_GAP;
-    const busY = topY + CARD_H + V_GAP / 2;
+    for (let ci = 0; ci < fam.children.length; ci++) {
+      const cbox = fam.children[ci];
+      const cCenterX = personCenterX + box.childOffsetsX[fi][ci];
+      const placed = placeDescendants(
+        cbox,
+        cCenterX,
+        generation + 1,
+        nodes,
+        edges,
+        marriages,
+        `${keyPrefix}C${fi}_${ci}`,
+        scaled,
+      );
+      childCenters.push(placed.personCenterX);
+    }
 
-    for (let fi = 0; fi < familiesWithChildren.length; fi++) {
-      const fam = familiesWithChildren[fi];
-      const union = familyUnionX.get(fam.familyId) || { x: personCenterX, y: topY + CARD_H };
-      const childCenters: number[] = [];
-
-      for (let ci = 0; ci < fam.children.length; ci++) {
-        const cbox = fam.children[ci];
-        const cCenterX = cursorX + cbox.width / 2;
-        const placed = placeDescendants(
-          cbox,
-          cCenterX,
-          childY,
-          generation + 1,
-          nodes,
-          edges,
-          marriages,
-          `${keyPrefix}C${fi}_${ci}`,
-        );
-        childCenters.push(placed.personCenterX);
-        cursorX += cbox.width + H_GAP;
-      }
-
-      // Draw crisp orthogonal bus connecting union to all children
-      if (childCenters.length > 0) {
-        const minC = Math.min(...childCenters);
-        const maxC = Math.max(...childCenters);
-        // Stem down from union to bus
+    if (childCenters.length > 0) {
+      const minC = Math.min(...childCenters);
+      const maxC = Math.max(...childCenters);
+      edges.push({
+        key: `desc-stem-${keyPrefix}-${fi}`,
+        kind: 'parent-child',
+        d: `M ${union.x} ${union.y} L ${union.x} ${busY}`,
+      });
+      const busLeft = Math.min(union.x, minC);
+      const busRight = Math.max(union.x, maxC);
+      if (busRight > busLeft) {
         edges.push({
-          key: `desc-stem-${keyPrefix}-${fi}`,
+          key: `desc-bus-${keyPrefix}-${fi}`,
           kind: 'parent-child',
-          d: `M ${union.x} ${union.y} L ${union.x} ${busY}`,
-        });
-        // Horizontal bus spanning union.x and all child centers
-        const busLeft = Math.min(union.x, minC);
-        const busRight = Math.max(union.x, maxC);
-        if (busRight > busLeft) {
-          edges.push({
-            key: `desc-bus-${keyPrefix}-${fi}`,
-            kind: 'parent-child',
-            d: `M ${busLeft} ${busY} L ${busRight} ${busY}`,
-          });
-        }
-        // Drops to each child
-        childCenters.forEach((cx, ci) => {
-          edges.push({
-            key: `desc-drop-${keyPrefix}-${fi}-${ci}`,
-            kind: 'parent-child',
-            d: `M ${cx} ${busY} L ${cx} ${childY}`,
-          });
+          d: `M ${busLeft} ${busY} L ${busRight} ${busY}`,
         });
       }
+      childCenters.forEach((cx, ci) => {
+        edges.push({
+          key: `desc-drop-${keyPrefix}-${fi}-${ci}`,
+          kind: 'parent-child',
+          d: `M ${cx} ${busY} L ${cx} ${childY}`,
+        });
+      });
     }
   }
 
@@ -594,10 +1009,21 @@ interface HorizAncBox {
   personId?: string;
   childId?: string;
   role?: 'father' | 'mother';
-  height: number;
+  depth: number;
+  ahnen: number;
+  cardW: number;
+  cardH: number;
+  density: CardDensity;
   father?: HorizAncBox;
   mother?: HorizAncBox;
+  fatherOffsetY: number;
+  motherOffsetY: number;
+  topContour: number[];
+  bottomContour: number[];
   hasHiddenParents: boolean;
+  canCollapseAncestors: boolean;
+  missingFather: boolean;
+  missingMother: boolean;
 }
 
 function measureHorizAncestors(
@@ -606,26 +1032,59 @@ function measureHorizAncestors(
   depth: number,
   maxDepth: number,
   visited: Set<string>,
+  opts: TreeLayoutOptions,
   placeholderMeta?: { childId: string; role: 'father' | 'mother' },
+  ahnen = 1,
 ): HorizAncBox | undefined {
+  const scaled = Boolean(opts.generationScaledCards);
+  const contour = Boolean(opts.contourPacking);
+  const inlineTriggers = Boolean(opts.inlineParentTriggers);
+  const m = getHorizMetrics(depth, scaled);
+
   if (!personId || !data.people[personId]) {
-    if (placeholderMeta && depth <= 3) {
+    if (!inlineTriggers && placeholderMeta && depth <= 3) {
       return {
         childId: placeholderMeta.childId,
         role: placeholderMeta.role,
-        height: PED_H,
+        depth,
+        ahnen,
+        cardW: m.w,
+        cardH: m.h,
+        density: m.density,
+        fatherOffsetY: 0,
+        motherOffsetY: 0,
+        topContour: [-m.h / 2],
+        bottomContour: [m.h / 2],
         hasHiddenParents: false,
+        canCollapseAncestors: false,
+        missingFather: false,
+        missingMother: false,
       };
     }
     return undefined;
   }
 
   const { fatherId, motherId } = getParents(data, personId);
-  if (depth >= maxDepth) {
+  const isCollapsed = Boolean(opts.collapsedAncestors?.has(personId));
+  const isExpanded = Boolean(opts.expandedAncestors?.has(personId));
+  const shouldRecurse = !isCollapsed && (depth < maxDepth || (isExpanded && depth < MAX_BRANCH_EXPAND_DEPTH));
+
+  if (!shouldRecurse) {
     return {
       personId,
-      height: PED_H,
+      depth,
+      ahnen,
+      cardW: m.w,
+      cardH: m.h,
+      density: m.density,
+      fatherOffsetY: 0,
+      motherOffsetY: 0,
+      topContour: [-m.h / 2],
+      bottomContour: [m.h / 2],
       hasHiddenParents: Boolean(fatherId || motherId),
+      canCollapseAncestors: false,
+      missingFather: !fatherId,
+      missingMother: !motherId,
     };
   }
 
@@ -634,36 +1093,97 @@ function measureHorizAncestors(
   const father =
     fatherId && visited.has(fatherId)
       ? undefined
-      : measureHorizAncestors(data, fatherId, depth + 1, maxDepth, fatherVisited, {
-          childId: personId,
-          role: 'father',
-        });
+      : measureHorizAncestors(
+          data,
+          fatherId,
+          depth + 1,
+          maxDepth,
+          fatherVisited,
+          opts,
+          {
+            childId: personId,
+            role: 'father',
+          },
+          ahnen * 2,
+        );
 
   const motherVisited = new Set(visited);
   if (motherId) motherVisited.add(motherId);
   const mother =
     motherId && visited.has(motherId)
       ? undefined
-      : measureHorizAncestors(data, motherId, depth + 1, maxDepth, motherVisited, {
-          childId: personId,
-          role: 'mother',
-        });
+      : measureHorizAncestors(
+          data,
+          motherId,
+          depth + 1,
+          maxDepth,
+          motherVisited,
+          opts,
+          {
+            childId: personId,
+            role: 'mother',
+          },
+          ahnen * 2 + 1,
+        );
 
-  const parentsHeight =
-    father && mother
-      ? father.height + PED_ROW_GAP + mother.height
-      : father
-        ? father.height
-        : mother
-          ? mother.height
-          : 0;
+  let fatherOffsetY = 0;
+  let motherOffsetY = 0;
+  const topContour: number[] = [-m.h / 2];
+  const bottomContour: number[] = [m.h / 2];
+
+  if (father && mother) {
+    const nextM = getHorizMetrics(depth + 1, scaled);
+    let sep = father.cardH / 2 + mother.cardH / 2 + nextM.rowGap;
+
+    if (contour) {
+      const shared = Math.min(father.bottomContour.length, mother.topContour.length);
+      for (let lvl = 0; lvl < shared; lvl++) {
+        const gap = getHorizMetrics(depth + 1 + lvl, scaled).rowGap;
+        sep = Math.max(sep, father.bottomContour[lvl] - mother.topContour[lvl] + gap);
+      }
+    } else {
+      const fMax = Math.max(...father.bottomContour);
+      const mMin = Math.min(...mother.topContour);
+      sep = Math.max(sep, fMax - mMin + nextM.rowGap);
+    }
+
+    fatherOffsetY = -sep / 2;
+    motherOffsetY = sep / 2;
+
+    const maxLen = Math.max(father.topContour.length, mother.topContour.length);
+    for (let lvl = 0; lvl < maxLen; lvl++) {
+      const fT = lvl < father.topContour.length ? father.topContour[lvl] + fatherOffsetY : Infinity;
+      const mT = lvl < mother.topContour.length ? mother.topContour[lvl] + motherOffsetY : Infinity;
+      const fB = lvl < father.bottomContour.length ? father.bottomContour[lvl] + fatherOffsetY : -Infinity;
+      const mB = lvl < mother.bottomContour.length ? mother.bottomContour[lvl] + motherOffsetY : -Infinity;
+      topContour.push(Math.min(fT, mT));
+      bottomContour.push(Math.max(fB, mB));
+    }
+  } else if (father || mother) {
+    const single = (father || mother)!;
+    for (let lvl = 0; lvl < single.topContour.length; lvl++) {
+      topContour.push(single.topContour[lvl]);
+      bottomContour.push(single.bottomContour[lvl]);
+    }
+  }
 
   return {
     personId,
-    height: Math.max(PED_H, parentsHeight),
+    depth,
+    ahnen,
+    cardW: m.w,
+    cardH: m.h,
+    density: m.density,
     father,
     mother,
+    fatherOffsetY,
+    motherOffsetY,
+    topContour,
+    bottomContour,
     hasHiddenParents: false,
+    canCollapseAncestors: Boolean(father?.personId || mother?.personId),
+    missingFather: !fatherId,
+    missingMother: !motherId,
   };
 }
 
@@ -676,10 +1196,11 @@ function placeHorizAncestorsRight(
   edges: TreeEdge[],
   skipSelf: boolean,
   keyPrefix: string,
+  scaled: boolean,
   childAnchor?: { x: number; y: number },
 ): void {
-  const x = gen * (PED_W + PED_COL_GAP);
-  const y = centerY - PED_H / 2;
+  const x = getHorizAncColX(gen, scaled);
+  const y = centerY - box.cardH / 2;
 
   if (!skipSelf) {
     if (box.personId) {
@@ -688,10 +1209,16 @@ function placeHorizAncestorsRight(
         personId: box.personId,
         x,
         y,
-        width: PED_W,
-        height: PED_H,
+        width: box.cardW,
+        height: box.cardH,
         generation: -gen,
+        density: box.density,
+        ahnen: box.ahnen,
+        lineSlot: getAncestorLineSlot(box.ahnen),
         hasMoreAncestors: box.hasHiddenParents,
+        canCollapseAncestors: box.canCollapseAncestors,
+        missingFather: box.missingFather,
+        missingMother: box.missingMother,
       });
       if (childAnchor) {
         const midX = (childAnchor.x + x) / 2;
@@ -708,8 +1235,8 @@ function placeHorizAncestorsRight(
         role: box.role,
         x,
         y,
-        width: PED_W,
-        height: PED_H,
+        width: box.cardW,
+        height: box.cardH,
       });
       if (childAnchor) {
         const midX = (childAnchor.x + x) / 2;
@@ -723,32 +1250,30 @@ function placeHorizAncestorsRight(
     }
   }
 
-  const nextAnchor = { x: x + PED_W, y: centerY };
+  const nextAnchor = { x: x + box.cardW, y: centerY };
   if (box.father && box.mother) {
-    const totalH = box.father.height + PED_ROW_GAP + box.mother.height;
-    const topEdge = centerY - totalH / 2;
-    const fatherCenterY = topEdge + box.father.height / 2;
-    const motherCenterY = topEdge + box.father.height + PED_ROW_GAP + box.mother.height / 2;
     placeHorizAncestorsRight(
       box.father,
       gen + 1,
-      fatherCenterY,
+      centerY + box.fatherOffsetY,
       nodes,
       placeholders,
       edges,
       false,
       `${keyPrefix}F`,
+      scaled,
       nextAnchor,
     );
     placeHorizAncestorsRight(
       box.mother,
       gen + 1,
-      motherCenterY,
+      centerY + box.motherOffsetY,
       nodes,
       placeholders,
       edges,
       false,
       `${keyPrefix}M`,
+      scaled,
       nextAnchor,
     );
   } else if (box.father || box.mother) {
@@ -762,6 +1287,7 @@ function placeHorizAncestorsRight(
       edges,
       false,
       `${keyPrefix}P`,
+      scaled,
       nextAnchor,
     );
   }
@@ -772,15 +1298,22 @@ interface HorizDescFamilyBox {
   spouseId?: string;
   marriageYear?: number;
   children: HorizDescBox[];
-  childrenTotalHeight: number;
 }
 
 interface HorizDescBox {
   personId: string;
+  depth: number;
+  cardW: number;
+  cardH: number;
+  spouseGap: number;
+  density: CardDensity;
   families: HorizDescFamilyBox[];
   unitHeight: number;
-  height: number;
+  childOffsetsY: number[][];
+  topContour: number[]; // relative to personCenterY = 0
+  bottomContour: number[];
   hasHiddenDescendants: boolean;
+  canCollapseDescendants: boolean;
 }
 
 function measureHorizDescendants(
@@ -789,11 +1322,19 @@ function measureHorizDescendants(
   depth: number,
   maxDepth: number,
   visited: Set<string>,
+  opts: TreeLayoutOptions,
 ): HorizDescBox {
+  const scaled = Boolean(opts.generationScaledCards);
+  const contour = Boolean(opts.contourPacking);
+  const m = getHorizMetrics(depth, scaled);
   const spFams = getSpouseFamilies(data, personId);
   const hasChildren = spFams.some((f) => f.children.length > 0);
 
-  if (depth >= maxDepth) {
+  const isCollapsed = Boolean(opts.collapsedDescendants?.has(personId));
+  const isExpanded = Boolean(opts.expandedDescendants?.has(personId));
+  const shouldRecurse = !isCollapsed && (depth < maxDepth || (isExpanded && depth < MAX_BRANCH_EXPAND_DEPTH));
+
+  if (!shouldRecurse) {
     const families: HorizDescFamilyBox[] =
       depth === 0
         ? spFams.map((f) => ({
@@ -801,137 +1342,207 @@ function measureHorizDescendants(
             spouseId: f.spouseId,
             marriageYear: f.marriageYear,
             children: [],
-            childrenTotalHeight: 0,
           }))
         : [];
     const spouseCount = families.filter((f) => Boolean(f.spouseId)).length;
-    const unitHeight = PED_H + spouseCount * (PED_H + PED_SPOUSE_GAP);
+    const unitHeight = m.h + spouseCount * (m.h + m.spouseGap);
     return {
       personId,
+      depth,
+      cardW: m.w,
+      cardH: m.h,
+      spouseGap: m.spouseGap,
+      density: m.density,
       families,
       unitHeight,
-      height: unitHeight,
+      childOffsetsY: families.map(() => []),
+      topContour: [-m.h / 2],
+      bottomContour: [unitHeight - m.h / 2],
       hasHiddenDescendants: hasChildren,
+      canCollapseDescendants: false,
     };
   }
 
   const families: HorizDescFamilyBox[] = [];
-  let totalChildrenHeight = 0;
-
   for (const f of spFams) {
     const childBoxes: HorizDescBox[] = [];
     for (const cid of f.children) {
       if (visited.has(cid)) continue;
       const nextVisited = new Set(visited);
       nextVisited.add(cid);
-      childBoxes.push(measureHorizDescendants(data, cid, depth + 1, maxDepth, nextVisited));
+      childBoxes.push(measureHorizDescendants(data, cid, depth + 1, maxDepth, nextVisited, opts));
     }
-    const childrenTotalHeight =
-      childBoxes.length > 0
-        ? childBoxes.reduce((sum, cb) => sum + cb.height, 0) + (childBoxes.length - 1) * PED_ROW_GAP
-        : 0;
     families.push({
       familyId: f.familyId,
       spouseId: f.spouseId,
       marriageYear: f.marriageYear,
       children: childBoxes,
-      childrenTotalHeight,
     });
-    if (childrenTotalHeight > 0) {
-      totalChildrenHeight += (totalChildrenHeight > 0 ? PED_ROW_GAP : 0) + childrenTotalHeight;
-    }
   }
 
   const spouseCount = families.filter((f) => Boolean(f.spouseId)).length;
-  const unitHeight = PED_H + spouseCount * (PED_H + PED_SPOUSE_GAP);
+  const unitHeight = m.h + spouseCount * (m.h + m.spouseGap);
+
+  const flatChildren: { fi: number; ci: number; box: HorizDescBox }[] = [];
+  families.forEach((f, fi) => {
+    f.children.forEach((box, ci) => {
+      flatChildren.push({ fi, ci, box });
+    });
+  });
+
+  const topContour: number[] = [-m.h / 2];
+  const bottomContour: number[] = [unitHeight - m.h / 2];
+  const childOffsetsY: number[][] = families.map((f) => new Array<number>(f.children.length).fill(0));
+
+  if (flatChildren.length > 0) {
+    const rawOffsets: number[] = [];
+    let accTop: number[] = [];
+    let accBot: number[] = [];
+
+    for (let idx = 0; idx < flatChildren.length; idx++) {
+      const { box } = flatChildren[idx];
+      let offset = 0;
+      if (idx > 0) {
+        if (contour) {
+          const shared = Math.min(accBot.length, box.topContour.length);
+          offset = -Infinity;
+          for (let lvl = 0; lvl < shared; lvl++) {
+            const gap = getHorizMetrics(depth + 1 + lvl, scaled).rowGap;
+            offset = Math.max(offset, accBot[lvl] - box.topContour[lvl] + gap);
+          }
+          if (!Number.isFinite(offset)) {
+            offset = accBot[0] - box.topContour[0] + getHorizMetrics(depth + 1, scaled).rowGap;
+          }
+        } else {
+          const gap = getHorizMetrics(depth + 1, scaled).rowGap;
+          const prevMax = Math.max(...accBot);
+          const curMin = Math.min(...box.topContour);
+          offset = prevMax - curMin + gap;
+        }
+      }
+      rawOffsets.push(offset);
+
+      const newLen = Math.max(accTop.length, box.topContour.length);
+      const nextTop: number[] = [];
+      const nextBot: number[] = [];
+      for (let lvl = 0; lvl < newLen; lvl++) {
+        const aT = lvl < accTop.length ? accTop[lvl] : Infinity;
+        const bT = lvl < box.topContour.length ? box.topContour[lvl] + offset : Infinity;
+        const aB = lvl < accBot.length ? accBot[lvl] : -Infinity;
+        const bB = lvl < box.bottomContour.length ? box.bottomContour[lvl] + offset : -Infinity;
+        nextTop.push(Math.min(aT, bT));
+        nextBot.push(Math.max(aB, bB));
+      }
+      accTop = nextTop;
+      accBot = nextBot;
+    }
+
+    const anchorMidY = spouseCount === 1 && families[0]?.spouseId ? m.h / 2 + m.spouseGap / 2 : 0;
+    const spanCenter = (rawOffsets[0] + rawOffsets[rawOffsets.length - 1]) / 2;
+    const shift = anchorMidY - spanCenter;
+
+    flatChildren.forEach(({ fi, ci }, idx) => {
+      childOffsetsY[fi][ci] = rawOffsets[idx] + shift;
+    });
+
+    for (let lvl = 0; lvl < accTop.length; lvl++) {
+      topContour.push(accTop[lvl] + shift);
+      bottomContour.push(accBot[lvl] + shift);
+    }
+  }
 
   return {
     personId,
+    depth,
+    cardW: m.w,
+    cardH: m.h,
+    spouseGap: m.spouseGap,
+    density: m.density,
     families,
     unitHeight,
-    height: Math.max(unitHeight, totalChildrenHeight),
+    childOffsetsY,
+    topContour,
+    bottomContour,
     hasHiddenDescendants: false,
+    canCollapseDescendants: flatChildren.length > 0,
   };
 }
 
 function placeHorizDescendantsLeft(
   box: HorizDescBox,
   gen: number,
-  centerY: number,
+  personCenterY: number,
   nodes: PositionedNode[],
   edges: TreeEdge[],
   marriages: MarriageBadge[],
   keyPrefix: string,
+  scaled: boolean,
   focusPersonId?: string,
-  anchorPersonCenterY?: number,
 ): { personCenterY: number } {
-  const x = -gen * (PED_W + PED_COL_GAP);
-  const personY =
-    anchorPersonCenterY !== undefined
-      ? anchorPersonCenterY - PED_H / 2
-      : centerY - box.unitHeight / 2;
-  const personCenterY = personY + PED_H / 2;
+  const x = getHorizDescColX(gen, scaled);
+  const personY = personCenterY - box.cardH / 2;
 
   nodes.push({
     key: `${keyPrefix}-${box.personId}`,
     personId: box.personId,
     x,
     y: personY,
-    width: PED_W,
-    height: PED_H,
+    width: box.cardW,
+    height: box.cardH,
     generation: gen,
+    density: box.density,
     isFocus: box.personId === focusPersonId && gen === 0,
     hasMoreDescendants: box.hasHiddenDescendants,
+    canCollapseDescendants: box.canCollapseDescendants,
   });
 
-  // Stack spouse(s) directly beneath the person in the same column
   const familyAnchors = new Map<string, { x: number; y: number }>();
-  let curSpouseY = personY + PED_H + PED_SPOUSE_GAP;
+  let curSpouseY = personY + box.cardH + box.spouseGap;
 
   for (let i = 0; i < box.families.length; i++) {
     const fam = box.families[i];
     if (fam.spouseId) {
       const spouseY = curSpouseY;
-      const spouseCenterY = spouseY + PED_H / 2;
+      const spouseCenterY = spouseY + box.cardH / 2;
       nodes.push({
         key: `${keyPrefix}-sp-${i}-${fam.spouseId}`,
         personId: fam.spouseId,
         x,
         y: spouseY,
-        width: PED_W,
-        height: PED_H,
+        width: box.cardW,
+        height: box.cardH,
         generation: gen,
+        density: box.density,
         isSpouse: true,
       });
 
-      const midX = x + PED_W / 2;
+      const midX = x + box.cardW / 2;
       if (i === 0) {
         edges.push({
           key: `h-sp-${keyPrefix}-${i}`,
           kind: 'spouse',
-          d: `M ${midX} ${personY + PED_H} L ${midX} ${spouseY}`,
+          d: `M ${midX} ${personY + box.cardH} L ${midX} ${spouseY}`,
         });
       } else {
-        const bridgeX = x + PED_W + 10;
+        const bridgeX = x + box.cardW + 10;
         edges.push({
           key: `h-sp-${keyPrefix}-${i}`,
           kind: 'spouse',
-          d: `M ${x + PED_W} ${personCenterY} L ${bridgeX} ${personCenterY} L ${bridgeX} ${spouseCenterY} L ${x + PED_W} ${spouseCenterY}`,
+          d: `M ${x + box.cardW} ${personCenterY} L ${bridgeX} ${personCenterY} L ${bridgeX} ${spouseCenterY} L ${x + box.cardW} ${spouseCenterY}`,
         });
       }
 
-      if (fam.marriageYear) {
+      if (fam.marriageYear && box.density !== 'micro') {
         marriages.push({
           key: `h-marr-${keyPrefix}-${i}`,
           familyId: fam.familyId,
-          x: i === 0 ? midX : x + PED_W + 10,
-          y: i === 0 ? personY + PED_H + PED_SPOUSE_GAP / 2 : (personCenterY + spouseCenterY) / 2,
+          x: i === 0 ? midX : x + box.cardW + 10,
+          y: i === 0 ? personY + box.cardH + box.spouseGap / 2 : (personCenterY + spouseCenterY) / 2,
           label: `m. ${fam.marriageYear}`,
         });
       }
 
       if (fam.children.length > 0 && i === 0) {
-        // Left-edge bracket joining both parents before branching to children
         const bracketX = x - 14;
         const unionY = (personCenterY + spouseCenterY) / 2;
         edges.push({
@@ -944,75 +1555,63 @@ function placeHorizDescendantsLeft(
         familyAnchors.set(fam.familyId, { x, y: spouseCenterY });
       }
 
-      curSpouseY += PED_H + PED_SPOUSE_GAP;
+      curSpouseY += box.cardH + box.spouseGap;
     } else {
       familyAnchors.set(fam.familyId, { x, y: personCenterY });
     }
   }
 
-  // Place children to the left (column -(gen + 1))
-  const familiesWithChildren = box.families.filter((f) => f.children.length > 0);
-  if (familiesWithChildren.length > 0) {
-    const totalAllChildrenH =
-      familiesWithChildren.reduce((s, f) => s + f.childrenTotalHeight, 0) +
-      (familiesWithChildren.length - 1) * PED_ROW_GAP;
+  const nextDepth = gen + 1;
+  const nextM = getHorizMetrics(nextDepth, scaled);
+  const childRightX = getHorizDescColX(nextDepth, scaled) + nextM.w;
+  const busX = (x + childRightX) / 2;
 
-    const spouses = box.families.filter((f) => Boolean(f.spouseId));
-    const anchorMidY =
-      spouses.length === 1 && box.families[0]?.spouseId
-        ? personY + PED_H + PED_SPOUSE_GAP / 2
-        : personCenterY;
+  for (let fi = 0; fi < box.families.length; fi++) {
+    const fam = box.families[fi];
+    if (fam.children.length === 0) continue;
+    const anchor = familyAnchors.get(fam.familyId) || { x, y: personCenterY };
+    const childCenters: number[] = [];
 
-    let cursorY = anchorMidY - totalAllChildrenH / 2;
-    const childRightX = x - PED_COL_GAP;
-    const busX = x - PED_COL_GAP / 2;
+    for (let ci = 0; ci < fam.children.length; ci++) {
+      const cbox = fam.children[ci];
+      const cCenterY = personCenterY + box.childOffsetsY[fi][ci];
+      const placed = placeHorizDescendantsLeft(
+        cbox,
+        nextDepth,
+        cCenterY,
+        nodes,
+        edges,
+        marriages,
+        `${keyPrefix}C${fi}_${ci}`,
+        scaled,
+      );
+      childCenters.push(placed.personCenterY);
+    }
 
-    for (let fi = 0; fi < familiesWithChildren.length; fi++) {
-      const fam = familiesWithChildren[fi];
-      const anchor = familyAnchors.get(fam.familyId) || { x, y: personCenterY };
-      const childCenters: number[] = [];
-
-      for (let ci = 0; ci < fam.children.length; ci++) {
-        const cbox = fam.children[ci];
-        const cCenterY = cursorY + cbox.height / 2;
-        const placed = placeHorizDescendantsLeft(
-          cbox,
-          gen + 1,
-          cCenterY,
-          nodes,
-          edges,
-          marriages,
-          `${keyPrefix}C${fi}_${ci}`,
-        );
-        childCenters.push(placed.personCenterY);
-        cursorY += cbox.height + PED_ROW_GAP;
-      }
-
-      if (childCenters.length > 0) {
-        const minY = Math.min(...childCenters);
-        const maxY = Math.max(...childCenters);
+    if (childCenters.length > 0) {
+      const minY = Math.min(...childCenters);
+      const maxY = Math.max(...childCenters);
+      edges.push({
+        key: `h-desc-stem-${keyPrefix}-${fi}`,
+        kind: 'parent-child',
+        d: `M ${anchor.x} ${anchor.y} L ${busX} ${anchor.y}`,
+      });
+      const busTop = Math.min(anchor.y, minY);
+      const busBottom = Math.max(anchor.y, maxY);
+      if (busBottom > busTop) {
         edges.push({
-          key: `h-desc-stem-${keyPrefix}-${fi}`,
+          key: `h-desc-bus-${keyPrefix}-${fi}`,
           kind: 'parent-child',
-          d: `M ${anchor.x} ${anchor.y} L ${busX} ${anchor.y}`,
-        });
-        const busTop = Math.min(anchor.y, minY);
-        const busBottom = Math.max(anchor.y, maxY);
-        if (busBottom > busTop) {
-          edges.push({
-            key: `h-desc-bus-${keyPrefix}-${fi}`,
-            kind: 'parent-child',
-            d: `M ${busX} ${busTop} L ${busX} ${busBottom}`,
-          });
-        }
-        childCenters.forEach((cy, ci) => {
-          edges.push({
-            key: `h-desc-drop-${keyPrefix}-${fi}-${ci}`,
-            kind: 'parent-child',
-            d: `M ${busX} ${cy} L ${childRightX} ${cy}`,
-          });
+          d: `M ${busX} ${busTop} L ${busX} ${busBottom}`,
         });
       }
+      childCenters.forEach((cy, ci) => {
+        edges.push({
+          key: `h-desc-drop-${keyPrefix}-${fi}-${ci}`,
+          kind: 'parent-child',
+          d: `M ${busX} ${cy} L ${childRightX} ${cy}`,
+        });
+      });
     }
   }
 
@@ -1025,16 +1624,18 @@ function layoutHorizontal(
   ancestorDepth: number,
   descendantDepth: number,
   showSiblings = false,
+  opts: TreeLayoutOptions = {},
 ): TreeLayoutResult {
   const nodes: PositionedNode[] = [];
   const placeholders: PlaceholderNode[] = [];
   const edges: TreeEdge[] = [];
   const marriages: MarriageBadge[] = [];
 
-  const clampedAnc = Math.max(0, Math.min(6, ancestorDepth));
+  const scaled = Boolean(opts.generationScaledCards);
+  const clampedAnc = Math.max(0, Math.min(7, ancestorDepth));
   const clampedDesc = Math.max(0, Math.min(7, descendantDepth));
 
-  const descBox = measureHorizDescendants(data, focusId, 0, clampedDesc, new Set([focusId]));
+  const descBox = measureHorizDescendants(data, focusId, 0, clampedDesc, new Set([focusId]), opts);
   const { personCenterY } = placeHorizDescendantsLeft(
     descBox,
     0,
@@ -1043,16 +1644,19 @@ function layoutHorizontal(
     edges,
     marriages,
     'HD',
+    scaled,
     focusId,
-    0,
   );
 
-  const ancBox = measureHorizAncestors(data, focusId, 0, clampedAnc, new Set([focusId]));
+  const ancBox = measureHorizAncestors(data, focusId, 0, clampedAnc, new Set([focusId]), opts);
   if (ancBox) {
-    placeHorizAncestorsRight(ancBox, 0, personCenterY, nodes, placeholders, edges, true, 'HA');
+    placeHorizAncestorsRight(ancBox, 0, personCenterY, nodes, placeholders, edges, true, 'HA', scaled);
     const focusNode = nodes.find((n) => n.isFocus);
     if (focusNode) {
       focusNode.hasMoreAncestors = ancBox.hasHiddenParents;
+      focusNode.canCollapseAncestors = ancBox.canCollapseAncestors;
+      focusNode.missingFather = ancBox.missingFather;
+      focusNode.missingMother = ancBox.missingMother;
     }
   }
 
@@ -1075,7 +1679,6 @@ function layoutHorizontal(
       ...nodes.filter((n) => n.generation === 0).map((n) => n.y + n.height),
     );
 
-    // Full siblings stacked above focus in column 0, joining the shared parent stem
     if (full.length > 0) {
       const focusTopY = col0Top;
       const fullBusX = PED_W + 12;
@@ -1095,6 +1698,7 @@ function layoutHorizontal(
           width: PED_W,
           height: PED_H,
           generation: 0,
+          density: 'full',
           isSibling: true,
           hasMoreDescendants: hasDesc,
         });
@@ -1119,7 +1723,6 @@ function layoutHorizontal(
       });
     }
 
-    // Paternal half-siblings connect ONLY to father's left edge (above the couple fork)
     if (paternalHalf.length > 0 && fatherNode) {
       const totalH = paternalHalf.length * PED_H + (paternalHalf.length - 1) * PED_ROW_GAP;
       const fatherCenterY = fatherNode.y + fatherNode.height / 2;
@@ -1143,6 +1746,7 @@ function layoutHorizontal(
           width: PED_W,
           height: PED_H,
           generation: 0,
+          density: 'full',
           isSibling: true,
           isHalfSibling: true,
           hasMoreDescendants: hasDesc,
@@ -1170,7 +1774,6 @@ function layoutHorizontal(
       });
     }
 
-    // Maternal half-siblings connect ONLY to mother's left edge (below the couple fork)
     if (maternalHalf.length > 0 && motherNode) {
       const totalH = maternalHalf.length * PED_H + (maternalHalf.length - 1) * PED_ROW_GAP;
       const motherCenterY = motherNode.y + motherNode.height / 2;
@@ -1194,6 +1797,7 @@ function layoutHorizontal(
           width: PED_W,
           height: PED_H,
           generation: 0,
+          density: 'full',
           isSibling: true,
           isHalfSibling: true,
           hasMoreDescendants: hasDesc,
@@ -1238,6 +1842,7 @@ export function computeTreeLayout(
   ancestorDepth: number,
   descendantDepth: number,
   showSiblings = false,
+  options: TreeLayoutOptions = {},
 ): TreeLayoutResult {
   if (!focusId || !data.people[focusId]) {
     return {
@@ -1251,7 +1856,7 @@ export function computeTreeLayout(
   }
 
   if (mode === 'horizontal') {
-    return layoutHorizontal(data, focusId, ancestorDepth, descendantDepth, showSiblings);
+    return layoutHorizontal(data, focusId, ancestorDepth, descendantDepth, showSiblings, options);
   }
 
   const nodes: PositionedNode[] = [];
@@ -1259,30 +1864,32 @@ export function computeTreeLayout(
   const edges: TreeEdge[] = [];
   const marriages: MarriageBadge[] = [];
 
-  // Vertical view: Descendants from focus downward + Ancestors from focus upward
-  const clampedAnc = Math.max(0, Math.min(6, ancestorDepth));
+  const scaled = Boolean(options.generationScaledCards);
+  const clampedAnc = Math.max(0, Math.min(7, ancestorDepth));
   const clampedDesc = Math.max(0, Math.min(7, descendantDepth));
-  const descBox = measureDescendants(data, focusId, 0, clampedDesc, new Set([focusId]));
+
+  const descBox = measureDescendants(data, focusId, 0, clampedDesc, new Set([focusId]), options);
   const { personCenterX } = placeDescendants(
     descBox,
-    0,
     0,
     0,
     nodes,
     edges,
     marriages,
     'H',
+    scaled,
     focusId,
-    0,
   );
 
-  const ancBox = measureAncestors(data, focusId, 0, clampedAnc, new Set([focusId]));
-  placeAncestorsAbove(ancBox, personCenterX, 0, 0, nodes, edges, marriages, true, 'A');
+  const ancBox = measureAncestors(data, focusId, 0, clampedAnc, new Set([focusId]), options);
+  placeAncestorsAbove(ancBox, personCenterX, 0, nodes, edges, marriages, true, 'A', scaled);
 
-  // Mark focus node if it has hidden ancestors
   const focusNode = nodes.find((n) => n.isFocus);
   if (focusNode) {
     focusNode.hasMoreAncestors = ancBox.hasHiddenParents;
+    focusNode.canCollapseAncestors = ancBox.canCollapseAncestors;
+    focusNode.missingFather = ancBox.missingFather;
+    focusNode.missingMother = ancBox.missingMother;
   }
 
   if (showSiblings) {
@@ -1307,7 +1914,6 @@ export function computeTreeLayout(
     const elbowY = -V_GAP / 2;
     const halfElbowY = -V_GAP / 2 - 9;
 
-    // Full siblings placed left of focus, sharing the couple's parent-child bus
     if (full.length > 0) {
       const minSibCenterX = personX - full.length * (CARD_W + H_GAP) + CARD_W / 2;
 
@@ -1325,6 +1931,7 @@ export function computeTreeLayout(
           width: CARD_W,
           height: CARD_H,
           generation: 0,
+          density: 'full',
           isSibling: true,
           hasMoreDescendants: hasDesc,
         });
@@ -1351,7 +1958,6 @@ export function computeTreeLayout(
       }
     }
 
-    // Paternal half-siblings connect ONLY to father's bottom center
     if (paternalHalf.length > 0 && fatherNode) {
       const totalW = paternalHalf.length * CARD_W + (paternalHalf.length - 1) * H_GAP;
       const fatherCenterX = fatherNode.x + fatherNode.width / 2;
@@ -1374,6 +1980,7 @@ export function computeTreeLayout(
           width: CARD_W,
           height: CARD_H,
           generation: 0,
+          density: 'full',
           isSibling: true,
           isHalfSibling: true,
           hasMoreDescendants: hasDesc,
@@ -1401,7 +2008,6 @@ export function computeTreeLayout(
       }
     }
 
-    // Maternal half-siblings connect ONLY to mother's bottom center
     if (maternalHalf.length > 0 && motherNode) {
       const totalW = maternalHalf.length * CARD_W + (maternalHalf.length - 1) * H_GAP;
       const motherCenterX = motherNode.x + motherNode.width / 2;
@@ -1424,6 +2030,7 @@ export function computeTreeLayout(
           width: CARD_W,
           height: CARD_H,
           generation: 0,
+          density: 'full',
           isSibling: true,
           isHalfSibling: true,
           hasMoreDescendants: hasDesc,

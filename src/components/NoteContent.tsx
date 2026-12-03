@@ -4,8 +4,11 @@ import { BookOpen, Calendar, ExternalLink, FileText, Film, Globe, List, MapPin }
 import type { FamilyTreeData, MediaItem, Person } from '../types/familyTree.ts';
 import { formatLifespan, formatShortPlace, isVideoMedia } from '../lib/dates.ts';
 import {
+  applySectionNumberToTokens,
   collectSectionPersonIdsByHeadingIdx,
+  formatNumberedSectionLabel,
   getNoteBody,
+  organizeLeadIntroIntoSections,
   parseNoteBlocks,
   sanitizeBlocksForPrint,
   type InlineToken,
@@ -65,7 +68,8 @@ interface NoteContentProps {
   lineRootPersonId?: string;
   printable?: boolean;
   letterPagination?: LetterPaginationConfig;
-  bottomSlot?: React.ReactNode;
+  numberSections?: boolean;
+  bottomSlot?: React.ReactNode | ((sectionNumber?: number) => React.ReactNode);
   bottomLabel?: string;
   storiesAppendix?: HistoryStoriesAppendix;
   loadedStories?: LoadedStoriesState;
@@ -552,6 +556,7 @@ export const NoteContent: React.FC<NoteContentProps> = ({
   lineRootPersonId,
   printable = false,
   letterPagination,
+  numberSections = false,
   bottomSlot,
   bottomLabel,
   storiesAppendix,
@@ -618,18 +623,48 @@ export const NoteContent: React.FC<NoteContentProps> = ({
 
   const blocks = useMemo(() => {
     const parsed = parseNoteBlocks(text);
-    return printable ? sanitizeBlocksForPrint(parsed, resolvedMedia) : parsed;
-  }, [text, printable, resolvedMedia]);
+    const cleaned = printable ? sanitizeBlocksForPrint(parsed, resolvedMedia) : parsed;
+    return numberSections ? organizeLeadIntroIntoSections(cleaned) : cleaned;
+  }, [text, printable, resolvedMedia, numberSections]);
+  const sectionNumberByBlockIdx = useMemo(() => {
+    const map = new Map<number, number>();
+    if (!numberSections) return map;
+    let nextNum = 1;
+    blocks.forEach((block, idx) => {
+      if (block.kind === 'heading' && block.level === 2) {
+        map.set(idx, nextNum++);
+      }
+    });
+    return map;
+  }, [blocks, numberSections]);
+
+  const bottomSectionNumber =
+    numberSections && bottomSlot && bottomLabel ? sectionNumberByBlockIdx.size + 1 : undefined;
+
+  const resolvedBottomSlot = useMemo(
+    () => (typeof bottomSlot === 'function' ? bottomSlot(bottomSectionNumber) : bottomSlot),
+    [bottomSlot, bottomSectionNumber],
+  );
+
+  const resolvedBottomLabel =
+    bottomLabel && bottomSectionNumber !== undefined
+      ? formatNumberedSectionLabel(bottomLabel, bottomSectionNumber)
+      : bottomLabel;
+
   const tocItems = useMemo(() => {
     if (!showToc) return [];
     return blocks
-      .map((block, idx) =>
-        block.kind === 'heading' && block.level === 2
-          ? { blockIdx: idx, label: tokensToPlainText(block.tokens) }
-          : null,
-      )
+      .map((block, idx) => {
+        if (block.kind !== 'heading' || block.level !== 2) return null;
+        const rawLabel = tokensToPlainText(block.tokens);
+        const num = sectionNumberByBlockIdx.get(idx);
+        return {
+          blockIdx: idx,
+          label: num !== undefined ? formatNumberedSectionLabel(rawLabel, num) : rawLabel,
+        };
+      })
       .filter((x): x is { blockIdx: number; label: string } => x !== null);
-  }, [blocks, showToc]);
+  }, [blocks, showToc, sectionNumberByBlockIdx]);
 
   const appendixTocEntries = useMemo(
     () => (storiesAppendix ? getStoriesAppendixTocEntries(storiesAppendix) : []),
@@ -638,7 +673,9 @@ export const NoteContent: React.FC<NoteContentProps> = ({
 
   const hasVisibleToc =
     showToc &&
-    tocItems.length + (bottomSlot && bottomLabel ? 1 : 0) + (appendixTocEntries.length > 0 ? 1 : 0) >=
+    tocItems.length +
+      (resolvedBottomSlot && resolvedBottomLabel ? 1 : 0) +
+      (appendixTocEntries.length > 0 ? 1 : 0) >=
       2;
 
   const lineIndex = useMemo<GrandparentalLineIndex | null>(() => {
@@ -783,8 +820,8 @@ export const NoteContent: React.FC<NoteContentProps> = ({
             label: item.label,
           }),
         );
-        if (bottomSlot && bottomLabel) {
-          entries.push({ key: 'bottom', label: bottomLabel });
+        if (resolvedBottomSlot && resolvedBottomLabel) {
+          entries.push({ key: 'bottom', label: resolvedBottomLabel });
         }
         for (const aEntry of appendixTocEntries) {
           entries.push(aEntry);
@@ -793,7 +830,8 @@ export const NoteContent: React.FC<NoteContentProps> = ({
           kind: 'toc',
           id: 'table-of-contents',
           entries,
-          gapBefore: 10,
+          pageBreakAfter: true,
+          gapBefore: 12,
         });
       }
     };
@@ -845,6 +883,11 @@ export const NoteContent: React.FC<NoteContentProps> = ({
           const totalLines = lineIndex?.lines.length ?? 0;
           const showHeadingChips =
             headingLines.length > 0 && !(totalLines >= 2 && headingLines.length >= totalLines);
+          const sectionNum = block.level === 2 ? sectionNumberByBlockIdx.get(idx) : undefined;
+          const headingTokens =
+            sectionNum !== undefined
+              ? applySectionNumberToTokens(block.tokens, sectionNum)
+              : block.tokens;
           units.push({
             kind: 'node',
             id: `heading-${idx}`,
@@ -855,7 +898,7 @@ export const NoteContent: React.FC<NoteContentProps> = ({
               <div
                 className={`${sizeClass} ${showHeadingChips ? 'flex flex-wrap items-center gap-x-2 gap-y-1' : ''}`}
               >
-                <span>{renderTokens(block.tokens, printTokenOpts)}</span>
+                <span>{renderTokens(headingTokens, printTokenOpts)}</span>
                 {showHeadingChips && (
                   <span className="inline-flex flex-wrap items-center gap-1 font-sans font-normal tracking-normal">
                     <GrandparentLineChips
@@ -957,13 +1000,13 @@ export const NoteContent: React.FC<NoteContentProps> = ({
       }
     });
 
-    if (bottomSlot) {
+    if (resolvedBottomSlot) {
       units.push({
         kind: 'node',
         id: 'bottom-slot',
-        tocKey: bottomLabel ? 'bottom' : undefined,
+        tocKey: resolvedBottomLabel ? 'bottom' : undefined,
         gapBefore: 12,
-        node: bottomSlot,
+        node: resolvedBottomSlot,
       });
     }
 
@@ -983,9 +1026,10 @@ export const NoteContent: React.FC<NoteContentProps> = ({
     lineIndex,
     hasVisibleToc,
     tocItems,
+    sectionNumberByBlockIdx,
     appendixTocEntries,
-    bottomSlot,
-    bottomLabel,
+    resolvedBottomSlot,
+    resolvedBottomLabel,
     storiesAppendix,
     loadedStories,
     documentPlatesAfterBlockIdx,
@@ -1039,9 +1083,9 @@ export const NoteContent: React.FC<NoteContentProps> = ({
                 <span>{item.label}</span>
               </li>
             ))}
-            {bottomSlot && bottomLabel && (
+            {resolvedBottomSlot && resolvedBottomLabel && (
               <li className="break-inside-avoid">
-                <span>{bottomLabel}</span>
+                <span>{resolvedBottomLabel}</span>
               </li>
             )}
             {appendixTocEntries.map((entry) => (
@@ -1080,7 +1124,7 @@ export const NoteContent: React.FC<NoteContentProps> = ({
                 </button>
               </li>
             ))}
-            {bottomSlot && bottomLabel && (
+            {resolvedBottomSlot && resolvedBottomLabel && (
               <li>
                 <button
                   type="button"
@@ -1092,7 +1136,7 @@ export const NoteContent: React.FC<NoteContentProps> = ({
                   }}
                   className="cursor-pointer text-left text-xs font-medium text-[#2C5B46] underline decoration-[#2C5B46]/35 underline-offset-2 transition hover:text-[#1D4030] hover:decoration-[#2C5B46]"
                 >
-                  {bottomLabel}
+                  {resolvedBottomLabel}
                 </button>
               </li>
             )}
@@ -1121,9 +1165,9 @@ export const NoteContent: React.FC<NoteContentProps> = ({
       )
     ) : null;
 
-  const bottomNode = bottomSlot ? (
+  const bottomNode = resolvedBottomSlot ? (
     <div ref={bottomSlotRef} className="scroll-mt-3 pt-4">
-      {bottomSlot}
+      {resolvedBottomSlot}
     </div>
   ) : null;
 
@@ -1186,6 +1230,11 @@ export const NoteContent: React.FC<NoteContentProps> = ({
               const totalLines = lineIndex?.lines.length ?? 0;
               const showHeadingChips =
                 headingLines.length > 0 && !(totalLines >= 2 && headingLines.length >= totalLines);
+              const sectionNum = block.level === 2 ? sectionNumberByBlockIdx.get(idx) : undefined;
+              const headingTokens =
+                sectionNum !== undefined
+                  ? applySectionNumberToTokens(block.tokens, sectionNum)
+                  : block.tokens;
               return (
                 <React.Fragment key={idx}>
                   <div
@@ -1194,7 +1243,7 @@ export const NoteContent: React.FC<NoteContentProps> = ({
                     }}
                     className={`${sizeClass} ${showHeadingChips ? 'flex flex-wrap items-center gap-x-2 gap-y-1' : ''}`}
                   >
-                    <span>{renderTokens(block.tokens, baseTokenOpts)}</span>
+                    <span>{renderTokens(headingTokens, baseTokenOpts)}</span>
                     {showHeadingChips && (
                       <span className="inline-flex flex-wrap items-center gap-1 font-sans font-normal tracking-normal">
                         <GrandparentLineChips

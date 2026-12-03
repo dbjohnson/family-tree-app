@@ -29,6 +29,7 @@ interface MigrationViewProps {
   rootPersonId?: string;
   selectedPersonId: string | null;
   embedded?: boolean;
+  sectionNumber?: number;
   onSelectPerson: (personId: string) => void;
   onFocusInTree: (personId: string) => void;
 }
@@ -120,6 +121,7 @@ export const MigrationView: React.FC<MigrationViewProps> = ({
   rootPersonId,
   selectedPersonId,
   embedded = false,
+  sectionNumber,
   onSelectPerson,
   onFocusInTree,
 }) => {
@@ -333,7 +335,7 @@ export const MigrationView: React.FC<MigrationViewProps> = ({
           <div>
             {embedded ? (
               <h2 className="font-display text-xl font-bold leading-snug tracking-tight text-[#1E2420] sm:text-[22px]">
-                Interactive migration map
+                {sectionNumber !== undefined ? `${sectionNumber}. ` : ''}Interactive migration map
               </h2>
             ) : (
               <h1 className="font-display text-3xl font-bold text-[#1E2420]">
@@ -986,7 +988,8 @@ const PRINT_LINE_COLORS: Record<MigrationLineKey, string> = {
 export const StaticMigrationMap: React.FC<{
   data: FamilyTreeData;
   rootPersonId?: string;
-}> = ({ data, rootPersonId }) => {
+  sectionNumber?: number;
+}> = ({ data, rootPersonId, sectionNumber }) => {
   const rootId = rootPersonId || data.meta.rootPersonId;
   const rawUid = useId();
   const uid = `mig-print-${rawUid.replace(/[^a-zA-Z0-9_-]/g, '')}`;
@@ -1016,19 +1019,15 @@ export const StaticMigrationMap: React.FC<{
   const hasCombined = dataset.hubs.some((h) => h.spec.id !== defaultHubId && h.lineSlots.length !== 1);
 
   return (
-    <section className="history-print-map mt-5 pt-2">
-      <div className="history-print-heading mb-2 font-display text-xl font-bold leading-snug tracking-tight text-[#1E2420]">
-        Ancestral migration map
+    <figure className="history-print-map mt-5 overflow-hidden rounded-xl border border-[#CFC6B6] bg-[#FAF6EE]">
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-[var(--plate-header-bg)] px-4 py-2">
+        <span className="text-[10.5px] font-bold tracking-[0.14em] text-[var(--plate-header-accent)] uppercase">
+          {sectionNumber !== undefined ? `${sectionNumber}. ` : ''}ANCESTRAL MIGRATION ROUTES · {dataset.minYear} TO {dataset.maxYear}
+        </span>
+        <span className="text-[10px] text-[#D5D0C5]">
+          {dataset.hubs.length} hubs · {dataset.routes.length} documented routes
+        </span>
       </div>
-      <figure className="overflow-hidden rounded-xl border border-[#CFC6B6] bg-[#FAF6EE]">
-        <div className="flex flex-wrap items-center justify-between gap-2 bg-[var(--plate-header-bg)] px-4 py-2">
-          <span className="text-[10.5px] font-bold tracking-[0.14em] text-[var(--plate-header-accent)] uppercase">
-            ANCESTRAL MIGRATION ROUTES · {dataset.minYear} TO {dataset.maxYear}
-          </span>
-          <span className="text-[10px] text-[#D5D0C5]">
-            {dataset.hubs.length} hubs · {dataset.routes.length} documented routes
-          </span>
-        </div>
 
         <svg
           viewBox="0 0 700 410"
@@ -1195,7 +1194,6 @@ export const StaticMigrationMap: React.FC<{
             )}
           </figcaption>
         )}
-      </figure>
-    </section>
+    </figure>
   );
 };

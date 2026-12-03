@@ -14,6 +14,8 @@ export interface PaginatableItem {
   gapBefore?: number;
   /** Keep this item (e.g. a heading) together with the next item on the same page */
   keepWithNext?: boolean;
+  /** Force a page break immediately after placing this item */
+  pageBreakAfter?: boolean;
   /** Omit horizontal dividers at the very top or very bottom of a page */
   isDivider?: boolean;
   /** Table of contents target key whose 1-based page number should be recorded */
@@ -157,6 +159,10 @@ export function paginateFlowItems(
       tocKey: item.tocKey,
     });
     usedHeight += cost;
+
+    if (item.pageBreakAfter) {
+      flushCurrentPage();
+    }
   }
 
   flushCurrentPage();
