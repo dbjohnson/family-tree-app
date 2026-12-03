@@ -738,3 +738,55 @@ export function organizeLeadIntroIntoSections(blocks: NoteBlock[]): NoteBlock[] 
   };
   return [...prefix, introHeading, ...leadBody, ...blocks.slice(firstH2Idx)];
 }
+
+export interface ExtractedCoverIntro {
+  titleBlock?: Extract<NoteBlock, { kind: 'heading' }>;
+  introParagraph?: Extract<NoteBlock, { kind: 'paragraph' }>;
+  remainingBlocks: NoteBlock[];
+}
+
+/**
+ * Extract the document title (first H1) and opening summary paragraph (first paragraph
+ * before the first H2 section) for a dedicated cover page in paginated print view.
+ * Returns the remaining blocks with any stray leading horizontal rules removed.
+ */
+export function extractCoverIntro(blocks: NoteBlock[]): ExtractedCoverIntro {
+  if (blocks.length === 0) return { remainingBlocks: blocks };
+
+  const firstH2Idx = blocks.findIndex((b) => b.kind === 'heading' && b.level === 2);
+  const firstH1Idx = blocks.findIndex((b) => b.kind === 'heading' && b.level === 1);
+  const hasLeadH1 = firstH1Idx !== -1 && (firstH2Idx === -1 || firstH1Idx < firstH2Idx);
+
+  const searchStart = hasLeadH1 ? firstH1Idx + 1 : 0;
+  const searchEnd = firstH2Idx !== -1 ? firstH2Idx : blocks.length;
+
+  let introIdx = -1;
+  for (let i = searchStart; i < searchEnd; i++) {
+    if (blocks[i].kind === 'paragraph') {
+      introIdx = i;
+      break;
+    }
+  }
+
+  const titleBlock =
+    hasLeadH1 && blocks[firstH1Idx].kind === 'heading'
+      ? (blocks[firstH1Idx] as Extract<NoteBlock, { kind: 'heading' }>)
+      : undefined;
+  const introParagraph =
+    introIdx !== -1 && blocks[introIdx].kind === 'paragraph'
+      ? (blocks[introIdx] as Extract<NoteBlock, { kind: 'paragraph' }>)
+      : undefined;
+
+  const remainingBlocks: NoteBlock[] = [];
+  for (let i = 0; i < blocks.length; i++) {
+    if (hasLeadH1 && i === firstH1Idx) continue;
+    if (i === introIdx) continue;
+    remainingBlocks.push(blocks[i]);
+  }
+
+  while (remainingBlocks.length > 0 && remainingBlocks[0].kind === 'hr') {
+    remainingBlocks.shift();
+  }
+
+  return { titleBlock, introParagraph, remainingBlocks };
+}

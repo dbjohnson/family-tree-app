@@ -3,8 +3,65 @@ export const LETTER_HEIGHT_IN = 11;
 export const LETTER_MARGIN_TOP_IN = 0.6;
 export const LETTER_MARGIN_BOTTOM_IN = 0.55;
 export const LETTER_MARGIN_X_IN = 0.65;
+export const BOOK_BLEED_IN = 0.125;
+export const LETTER_BOOK_INNER_MARGIN_IN = 0.75;
+export const LETTER_BOOK_OUTER_MARGIN_IN = 0.55;
 export const LETTER_CONTENT_WIDTH_IN = LETTER_WIDTH_IN - LETTER_MARGIN_X_IN * 2;
 export const CSS_PX_PER_IN = 96;
+
+export interface LetterSheetOptions {
+  includeBleed?: boolean;
+  mirrorFacingPages?: boolean;
+}
+
+export interface LetterSheetMetrics {
+  pageWidthIn: number;
+  pageHeightIn: number;
+  printHeightIn: number;
+  bleedIn: number;
+  padTopIn: number;
+  padRightIn: number;
+  padBottomIn: number;
+  padLeftIn: number;
+  isRecto: boolean;
+}
+
+/**
+ * Compute exact physical sheet dimensions and margins for 8.5 x 11 Letter pages,
+ * supporting optional 0.125 in print bleed (8.75 x 11.25 in) and mirrored facing-page
+ * binding gutters (0.75 in inner, 0.55 in outer) without altering the 7.20 in content width.
+ */
+export function getLetterSheetMetrics(
+  pageNum: number,
+  options?: LetterSheetOptions,
+): LetterSheetMetrics {
+  const bleedIn = options?.includeBleed ? BOOK_BLEED_IN : 0;
+  const isRecto = pageNum % 2 === 1;
+  const marginLeftIn = options?.mirrorFacingPages
+    ? isRecto
+      ? LETTER_BOOK_INNER_MARGIN_IN
+      : LETTER_BOOK_OUTER_MARGIN_IN
+    : LETTER_MARGIN_X_IN;
+  const marginRightIn = options?.mirrorFacingPages
+    ? isRecto
+      ? LETTER_BOOK_OUTER_MARGIN_IN
+      : LETTER_BOOK_INNER_MARGIN_IN
+    : LETTER_MARGIN_X_IN;
+  const pageWidthIn = Number((LETTER_WIDTH_IN + bleedIn * 2).toFixed(4));
+  const pageHeightIn = Number((LETTER_HEIGHT_IN + bleedIn * 2).toFixed(4));
+
+  return {
+    pageWidthIn,
+    pageHeightIn,
+    printHeightIn: Number((pageHeightIn - 0.02).toFixed(4)),
+    bleedIn,
+    padTopIn: Number((LETTER_MARGIN_TOP_IN + bleedIn).toFixed(4)),
+    padRightIn: Number((marginRightIn + bleedIn).toFixed(4)),
+    padBottomIn: Number((LETTER_MARGIN_BOTTOM_IN + bleedIn).toFixed(4)),
+    padLeftIn: Number((marginLeftIn + bleedIn).toFixed(4)),
+    isRecto,
+  };
+}
 
 export interface PaginatableItem {
   id: string;

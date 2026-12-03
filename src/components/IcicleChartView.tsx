@@ -22,7 +22,6 @@ interface IcicleChartViewProps {
   selectedPersonId: string | null;
   ancestorDepth: number;
   descendantDepth: number;
-  showSiblings: boolean;
   onSelectPerson: (personId: string) => void;
   onFocusPerson: (personId: string) => void;
 }
@@ -214,7 +213,6 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
   selectedPersonId,
   ancestorDepth,
   descendantDepth,
-  showSiblings,
   onSelectPerson,
   onFocusPerson,
 }) => {
@@ -342,17 +340,15 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
     }
     const fullList: Person[] = [];
     const halfList: Person[] = [];
-    if (showSiblings) {
-      const grouped = getGroupedSiblings(data, focusPersonId, spouseIds);
-      for (const sid of grouped.full) {
-        if (data.people[sid]) fullList.push(data.people[sid]);
-      }
-      for (const sid of [...grouped.paternalHalf, ...grouped.maternalHalf]) {
-        if (data.people[sid]) halfList.push(data.people[sid]);
-      }
+    const grouped = getGroupedSiblings(data, focusPersonId, spouseIds);
+    for (const sid of grouped.full) {
+      if (data.people[sid]) fullList.push(data.people[sid]);
+    }
+    for (const sid of [...grouped.paternalHalf, ...grouped.maternalHalf]) {
+      if (data.people[sid]) halfList.push(data.people[sid]);
     }
     return { spouses: spList, fullSiblings: fullList, halfSiblings: halfList };
-  }, [data, focusPerson, focusPersonId, showSiblings]);
+  }, [data, focusPerson, focusPersonId]);
 
   const portraitMap = useMemo(() => {
     const map = new Map<string, PrimaryPortrait>();

@@ -932,11 +932,11 @@ export function App() {
         <nav className="flex h-8 items-center gap-0.5 justify-self-center rounded-lg border border-[#E5DDD0] bg-[#F3EEE4] p-0.5">
           {(
             [
-              { id: 'tree', label: 'Tree', icon: Network },
-              { id: 'people', label: 'People', icon: Users },
-              { id: 'data', label: 'Data', icon: Database },
+              { id: 'tree', label: 'Tree', icon: Network, iconClassName: '-rotate-90' },
+              { id: 'people', label: 'People', icon: Users, iconClassName: '' },
+              { id: 'data', label: 'Data', icon: Database, iconClassName: '' },
             ] as const
-          ).map(({ id, label, icon: Icon }) => {
+          ).map(({ id, label, icon: Icon, iconClassName }) => {
             const active = section === id;
             return (
               <button
@@ -949,7 +949,7 @@ export function App() {
                     : 'text-[#5C655F] hover:text-[#1E2420]'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <Icon className={`h-3.5 w-3.5 shrink-0 ${iconClassName}`} />
                 <span className="hidden md:inline">{label}</span>
               </button>
             );
@@ -1116,81 +1116,82 @@ export function App() {
             />
           )}
         </main>
-
-        {/* Right Person Inspector & Editor Drawer */}
-        {selectedPersonId && data.people[selectedPersonId] && (
-          <PersonDrawer
-            data={data}
-            personId={selectedPersonId}
-            readOnly={readOnly}
-            activeTab={drawerTab}
-            onChangeTab={setDrawerTab}
-            onClose={() => setSelectedPersonId(null)}
-            onSelectPerson={(id) => setSelectedPersonId(id)}
-            onFocusPerson={handleFocusInTree}
-            onSetRootPerson={(id) => {
-              const next: FamilyTreeData = {
-                ...data,
-                meta: { ...data.meta, rootPersonId: id },
-              };
-              if (readOnly) {
-                setData(next);
-              } else {
-                commitChange(next);
-              }
-              if (typeof window !== 'undefined') {
-                const nextUrl = buildUiStateUrl(
-                  next,
-                  {
-                    section,
-                    rootPersonId: id,
-                    focusPersonId,
-                    selectedPersonId,
-                    drawerTab,
-                    viewMode,
-                    ancestorDepth,
-                    descendantDepth,
-                    showSiblings,
-                    viewport: viewportState,
-                  },
-                  window.location.href,
-                  { defaultRootPersonId: defaultRootPersonIdRef.current, alwaysIncludeRoot: true },
-                );
-                window.history.pushState({ root: id }, '', nextUrl);
-              }
-            }}
-            onUpdatePerson={(id, updater) => commitChange(updatePerson(data, id, updater))}
-            onDeletePerson={(id) => {
-              const next = deletePerson(data, id);
-              commitChange(next);
-              setSelectedPersonId(null);
-              if (focusPersonId === id) {
-                navigateFocus(next.meta.rootPersonId);
-              }
-            }}
-            onUpdateMarriage={(familyId, date, place) =>
-              commitChange(updateFamilyMarriage(data, familyId, date, place))
-            }
-            onUnlinkChild={(familyId, childId) =>
-              commitChange(unlinkChildFromFamily(data, familyId, childId))
-            }
-            onOpenAddRelative={(anchorPersonId, kind, preferredFamilyId) =>
-              setAddRelativeState({ anchorPersonId, kind, preferredFamilyId })
-            }
-            onOpenMedia={(item, contextNote, gallery) =>
-              setLightboxState({ item, contextNote, gallery })
-            }
-            onUploadMediaForPerson={(pid, files, onProgress) =>
-              handleUploadMedia(files, pid, onProgress)
-            }
-            onUpdateMediaCrop={
-              readOnly
-                ? undefined
-                : (pid, mediaId, crop) => commitChange(updatePersonMediaCrop(data, pid, mediaId, crop))
-            }
-          />
-        )}
       </div>
+
+      {/* Person Profile & Editor Modal */}
+      {selectedPersonId && data.people[selectedPersonId] && (
+        <PersonDrawer
+          data={data}
+          personId={selectedPersonId}
+          readOnly={readOnly}
+          hasOverlayOpen={Boolean(addRelativeState || searchOpen || lightboxState)}
+          activeTab={drawerTab}
+          onChangeTab={setDrawerTab}
+          onClose={() => setSelectedPersonId(null)}
+          onSelectPerson={(id) => setSelectedPersonId(id)}
+          onFocusPerson={handleFocusInTree}
+          onSetRootPerson={(id) => {
+            const next: FamilyTreeData = {
+              ...data,
+              meta: { ...data.meta, rootPersonId: id },
+            };
+            if (readOnly) {
+              setData(next);
+            } else {
+              commitChange(next);
+            }
+            if (typeof window !== 'undefined') {
+              const nextUrl = buildUiStateUrl(
+                next,
+                {
+                  section,
+                  rootPersonId: id,
+                  focusPersonId,
+                  selectedPersonId,
+                  drawerTab,
+                  viewMode,
+                  ancestorDepth,
+                  descendantDepth,
+                  showSiblings,
+                  viewport: viewportState,
+                },
+                window.location.href,
+                { defaultRootPersonId: defaultRootPersonIdRef.current, alwaysIncludeRoot: true },
+              );
+              window.history.pushState({ root: id }, '', nextUrl);
+            }
+          }}
+          onUpdatePerson={(id, updater) => commitChange(updatePerson(data, id, updater))}
+          onDeletePerson={(id) => {
+            const next = deletePerson(data, id);
+            commitChange(next);
+            setSelectedPersonId(null);
+            if (focusPersonId === id) {
+              navigateFocus(next.meta.rootPersonId);
+            }
+          }}
+          onUpdateMarriage={(familyId, date, place) =>
+            commitChange(updateFamilyMarriage(data, familyId, date, place))
+          }
+          onUnlinkChild={(familyId, childId) =>
+            commitChange(unlinkChildFromFamily(data, familyId, childId))
+          }
+          onOpenAddRelative={(anchorPersonId, kind, preferredFamilyId) =>
+            setAddRelativeState({ anchorPersonId, kind, preferredFamilyId })
+          }
+          onOpenMedia={(item, contextNote, gallery) =>
+            setLightboxState({ item, contextNote, gallery })
+          }
+          onUploadMediaForPerson={(pid, files, onProgress) =>
+            handleUploadMedia(files, pid, onProgress)
+          }
+          onUpdateMediaCrop={
+            readOnly
+              ? undefined
+              : (pid, mediaId, crop) => commitChange(updatePersonMediaCrop(data, pid, mediaId, crop))
+          }
+        />
+      )}
 
       {/* Add Relative / New Person Modal */}
       {addRelativeState && (

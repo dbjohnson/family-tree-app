@@ -42,6 +42,7 @@ import {
   buildMigrationData,
   getMigrationDefaultHubId,
   getMigrationEraPresets,
+  resolveMapLabelPositions,
   resolveRawPlace,
   US_STATES_GEO,
 } from '../src/lib/migration.ts';
@@ -55,6 +56,7 @@ import { cleanupTreeData, normalizePlace } from '../src/lib/normalize.ts';
 import {
   applySectionNumberToTokens,
   collectSectionPersonIdsByHeadingIdx,
+  extractCoverIntro,
   formatNumberedSectionLabel,
   organizeLeadIntroIntoSections,
   parseNoteBlocks,
@@ -62,7 +64,12 @@ import {
   type InlineToken,
 } from '../src/lib/noteFormat.ts';
 import { resolvePersonFromParam } from '../src/lib/personLinks.ts';
-import { paginateFlowItems, type PaginatableItem } from '../src/lib/printPagination.ts';
+import {
+  getLetterSheetMetrics,
+  paginateFlowItems,
+  type PaginatableItem,
+} from '../src/lib/printPagination.ts';
+import { cleanExtractedDocumentText } from '../scripts/extract-docs.ts';
 import {
   buildGrandparentalLineIndex,
   describeRelationship,
@@ -70,6 +77,7 @@ import {
 import { deriveFolderSecret } from '../src/lib/staticSite.ts';
 import { buildSeedBaseline, computeSeedEdits } from '../src/lib/seedDiff.ts';
 import {
+  collectFocusPath,
   computeTreeLayout,
   formatAncestorRelation,
   getAncestorLineSlot,
@@ -1694,6 +1702,7 @@ test('tree compaction options reduce bounds without overlaps and urlState round-
     assert.equal(parsed.viewMode, mode);
     assert.equal(parsed.ancestorDepth, 5);
   }
+  assert.equal(parseUiStateFromSearch(tree, '').viewMode, 'icicle');
   assert.equal(parseUiStateFromSearch(tree, '?layout=columns').viewMode, 'icicle');
   assert.equal(parseUiStateFromSearch(tree, '?layout=fan').viewMode, 'icicle');
   assert.equal(
@@ -1804,4 +1813,308 @@ test('paginateFlowItems honors pageBreakAfter on TOC and section numbering helpe
       : '',
     'Introduction',
   );
+});
+
+test('extractCoverIntro isolates title and opening summary for the cover page and paginates cover, TOC, and body on separate pages', () => {
+  const md = [
+    '# History of Americo Stefano Orlandi and Gertrude Florence Davis',
+    '',
+    'This history traces the documented ancestry of Americo Stefano Orlandi and Gertrude Florence Davis across 16 generations.',
+    '',
+    'Every section below separates primary evidence from oral tradition.',
+    '',
+    '---',
+    '',
+    '## Overview of the lineage and migration arc',
+    '',
+    'Four grandparental lines converged in Detroit.',
+  ].join('\n');
+
+  const extracted = extractCoverIntro(parseNoteBlocks(md));
+  assert.equal(
+    extracted.titleBlock?.tokens[0].kind === 'text' ? extracted.titleBlock.tokens[0].text : '',
+    'History of Americo Stefano Orlandi and Gertrude Florence Davis',
+  );
+  assert.equal(
+    extracted.introParagraph?.lines[0][0].kind === 'text'
+      ? extracted.introParagraph.lines[0][0].text
+      : '',
+    'This history traces the documented ancestry of Americo Stefano Orlandi and Gertrude Florence Davis across 16 generations.',
+  );
+
+  // Any secondary lead paragraph still folds cleanly into Overview via organizeLeadIntroIntoSections
+  const organized = organizeLeadIntroIntoSections(extracted.remainingBlocks);
+  assert.deepEqual(
+    organized.map((b) => b.kind),
+    ['heading', 'paragraph', 'paragraph'],
+  );
+
+  // Single lead paragraph before a non-Overview H2 leaves no duplicate Introduction heading
+  const singleLead = extractCoverIntro(
+    parseNoteBlocks(
+      [
+        '# History of Marco Orlandi and Claire Mercer',
+        '',
+        'This history traces the documented ancestry of Marco Orlandi and Claire Mercer.',
+        '',
+        '---',
+        '',
+        '## 1. European origins',
+        '',
+        'Early immigrants crossed the Atlantic.',
+      ].join('\n'),
+    ),
+  );
+  const singleLeadOrganized = organizeLeadIntroIntoSections(singleLead.remainingBlocks);
+  assert.deepEqual(
+    singleLeadOrganized.map((b) => b.kind),
+    ['heading', 'paragraph'],
+  );
+
+  // H1 directly followed by H2 extracts the title with no intro paragraph
+  const titleOnly = extractCoverIntro(
+    parseNoteBlocks(['# History of Marco Orlandi and Claire Mercer', '', '## History of Marco Orlandi', '', 'Body text.'].join('\n')),
+  );
+  assert.ok(titleOnly.titleBlock);
+  assert.equal(titleOnly.introParagraph, undefined);
+  assert.equal(titleOnly.remainingBlocks[0].kind, 'heading');
+
+  // Paginated flow: Page 1 = Cover, Page 2 = TOC, Page 3 = Section 1
+  const items: PaginatableItem[] = [
+    { id: 'cover-page', height: 1, gapBefore: 0, pageBreakAfter: true },
+    { id: 'toc-heading', height: 48, gapBefore: 0, keepWithNext: true },
+    { id: 'toc-entry-1', height: 28, gapBefore: 16 },
+    { id: 'toc-entry-2', height: 28, gapBefore: 0, pageBreakAfter: true },
+    { id: 'sec-1', height: 28, keepWithNext: true, tocKey: 'block-0', gapBefore: 14 },
+    { id: 'p-1', height: 120, gapBefore: 8 },
+    { id: 'sec-2', height: 28, keepWithNext: true, tocKey: 'block-2', gapBefore: 14 },
+    { id: 'p-2', height: 120, gapBefore: 8 },
+  ];
+
+  const paginated = paginateFlowItems(items, {
+    firstPageBodyHeight: 800,
+    otherPageBodyHeight: 800,
+    defaultGap: 10,
+  });
+
+  assert.deepEqual(paginated.pages, [
+    ['cover-page'],
+    ['toc-heading', 'toc-entry-1', 'toc-entry-2'],
+    ['sec-1', 'p-1', 'sec-2', 'p-2'],
+  ]);
+  assert.deepEqual(paginated.pageByTocKey, {
+    'block-0': 3,
+    'block-2': 3,
+  });
+});
+
+test('decodeHtmlEntities, Markdown tables in plain text, PDF layout table extraction, map label collision solver, and book bleed sheet metrics work generically', () => {
+  // Complete Latin-1 and currency HTML entity decoding with case sensitivity
+  assert.equal(decodeHtmlEntities('om&igrave;ne &amp; &pound;5 &Eacute;cole &eacute;t&eacute;'), 'omìne & £5 École été');
+
+  // Markdown pipe tables and headings inside extracted .txt files parse to structured StoryContentBlock
+  const txtBlocks = parseArchivalHtmlToBlocks(
+    [
+      '## Comparison',
+      '',
+      '| Field | Ancestor | Match |',
+      '| --- | --- | --- |',
+      '| Date of birth | 4 Sept 1841 | 3 Sept 1841 |',
+      '| Place of birth | France | Brassy, Nièvre |',
+      '',
+      'Concluding paragraph.',
+    ].join('\n'),
+    'txt',
+  );
+  assert.equal(txtBlocks.length, 3);
+  assert.deepEqual(txtBlocks[0], { kind: 'heading', level: 2, text: 'Comparison' });
+  assert.deepEqual(txtBlocks[1], {
+    kind: 'table',
+    headers: ['Field', 'Ancestor', 'Match'],
+    rows: [
+      ['Date of birth', '4 Sept 1841', '3 Sept 1841'],
+      ['Place of birth', 'France', 'Brassy, Nièvre'],
+    ],
+  });
+  assert.equal(txtBlocks[2].kind, 'paragraph');
+
+  // cleanExtractedDocumentText converts pdftotext -layout tables (including wrapped cells) to Markdown tables
+  const layoutPdfText = [
+    'The following table compares both records.',
+    '',
+    '                                         Joseph Meunier nb. 1                    Joseph Meunier nb. 2',
+    '            Date of birth                    4 Sept 1841                              3 Sept 1841',
+    '                                                                              (birth declared on the 4th)',
+    '           Place of birth                France (possibly Paris)                Brassy, Nièvre, France',
+    '          Name of father                    Joseph Meunier                           René Meunier',
+    '',
+    'Closing summary paragraph.',
+  ].join('\n');
+  const cleaned = cleanExtractedDocumentText(layoutPdfText, { isPdf: true });
+  const parsedFromCleaned = parseArchivalHtmlToBlocks(cleaned, 'txt');
+  const extractedTable = parsedFromCleaned.find((b) => b.kind === 'table');
+  assert.ok(extractedTable && extractedTable.kind === 'table');
+  assert.deepEqual(extractedTable.headers, ['', 'Joseph Meunier nb. 1', 'Joseph Meunier nb. 2']);
+  assert.deepEqual(extractedTable.rows[0], [
+    'Date of birth',
+    '4 Sept 1841',
+    '3 Sept 1841 (birth declared on the 4th)',
+  ]);
+  assert.deepEqual(extractedTable.rows[1], [
+    'Place of birth',
+    'France (possibly Paris)',
+    'Brassy, Nièvre, France',
+  ]);
+
+  // Map label collision solver separates densely clustered labels with zero overlaps
+  const denseInputs = [
+    { id: 'boston', x: 480, y: 118, r: 5.6, label: 'Boston & Salem, MA', preferredOffset: [-8, -8, 'end'] as [number, number, 'start' | 'middle' | 'end'], priority: 300 },
+    { id: 'plymouth', x: 488, y: 126, r: 5.6, label: 'Plymouth & Cape, MA', preferredOffset: [9, 2, 'start'] as [number, number, 'start' | 'middle' | 'end'], priority: 290 },
+    { id: 'ri', x: 477, y: 132, r: 5.6, label: 'Little Compton & RI', preferredOffset: [9, 11, 'start'] as [number, number, 'start' | 'middle' | 'end'], priority: 280 },
+    { id: 'ct', x: 454, y: 135, r: 5.6, label: 'Connecticut', preferredOffset: [-8, 13, 'end'] as [number, number, 'start' | 'middle' | 'end'], priority: 270 },
+    { id: 'hudson', x: 435, y: 130, r: 4.3, label: 'Hudson Valley, NY', preferredOffset: [-9, -7, 'end'] as [number, number, 'start' | 'middle' | 'end'], priority: 150 },
+    { id: 'southern_tier', x: 394, y: 120, r: 4.3, label: 'Southern Tier, NY', preferredOffset: [0, -10, 'middle'] as [number, number, 'start' | 'middle' | 'end'], priority: 140 },
+  ];
+  const resolved = resolveMapLabelPositions(denseInputs, { width: 700, height: 410, fontSize: 9.5, pad: 6 });
+  const boxes = Object.values(resolved).map((r) => r.box);
+  for (let i = 0; i < boxes.length; i++) {
+    assert.ok(boxes[i].left >= 6 && boxes[i].right <= 694 && boxes[i].top >= 6 && boxes[i].bottom <= 404);
+    for (let j = i + 1; j < boxes.length; j++) {
+      const sep =
+        boxes[i].right <= boxes[j].left ||
+        boxes[i].left >= boxes[j].right ||
+        boxes[i].bottom <= boxes[j].top ||
+        boxes[i].top >= boxes[j].bottom;
+      assert.ok(sep, `Map labels ${i} and ${j} should not overlap`);
+    }
+  }
+
+  // Book bleed (0.125 in -> 8.75 x 11.25 in) and mirrored facing-page margins keep 7.20 in content width
+  const oddBleed = getLetterSheetMetrics(1, { includeBleed: true, mirrorFacingPages: true });
+  const evenBleed = getLetterSheetMetrics(2, { includeBleed: true, mirrorFacingPages: true });
+  assert.equal(oddBleed.pageWidthIn, 8.75);
+  assert.equal(oddBleed.pageHeightIn, 11.25);
+  assert.equal(oddBleed.padLeftIn, 0.875); // 0.75 gutter + 0.125 bleed
+  assert.equal(oddBleed.padRightIn, 0.675); // 0.55 outer + 0.125 bleed
+  assert.equal(evenBleed.padLeftIn, 0.675); // 0.55 outer + 0.125 bleed
+  assert.equal(evenBleed.padRightIn, 0.875); // 0.75 gutter + 0.125 bleed
+  assert.equal(Number((oddBleed.pageWidthIn - oddBleed.padLeftIn - oddBleed.padRightIn).toFixed(4)), 7.2);
+  assert.equal(Number((evenBleed.pageWidthIn - evenBleed.padLeftIn - evenBleed.padRightIn).toFixed(4)), 7.2);
+});
+
+test('collectFocusPath traces ancestor, descendant, spouse, and sibling paths in horizontal and vertical layouts', () => {
+  let tree = makeSyntheticTree();
+  // Add a spouse and child for I1, plus a full sibling and paternal half-sibling
+  const { data: withSpouse, personId: spouseId } = createPerson(tree, {
+    givenName: 'David',
+    surname: 'Lin',
+    sex: 'M',
+  });
+  tree = withSpouse;
+  const { data: withChild, personId: childId } = createPerson(tree, {
+    givenName: 'Nora',
+    surname: 'Lin',
+    sex: 'F',
+  });
+  tree = withChild;
+  tree.families['F4'] = {
+    id: 'F4',
+    husbandId: spouseId,
+    wifeId: 'I1',
+    childIds: [childId],
+    marriage: { date: '2004' },
+    notes: [],
+    citations: [],
+  };
+  tree.people['I1'].familyAsSpouseIds.push('F4');
+  tree.people[spouseId].familyAsSpouseIds.push('F4');
+  tree.people[childId].familyAsChildIds.push('F4');
+
+  const { data: withFullSib, personId: fullSibId } = createPerson(tree, {
+    givenName: 'Luca',
+    surname: 'Orlandi',
+    sex: 'M',
+  });
+  tree = addChildToFamily(withFullSib, 'F1', fullSibId);
+
+  const { data: withHalfMother, personId: halfMotherId } = createPerson(tree, {
+    givenName: 'Sofia',
+    surname: 'Bellini',
+    sex: 'F',
+  });
+  const { data: withHalfSib, personId: halfSibId } = createPerson(withHalfMother, {
+    givenName: 'Matteo',
+    surname: 'Orlandi',
+    sex: 'M',
+  });
+  tree = withHalfSib;
+  tree.families['F5'] = {
+    id: 'F5',
+    husbandId: 'I2',
+    wifeId: halfMotherId,
+    childIds: [halfSibId],
+    notes: [],
+    citations: [],
+  };
+  tree.people['I2'].familyAsSpouseIds.push('F5');
+  tree.people[halfMotherId].familyAsSpouseIds.push('F5');
+  tree.people[halfSibId].familyAsChildIds.push('F5');
+
+  for (const mode of ['horizontal', 'vertical'] as const) {
+    const layout = computeTreeLayout(tree, 'I1', mode, 3, 2, true, {
+      generationScaledCards: true,
+      contourPacking: true,
+    });
+    const byPerson = (id: string) => {
+      const found = layout.nodes.find((n) => n.personId === id);
+      assert.ok(found, `Expected node for ${id} in ${mode} layout`);
+      return found;
+    };
+
+    const focusNode = byPerson('I1');
+    const fatherNode = byPerson('I2');
+    const patGfNode = byPerson('I4');
+    const spouseNode = byPerson(spouseId);
+    const childNode = byPerson(childId);
+    const fullSibNode = byPerson(fullSibId);
+    const halfSibNode = byPerson(halfSibId);
+
+    // Hovering focus person yields no highlight/dimming
+    const focusPath = collectFocusPath(layout.nodes, focusNode.key);
+    assert.equal(focusPath.nodeKeys.size, 0);
+    assert.equal(focusPath.edgePaths.length, 0);
+
+    // Hovering paternal grandfather traces I4 -> I2 -> I1 with 2 edge segments
+    const ancPath = collectFocusPath(layout.nodes, patGfNode.key);
+    assert.deepEqual([...ancPath.nodeKeys].sort(), [focusNode.key, fatherNode.key, patGfNode.key].sort());
+    assert.equal(ancPath.edgePaths.length, 2);
+
+    // Hovering child traces child -> I1 with 1 edge segment
+    const descPath = collectFocusPath(layout.nodes, childNode.key);
+    assert.deepEqual([...descPath.nodeKeys].sort(), [focusNode.key, childNode.key].sort());
+    assert.equal(descPath.edgePaths.length, 1);
+
+    // Hovering spouse traces spouse -> I1
+    const spPath = collectFocusPath(layout.nodes, spouseNode.key);
+    assert.deepEqual([...spPath.nodeKeys].sort(), [focusNode.key, spouseNode.key].sort());
+    assert.equal(spPath.edgePaths.length, 1);
+
+    // Hovering full sibling traces sibling -> I1
+    const fullSibPath = collectFocusPath(layout.nodes, fullSibNode.key);
+    assert.deepEqual([...fullSibPath.nodeKeys].sort(), [focusNode.key, fullSibNode.key].sort());
+    assert.equal(fullSibPath.edgePaths.length, 1);
+
+    // Hovering paternal half-sibling traces half-sibling -> father (I2) -> I1
+    const halfSibPath = collectFocusPath(layout.nodes, halfSibNode.key);
+    assert.deepEqual(
+      [...halfSibPath.nodeKeys].sort(),
+      [focusNode.key, fatherNode.key, halfSibNode.key].sort(),
+    );
+    assert.equal(halfSibPath.edgePaths.length, 2);
+
+    // Marriage badge for F4 links spouse and child node keys
+    const f4Marriage = layout.marriages.find((m) => m.familyId === 'F4');
+    assert.ok(f4Marriage?.relatedNodeKeys?.includes(spouseNode.key));
+    assert.ok(f4Marriage?.relatedNodeKeys?.includes(childNode.key));
+  }
 });

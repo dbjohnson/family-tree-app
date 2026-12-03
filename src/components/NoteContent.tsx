@@ -6,6 +6,7 @@ import { formatLifespan, formatShortPlace, isVideoMedia } from '../lib/dates.ts'
 import {
   applySectionNumberToTokens,
   collectSectionPersonIdsByHeadingIdx,
+  extractCoverIntro,
   formatNumberedSectionLabel,
   getNoteBody,
   organizeLeadIntroIntoSections,
@@ -42,6 +43,7 @@ import {
   PaginatedLetterView,
   type LetterPaginationConfig,
   type PrintFlowUnit,
+  type TocEntry,
 } from './PaginatedLetterView.tsx';
 import {
   extractReferencedEntityIds,
@@ -621,11 +623,29 @@ export const NoteContent: React.FC<NoteContentProps> = ({
   const resolvedPeople = treeData?.people || peopleById;
   const resolvedMedia = treeData?.media || mediaById;
 
-  const blocks = useMemo(() => {
+  const isPaginatedLetter = printable && Boolean(letterPagination);
+
+  const { blocks, coverIntro } = useMemo(() => {
     const parsed = parseNoteBlocks(text);
     const cleaned = printable ? sanitizeBlocksForPrint(parsed, resolvedMedia) : parsed;
-    return numberSections ? organizeLeadIntroIntoSections(cleaned) : cleaned;
-  }, [text, printable, resolvedMedia, numberSections]);
+    if (isPaginatedLetter) {
+      const extracted = extractCoverIntro(cleaned);
+      const organized = numberSections
+        ? organizeLeadIntroIntoSections(extracted.remainingBlocks)
+        : extracted.remainingBlocks;
+      return {
+        blocks: organized,
+        coverIntro: {
+          titleBlock: extracted.titleBlock,
+          introParagraph: extracted.introParagraph,
+        },
+      };
+    }
+    return {
+      blocks: numberSections ? organizeLeadIntroIntoSections(cleaned) : cleaned,
+      coverIntro: null,
+    };
+  }, [text, printable, isPaginatedLetter, resolvedMedia, numberSections]);
   const sectionNumberByBlockIdx = useMemo(() => {
     const map = new Map<number, number>();
     if (!numberSections) return map;
@@ -794,7 +814,13 @@ export const NoteContent: React.FC<NoteContentProps> = ({
   }, [blocks, showDocuments, treeData, text]);
 
   const letterFlowUnits = useMemo<PrintFlowUnit[]>(() => {
-    if (!printable || !letterPagination || blocks.length === 0) return [];
+    if (
+      !isPaginatedLetter ||
+      !letterPagination ||
+      (blocks.length === 0 && !coverIntro?.titleBlock && !coverIntro?.introParagraph)
+    ) {
+      return [];
+    }
 
     const printTokenOpts = {
       peopleById: resolvedPeople,
@@ -809,32 +835,60 @@ export const NoteContent: React.FC<NoteContentProps> = ({
     const printListOpts = { ...printTokenOpts, printBoldMode: 'lead-in' as const };
 
     const units: PrintFlowUnit[] = [];
-    const firstH1 = blocks.findIndex((b) => b.kind === 'heading' && b.level === 1);
     const insetMaps = showInsetMaps ? getHistoryInsetMaps() : {};
 
-    const pushToc = () => {
-      if (hasVisibleToc) {
-        const entries: Array<{ key: string; label: string; indent?: boolean }> = tocItems.map(
-          (item) => ({
-            key: `block-${item.blockIdx}`,
-            label: item.label,
-          }),
-        );
-        if (resolvedBottomSlot && resolvedBottomLabel) {
-          entries.push({ key: 'bottom', label: resolvedBottomLabel });
-        }
-        for (const aEntry of appendixTocEntries) {
-          entries.push(aEntry);
-        }
+    const coverTitleNode = coverIntro?.titleBlock
+      ? renderTokens(coverIntro.titleBlock.tokens, printTokenOpts)
+      : letterPagination.coverTitle || letterPagination.footerLabel;
+    const coverIntroNode = coverIntro?.introParagraph ? (
+      <p className="break-words">
+        {coverIntro.introParagraph.lines.map((line, j) => (
+          <React.Fragment key={j}>
+            {j > 0 && <br />}
+            {renderTokens(line, printProseOpts)}
+          </React.Fragment>
+        ))}
+      </p>
+    ) : undefined;
+
+    if (coverTitleNode || coverIntroNode) {
+      units.push({
+        kind: 'cover',
+        id: 'cover-page',
+        title: coverTitleNode,
+        intro: coverIntroNode,
+      });
+    }
+
+    if (hasVisibleToc) {
+      const entries: TocEntry[] = tocItems.map((item) => ({
+        key: `block-${item.blockIdx}`,
+        label: item.label,
+      }));
+      if (resolvedBottomSlot && resolvedBottomLabel) {
+        entries.push({ key: 'bottom', label: resolvedBottomLabel });
+      }
+      const appendixStartIdx = entries.length;
+      for (const aEntry of appendixTocEntries) {
+        entries.push(aEntry);
+      }
+      if (entries.length > 0) {
         units.push({
-          kind: 'toc',
-          id: 'table-of-contents',
-          entries,
-          pageBreakAfter: true,
-          gapBefore: 12,
+          kind: 'toc-heading',
+          id: 'table-of-contents-heading',
+          title: 'Contents',
+        });
+        entries.forEach((entry, eIdx) => {
+          units.push({
+            kind: 'toc-entry',
+            id: `toc-entry-${entry.key}`,
+            entry,
+            sectionGroupBreak: eIdx === appendixStartIdx && appendixStartIdx > 0,
+            pageBreakAfter: eIdx === entries.length - 1,
+          });
         });
       }
-    };
+    }
 
     const pushPlatesAfter = (blockIdx: number) => {
       const plates = documentPlatesAfterBlockIdx.get(blockIdx);
@@ -856,10 +910,6 @@ export const NoteContent: React.FC<NoteContentProps> = ({
         });
       }
     };
-
-    if (firstH1 === -1) {
-      pushToc();
-    }
 
     blocks.forEach((block, idx) => {
       switch (block.kind) {
@@ -912,9 +962,6 @@ export const NoteContent: React.FC<NoteContentProps> = ({
               </div>
             ),
           });
-          if (idx === firstH1) {
-            pushToc();
-          }
           const mapId = insetMapByBlockIdx.get(idx);
           if (mapId && insetMaps[mapId]) {
             units.push({
@@ -1016,9 +1063,10 @@ export const NoteContent: React.FC<NoteContentProps> = ({
 
     return units;
   }, [
-    printable,
+    isPaginatedLetter,
     letterPagination,
     blocks,
+    coverIntro,
     resolvedPeople,
     resolvedMedia,
     showInsetMaps,
@@ -1037,9 +1085,9 @@ export const NoteContent: React.FC<NoteContentProps> = ({
     insetMapByBlockIdx,
   ]);
 
-  if (blocks.length === 0) return null;
+  if (blocks.length === 0 && !coverIntro?.titleBlock && !coverIntro?.introParagraph) return null;
 
-  if (printable && letterPagination) {
+  if (isPaginatedLetter && letterPagination) {
     return (
       <PaginatedLetterView
         units={letterFlowUnits}

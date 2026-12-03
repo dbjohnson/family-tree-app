@@ -16,7 +16,9 @@ import {
   getMigrationDefaultHubId,
   getMigrationEraPresets,
   projectLonLat,
+  resolveMapLabelPositions,
   US_STATES_GEO,
+  type MapLabelInput,
   type MigrationHubNode,
   type MigrationLineKey,
   type MigrationRegion,
@@ -1013,9 +1015,32 @@ export const StaticMigrationMap: React.FC<{
     [],
   );
 
+  const defaultHubId = getMigrationDefaultHubId();
+
+  const resolvedLabels = useMemo(() => {
+    const inputs: MapLabelInput[] = dataset.hubs.map((hub) => {
+      const [x, y] = projectLonLat(hub.spec.lon, hub.spec.lat);
+      const r =
+        hub.spec.id === defaultHubId ? 6.8 : hub.isMajorHub ? 5.6 : 4.3;
+      const priority =
+        (hub.spec.id === defaultHubId ? 1000 : 0) +
+        (hub.isMajorHub ? 200 : 0) +
+        hub.people.length;
+      return {
+        id: hub.spec.id,
+        x,
+        y,
+        r,
+        label: hub.spec.shortLabel,
+        preferredOffset: hub.spec.labelOffset,
+        priority,
+      };
+    });
+    return resolveMapLabelPositions(inputs, { width: 700, height: 410, fontSize: 9.5, pad: 6 });
+  }, [dataset.hubs, defaultHubId]);
+
   if (dataset.hubs.length === 0) return null;
 
-  const defaultHubId = getMigrationDefaultHubId();
   const hasCombined = dataset.hubs.some((h) => h.spec.id !== defaultHubId && h.lineSlots.length !== 1);
 
   return (
@@ -1143,15 +1168,37 @@ export const StaticMigrationMap: React.FC<{
                     : hub.isMajorHub
                       ? 5.6
                       : 4.3;
+
+                return <circle key={hub.spec.id} cx={x} cy={y} r={r} fill={dotColor} />;
+              })}
+            </g>
+
+            <g>
+              {dataset.hubs.map((hub) => {
+                const placed = resolvedLabels[hub.spec.id];
+                const [x, y] = projectLonLat(hub.spec.lon, hub.spec.lat);
                 const [ox, oy, anchor] = hub.spec.labelOffset;
+                const lx = placed ? placed.x : x + ox;
+                const ly = placed ? placed.y : y + oy;
+                const lAnchor = placed ? placed.anchor : anchor;
 
                 return (
                   <g key={hub.spec.id}>
-                    <circle cx={x} cy={y} r={r} fill={dotColor} />
+                    {placed?.leader && (
+                      <line
+                        x1={placed.leader.x1}
+                        y1={placed.leader.y1}
+                        x2={placed.leader.x2}
+                        y2={placed.leader.y2}
+                        stroke="#5b635e"
+                        strokeWidth={0.85}
+                        strokeOpacity={0.75}
+                      />
+                    )}
                     <text
-                      x={x + ox}
-                      y={y + oy}
-                      textAnchor={anchor}
+                      x={lx}
+                      y={ly}
+                      textAnchor={lAnchor}
                       fontSize={9.5}
                       fontWeight={600}
                       fill="#1e2420"

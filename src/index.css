@@ -11,6 +11,7 @@
     --tree-edge-spouse: #b36841;
     --tree-edge-placeholder: #c8bfb0;
     --tree-edge-line: #9ba69e;
+    --tree-edge-highlight: #2c5b46;
     --mig-map-bg: #e7eff2;
     --mig-state-fill: #f6f1e6;
     --mig-state-stroke: #c9bfa9;
@@ -35,6 +36,7 @@
     --tree-edge-spouse: #d4885f;
     --tree-edge-placeholder: #4d5952;
     --tree-edge-line: #5b6961;
+    --tree-edge-highlight: #6fc29a;
     --mig-map-bg: #11181c;
     --mig-state-fill: #1f2723;
     --mig-state-stroke: #38463f;
@@ -271,6 +273,7 @@
 .dark .border-\[\#DFC4B3\] { border-color: #6c4633; }
 .dark .border-\[\#2C5B46\] { border-color: #5eb58c; }
 .dark .border-\[\#2C5B46\]\/70 { border-color: rgba(94, 181, 140, 0.7); }
+.dark .border-\[\#2C5B46\]\/80 { border-color: rgba(111, 194, 154, 0.8); }
 .dark .ring-\[\#DDD5C7\] { --tw-ring-color: #35413b; }
 .dark .ring-\[\#2C5B46\]\/25 { --tw-ring-color: rgba(94, 181, 140, 0.35); }
 .dark .hover\:border-\[\#DDD5C7\]:hover { border-color: #48564f; }
@@ -371,6 +374,7 @@
   --plate-header-accent: #c8d9fa;
   --tree-edge-line: #7e92ba;
   --tree-edge-placeholder: #b3c1de;
+  --tree-edge-highlight: #1e458f;
   --mig-map-bg: #e0e8f7;
   --mig-state-fill: #f2f5fc;
   --mig-state-stroke: #b5c4e2;
@@ -428,6 +432,7 @@
 :root[data-palette="indigo"] .border-\[\#2C5B46\],
 :root[data-palette="indigo"] .hover\:border-\[\#2C5B46\]:hover,
 :root[data-palette="indigo"] .focus\:border-\[\#2C5B46\]:focus { border-color: #1e458f; }
+:root[data-palette="indigo"] .border-\[\#2C5B46\]\/80 { border-color: rgba(30, 69, 143, 0.8); }
 :root[data-palette="indigo"] .border-\[\#DDD5C7\],
 :root[data-palette="indigo"] .border-\[\#DED6C8\],
 :root[data-palette="indigo"] .border-\[\#DFD7C8\],
@@ -446,6 +451,7 @@
   --tree-edge-spouse: #d98e73;
   --tree-edge-placeholder: #35476e;
   --tree-edge-line: #496191;
+  --tree-edge-highlight: #5c94f5;
   --mig-map-bg: #060a16;
   --mig-state-fill: #11192e;
   --mig-state-stroke: #283a63;
@@ -574,6 +580,7 @@
 :root.dark[data-palette="indigo"] .hover\:border-\[\#2C5B46\]:hover,
 :root.dark[data-palette="indigo"] .focus\:border-\[\#2C5B46\]:focus { border-color: #4d85e8; }
 :root.dark[data-palette="indigo"] .border-\[\#2C5B46\]\/70 { border-color: rgba(77, 133, 232, 0.72); }
+:root.dark[data-palette="indigo"] .border-\[\#2C5B46\]\/80 { border-color: rgba(92, 148, 245, 0.82); }
 :root.dark[data-palette="indigo"] .ring-\[\#DDD5C7\] { --tw-ring-color: #26365e; }
 :root.dark[data-palette="indigo"] .ring-\[\#2C5B46\]\/25 { --tw-ring-color: rgba(77, 133, 232, 0.38); }
 :root.dark[data-palette="indigo"] .hover\:border-\[\#DDD5C7\]:hover { border-color: #364d82; }
@@ -631,6 +638,7 @@
   --plate-header-accent: #d4e2ff;
   --tree-edge-line: #8196c4;
   --tree-edge-placeholder: #b6c4e3;
+  --tree-edge-highlight: #3357b0;
   --mig-map-bg: #e2eaf8;
   --mig-state-fill: #f3f6fd;
   --mig-state-stroke: #b8c7e6;
@@ -727,6 +735,7 @@
   --tree-edge-spouse: #dc9276;
   --tree-edge-placeholder: #364b78;
   --tree-edge-line: #4d68a1;
+  --tree-edge-highlight: #5c8cf5;
   --mig-map-bg: #070c1a;
   --mig-state-fill: #121c36;
   --mig-state-stroke: #2a3f70;
@@ -932,6 +941,7 @@
   --tree-edge-spouse: #b07830;
   --tree-edge-line: #b0989a;
   --tree-edge-placeholder: #d4c4c3;
+  --tree-edge-highlight: #842534;
   --mig-map-bg: #e7ecee;
   --mig-state-fill: #f9f4f2;
   --mig-state-stroke: #d4c2be;
@@ -1028,6 +1038,7 @@
   --tree-edge-spouse: #d9a45b;
   --tree-edge-placeholder: #5c4246;
   --tree-edge-line: #75565b;
+  --tree-edge-highlight: #d46a7a;
   --mig-map-bg: #141114;
   --mig-state-fill: #241a1c;
   --mig-state-stroke: #4a3539;
@@ -1459,11 +1470,11 @@
   }
 
   .history-print-letter-sheet {
-    width: 8.5in !important;
-    height: 10.98in !important;
-    max-height: 10.98in !important;
+    width: var(--sheet-w, 8.5in) !important;
+    height: var(--sheet-print-h, 10.98in) !important;
+    max-height: var(--sheet-print-h, 10.98in) !important;
     margin: 0 !important;
-    padding: 0.6in 0.65in 0.55in 0.65in !important;
+    padding: var(--sheet-pad-top, 0.6in) var(--sheet-pad-right, 0.65in) var(--sheet-pad-bottom, 0.55in) var(--sheet-pad-left, 0.65in) !important;
     border: none !important;
     border-radius: 0 !important;
     box-shadow: none !important;

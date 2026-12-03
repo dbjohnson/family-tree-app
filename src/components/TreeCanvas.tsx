@@ -25,6 +25,7 @@ import {
 import type { FamilyTreeData, Person } from '../types/familyTree.ts';
 import { formatLifespan, formatShortPlace } from '../lib/dates.ts';
 import {
+  collectFocusPath,
   computeTreeLayout,
   formatAncestorRelation,
   formatDescendantRelation,
@@ -105,9 +106,9 @@ function getNodeRelationLabel(node: PositionedNode, person: Person): string {
 }
 
 const VIEW_MODES: { id: TreeViewMode; label: string; shortLabel: string }[] = [
+  { id: 'icicle', label: 'Icicle partition chart', shortLabel: 'Icicle' },
   { id: 'horizontal', label: 'Horizontal tree', shortLabel: 'Horiz' },
   { id: 'vertical', label: 'Vertical tree', shortLabel: 'Vert' },
-  { id: 'icicle', label: 'Icicle partition chart', shortLabel: 'Icicle' },
   { id: 'outline', label: 'Indented outline', shortLabel: 'Outline' },
 ];
 
@@ -139,6 +140,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
   const [isPanning, setIsPanning] = useState(false);
   const [autoFit, setAutoFit] = useState(true);
   const [linkCopied, setLinkCopied] = useState(false);
+  const [hoveredNodeKey, setHoveredNodeKey] = useState<string | null>(null);
 
   // Per-branch expand/collapse overrides
   const [expandedAncestors, setExpandedAncestors] = useState<Set<string>>(() => new Set());
@@ -167,6 +169,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
     setCollapsedAncestors(new Set());
     setExpandedDescendants(new Set());
     setCollapsedDescendants(new Set());
+    setHoveredNodeKey(null);
     hideHoverCardNow();
   }, [focusPersonId, ancestorDepth, descendantDepth, viewMode, hideHoverCardNow]);
 
@@ -234,6 +237,12 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
     }
     return map;
   }, [data, layout.nodes]);
+
+  const hoverPath = useMemo(
+    () => collectFocusPath(layout.nodes, hoveredNodeKey),
+    [layout.nodes, hoveredNodeKey],
+  );
+  const hasHoverHighlight = hoverPath.nodeKeys.size > 0;
 
   const centerOnFocus = useCallback(
     (desiredScale?: number) => {
@@ -473,6 +482,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
     const dy = e.clientY - start.y;
     if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
       start.moved = true;
+      setHoveredNodeKey(null);
       hideHoverCardNow();
     }
     setTransform((prev) => ({
@@ -574,7 +584,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
       case 'horizontal':
         return <Network className="h-3.5 w-3.5 shrink-0 -rotate-90" />;
       case 'vertical':
-        return <Network className="h-3.5 w-3.5 shrink-0" />;
+        return <Network className="h-3.5 w-3.5 shrink-0 -scale-y-100" />;
       case 'icicle':
         return <LayoutGrid className="h-3.5 w-3.5 shrink-0" />;
       case 'outline':
@@ -671,7 +681,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
             })}
           </div>
 
-          {viewMode !== 'outline' && (
+          {isNodeLinkMode && (
             <>
               <div className="h-4 w-px bg-[#E3DCCF]" />
               <button
@@ -838,7 +848,6 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
           selectedPersonId={selectedPersonId}
           ancestorDepth={ancestorDepth}
           descendantDepth={descendantDepth}
-          showSiblings={showSiblings}
           onSelectPerson={onSelectPerson}
           onFocusPerson={onFocusPerson}
         />
@@ -1008,36 +1017,63 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
               style={{ left: svgMinX, top: svgMinY }}
               className="pointer-events-none absolute overflow-visible"
             >
-              {layout.edges.map((edge) => (
-                <path
-                  key={edge.key}
-                  d={edge.d}
-                  fill="none"
-                  stroke={
-                    edge.kind === 'spouse'
-                      ? 'var(--tree-edge-spouse)'
-                      : edge.kind === 'placeholder'
-                        ? 'var(--tree-edge-placeholder)'
-                        : 'var(--tree-edge-line)'
-                  }
-                  strokeWidth={edge.kind === 'spouse' ? 2.2 : 1.75}
-                  strokeDasharray={edge.kind === 'placeholder' ? '5 5' : undefined}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              ))}
+              <g
+                className="transition-opacity duration-150"
+                style={{ opacity: hasHoverHighlight ? 0.3 : 1 }}
+              >
+                {layout.edges.map((edge) => (
+                  <path
+                    key={edge.key}
+                    d={edge.d}
+                    fill="none"
+                    stroke={
+                      edge.kind === 'spouse'
+                        ? 'var(--tree-edge-spouse)'
+                        : edge.kind === 'placeholder'
+                          ? 'var(--tree-edge-placeholder)'
+                          : 'var(--tree-edge-line)'
+                    }
+                    strokeWidth={edge.kind === 'spouse' ? 2.2 : 1.75}
+                    strokeDasharray={edge.kind === 'placeholder' ? '5 5' : undefined}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                ))}
+              </g>
+              {hasHoverHighlight && (
+                <g>
+                  {hoverPath.edgePaths.map((seg) => (
+                    <path
+                      key={`hl-${seg.key}`}
+                      d={seg.d}
+                      fill="none"
+                      stroke="var(--tree-edge-highlight)"
+                      strokeWidth={2.5}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  ))}
+                </g>
+              )}
             </svg>
 
             {/* Marriage Year Pills */}
-            {layout.marriages.map((m) => (
-              <div
-                key={m.key}
-                style={{ left: m.x, top: m.y }}
-                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#DFC4B3] bg-[#FFF8F2] px-2 py-0.5 text-[10px] font-medium whitespace-nowrap text-[#8E4A28] shadow-2xs"
-              >
-                {m.label}
-              </div>
-            ))}
+            {layout.marriages.map((m) => {
+              const isMarriageOnPath =
+                !hasHoverHighlight ||
+                Boolean(m.relatedNodeKeys?.some((k) => hoverPath.nodeKeys.has(k)));
+              return (
+                <div
+                  key={m.key}
+                  style={{ left: m.x, top: m.y }}
+                  className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#DFC4B3] bg-[#FFF8F2] px-2 py-0.5 text-[10px] font-medium whitespace-nowrap text-[#8E4A28] shadow-2xs transition-opacity duration-150 ${
+                    isMarriageOnPath ? 'opacity-100' : 'opacity-40'
+                  }`}
+                >
+                  {m.label}
+                </div>
+              );
+            })}
 
             {/* Missing Parent Placeholders (Pedigree view when inlineParentTriggers is off) */}
             {layout.placeholders.map((ph) => (
@@ -1050,7 +1086,9 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
                   onAddMissingParent(ph.childId, ph.role);
                 }}
                 style={{ left: ph.x, top: ph.y, width: ph.width, height: ph.height }}
-                className="group absolute flex items-center justify-center gap-2 rounded-xl border border-dashed border-[#C7BEB0] bg-[#FAF7F0]/80 px-3 text-xs font-medium text-[#756F65] transition hover:border-[#2C5B46] hover:bg-[#FFFDF9] hover:text-[#2C5B46]"
+                className={`group absolute flex items-center justify-center gap-2 rounded-xl border border-dashed border-[#C7BEB0] bg-[#FAF7F0]/80 px-3 text-xs font-medium text-[#756F65] transition duration-150 hover:border-[#2C5B46] hover:bg-[#FFFDF9] hover:text-[#2C5B46] ${
+                  hasHoverHighlight ? 'opacity-45' : 'opacity-100'
+                }`}
               >
                 <UserPlus className="h-3.5 w-3.5 opacity-70 transition group-hover:opacity-100" />
                 <span className="truncate">Add {ph.role}</span>
@@ -1064,6 +1102,8 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
               const decor = personDecor.get(person.id);
               const isSelected = selectedPersonId === person.id;
               const isFocus = node.isFocus;
+              const isInPath = hoverPath.nodeKeys.has(node.key);
+              const isDimmed = hasHoverHighlight && !isInPath;
               const density = node.density ?? 'full';
               const lifespan = formatLifespan(person.birth?.date, person.death?.date, person.death?.deceased);
               const shortPlace = formatShortPlace(person.birth?.place || person.death?.place);
@@ -1086,17 +1126,24 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
                 <div
                   key={node.key}
                   style={{ left: node.x, top: node.y, width: node.width, height: node.height }}
-                  onMouseEnter={(e) => showHoverCard(person.id, e.currentTarget, relationLabel)}
-                  onMouseLeave={scheduleHideHoverCard}
+                  onMouseEnter={(e) => {
+                    if (!isFocus) setHoveredNodeKey(node.key);
+                    showHoverCard(person.id, e.currentTarget, relationLabel);
+                  }}
+                  onMouseLeave={() => {
+                    setHoveredNodeKey((cur) => (cur === node.key ? null : cur));
+                    scheduleHideHoverCard();
+                  }}
                   onClick={(e) => {
                     e.stopPropagation();
                     if (panStartRef.current?.moved) return;
+                    setHoveredNodeKey(null);
                     hideHoverCardNow();
                     if (!isFocus) {
                       onFocusPerson(person.id);
                     }
                   }}
-                  className={`group absolute flex cursor-pointer items-center overflow-visible border text-left transition-all ${getCardLineFill(
+                  className={`group absolute flex cursor-pointer items-center overflow-visible border text-left transition-all duration-150 ${getCardLineFill(
                     node.lineSlot,
                   )} ${
                     density === 'micro'
@@ -1107,10 +1154,12 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
                   } ${
                     isSelected
                       ? 'z-10 border-[#2C5B46] ring-2 ring-[#2C5B46]/25 shadow-md'
-                      : isFocus
-                        ? 'border-[#2C5B46]/70 shadow-sm hover:border-[#2C5B46] hover:shadow-md'
-                        : 'border-[#DED6C8] shadow-xs hover:border-[#B9AF9E] hover:shadow-md'
-                  }`}
+                      : isInPath
+                        ? 'z-10 border-[#2C5B46]/80 shadow-sm hover:border-[#2C5B46] hover:shadow-md'
+                        : isFocus
+                          ? 'border-[#2C5B46]/70 shadow-sm hover:border-[#2C5B46] hover:shadow-md'
+                          : 'border-[#DED6C8] shadow-xs hover:border-[#B9AF9E] hover:shadow-md'
+                  } ${isDimmed ? 'opacity-45' : 'opacity-100'}`}
                 >
                   {density === 'micro' ? (
                     <div className="flex min-w-0 flex-1 items-baseline justify-between gap-1">

@@ -63,6 +63,10 @@ export function sanitizeArchivalHtml(raw: string): string {
 
 const NAMED_ENTITIES: Record<string, string> = {
   nbsp: ' ',
+  thinsp: '\u2009',
+  ensp: '\u2002',
+  emsp: '\u2003',
+  shy: '',
   amp: '&',
   lt: '<',
   gt: '>',
@@ -72,24 +76,115 @@ const NAMED_ENTITIES: Record<string, string> = {
   lsquo: '\u2018',
   rdquo: '\u201D',
   ldquo: '\u201C',
+  sbquo: '\u201A',
+  bdquo: '\u201E',
+  laquo: '\u00AB',
+  raquo: '\u00BB',
+  lsaquo: '\u2039',
+  rsaquo: '\u203A',
   ndash: '\u2013',
   mdash: '\u2014',
+  minus: '\u2212',
   hellip: '\u2026',
   copy: '\u00A9',
+  reg: '\u00AE',
+  trade: '\u2122',
+  sect: '\u00A7',
+  para: '\u00B6',
+  dagger: '\u2020',
+  Dagger: '\u2021',
   deg: '\u00B0',
+  plusmn: '\u00B1',
+  times: '\u00D7',
+  divide: '\u00F7',
   frac12: '\u00BD',
   frac14: '\u00BC',
   frac34: '\u00BE',
+  sup1: '\u00B9',
+  sup2: '\u00B2',
+  sup3: '\u00B3',
+  ordf: '\u00AA',
+  ordm: '\u00BA',
   bull: '\u2022',
   middot: '\u00B7',
-  eacute: '\u00E9',
-  egrave: '\u00E8',
+  prime: '\u2032',
+  Prime: '\u2033',
+  permil: '\u2030',
+  pound: '\u00A3',
+  euro: '\u20AC',
+  cent: '\u00A2',
+  yen: '\u00A5',
+  curren: '\u00A4',
+  iexcl: '\u00A1',
+  iquest: '\u00BF',
+  // Latin-1 & European accented characters (case-sensitive)
+  Agrave: '\u00C0',
+  Aacute: '\u00C1',
+  Acirc: '\u00C2',
+  Atilde: '\u00C3',
+  Auml: '\u00C4',
+  Aring: '\u00C5',
+  AElig: '\u00C6',
+  Ccedil: '\u00C7',
+  Egrave: '\u00C8',
+  Eacute: '\u00C9',
+  Ecirc: '\u00CA',
+  Euml: '\u00CB',
+  Igrave: '\u00CC',
+  Iacute: '\u00CD',
+  Icirc: '\u00CE',
+  Iuml: '\u00CF',
+  ETH: '\u00D0',
+  Ntilde: '\u00D1',
+  Ograve: '\u00D2',
+  Oacute: '\u00D3',
+  Ocirc: '\u00D4',
+  Otilde: '\u00D5',
+  Ouml: '\u00D6',
+  Oslash: '\u00D8',
+  Ugrave: '\u00D9',
+  Uacute: '\u00DA',
+  Ucirc: '\u00DB',
+  Uuml: '\u00DC',
+  Yacute: '\u00DD',
+  THORN: '\u00DE',
+  szlig: '\u00DF',
   agrave: '\u00E0',
   aacute: '\u00E1',
-  ouml: '\u00F6',
-  uuml: '\u00FC',
-  ntilde: '\u00F1',
+  acirc: '\u00E2',
+  atilde: '\u00E3',
+  auml: '\u00E4',
+  aring: '\u00E5',
+  aelig: '\u00E6',
   ccedil: '\u00E7',
+  egrave: '\u00E8',
+  eacute: '\u00E9',
+  ecirc: '\u00EA',
+  euml: '\u00EB',
+  igrave: '\u00EC',
+  iacute: '\u00ED',
+  icirc: '\u00EE',
+  iuml: '\u00EF',
+  eth: '\u00F0',
+  ntilde: '\u00F1',
+  ograve: '\u00F2',
+  oacute: '\u00F3',
+  ocirc: '\u00F4',
+  otilde: '\u00F5',
+  ouml: '\u00F6',
+  oslash: '\u00F8',
+  ugrave: '\u00F9',
+  uacute: '\u00FA',
+  ucirc: '\u00FB',
+  uuml: '\u00FC',
+  yacute: '\u00FD',
+  thorn: '\u00FE',
+  yuml: '\u00FF',
+  OElig: '\u0152',
+  oelig: '\u0153',
+  Scaron: '\u0160',
+  scaron: '\u0161',
+  Yuml: '\u0178',
 };
 
 export function decodeHtmlEntities(input: string): string {
@@ -103,7 +198,13 @@ export function decodeHtmlEntities(input: string): string {
       const code = Number.parseInt(lower.slice(1), 10);
       return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : '';
     }
-    return NAMED_ENTITIES[lower] ?? full;
+    if (Object.prototype.hasOwnProperty.call(NAMED_ENTITIES, ent)) {
+      return NAMED_ENTITIES[ent];
+    }
+    if (Object.prototype.hasOwnProperty.call(NAMED_ENTITIES, lower)) {
+      return NAMED_ENTITIES[lower];
+    }
+    return full;
   });
 }
 
@@ -281,13 +382,60 @@ function splitLongParagraphRuns(runs: StoryTextRun[], maxChars = 1100): StoryTex
   return chunks.length > 0 ? chunks : [runs];
 }
 
+function parseMarkdownPipeTable(blockText: string): StoryContentBlock | null {
+  const lines = blockText
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length < 3) return null;
+  if (!lines.every((l) => l.startsWith('|') && l.endsWith('|'))) return null;
+
+  const splitRow = (line: string): string[] =>
+    line
+      .slice(1, -1)
+      .split('|')
+      .map((cell) => decodeHtmlEntities(cell.trim()));
+
+  const sepCells = splitRow(lines[1]);
+  if (sepCells.length < 2 || !sepCells.every((c) => /^:?-{2,}:?$/.test(c))) {
+    return null;
+  }
+
+  const headers = splitRow(lines[0]);
+  const rows = lines.slice(2).map(splitRow);
+  const colCount = Math.max(headers.length, ...rows.map((r) => r.length));
+  const pad = (row: string[]) => {
+    const next = [...row];
+    while (next.length < colCount) next.push('');
+    return next;
+  };
+
+  return {
+    kind: 'table',
+    headers: pad(headers),
+    rows: rows.map(pad),
+  };
+}
+
 function parsePlainTextToBlocks(rawText: string): StoryContentBlock[] {
   const normalized = rawText.replace(/\r\n/g, '\n').trim();
   if (!normalized) return [];
   const paragraphs = normalized.split(/\n{2,}/);
   const blocks: StoryContentBlock[] = [];
   for (const para of paragraphs) {
-    const clean = para.replace(/\n+/g, ' ').replace(/\s+/g, ' ').trim();
+    const pipeTable = parseMarkdownPipeTable(para);
+    if (pipeTable) {
+      blocks.push(pipeTable);
+      continue;
+    }
+    const trimmed = para.trim();
+    const headingMatch = !trimmed.includes('\n') ? trimmed.match(/^(#{1,3})\s+(.+)$/) : null;
+    if (headingMatch) {
+      const level = Math.min(3, Math.max(1, headingMatch[1].length)) as 1 | 2 | 3;
+      blocks.push({ kind: 'heading', level, text: decodeHtmlEntities(headingMatch[2].trim()) });
+      continue;
+    }
+    const clean = decodeHtmlEntities(para.replace(/\n+/g, ' ').replace(/\s+/g, ' ').trim());
     if (!clean) continue;
     for (const chunk of splitLongParagraphRuns([{ text: clean }])) {
       blocks.push({ kind: 'paragraph', runs: chunk });

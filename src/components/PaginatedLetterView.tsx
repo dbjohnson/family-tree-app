@@ -1,17 +1,28 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  getLetterSheetMetrics,
   LETTER_CONTENT_WIDTH_IN,
   LETTER_HEIGHT_IN,
   LETTER_MARGIN_BOTTOM_IN,
   LETTER_MARGIN_TOP_IN,
-  LETTER_MARGIN_X_IN,
-  LETTER_WIDTH_IN,
   paginateFlowItems,
   type PaginatableItem,
   type PaginatedResult,
 } from '../lib/printPagination.ts';
 
+export interface TocEntry {
+  key: string;
+  label: string;
+  indent?: boolean;
+}
+
 export type PrintFlowUnit =
+  | {
+      kind: 'cover';
+      id: string;
+      title: React.ReactNode;
+      intro?: React.ReactNode;
+    }
   | {
       kind: 'node';
       id: string;
@@ -23,9 +34,15 @@ export type PrintFlowUnit =
       gapBefore?: number;
     }
   | {
-      kind: 'toc';
+      kind: 'toc-heading';
       id: string;
-      entries: Array<{ key: string; label: string; indent?: boolean }>;
+      title: string;
+    }
+  | {
+      kind: 'toc-entry';
+      id: string;
+      entry: TocEntry;
+      sectionGroupBreak?: boolean;
       pageBreakAfter?: boolean;
       gapBefore?: number;
     }
@@ -49,7 +66,10 @@ export type PrintFlowUnit =
 
 export interface LetterPaginationConfig {
   footerLabel: string;
+  coverTitle?: string;
   showPageNumbers: boolean;
+  includeBleed?: boolean;
+  mirrorFacingPages?: boolean;
   onPageCountChange?: (count: number) => void;
 }
 
@@ -60,55 +80,25 @@ interface PaginatedLetterViewProps {
 }
 
 const DEFAULT_BLOCK_GAP = 10;
+const TOC_LIST_GAP = 16;
 const LIST_ITEM_GAP = 4;
 const TABLE_FRAME_BUFFER = 10;
 const PAGE_SAFETY_BUFFER = 14;
 
-function renderLetterToc(
-  entries: Array<{ key: string; label: string; indent?: boolean }>,
-  pageByTocKey: Record<string, number>,
-  isMeasuring: boolean,
-): React.ReactNode {
-  return (
-    <nav
-      aria-label="Table of contents"
-      className="history-print-toc rounded-lg border border-[#D9D2C5] bg-[#FAF8F4] px-4 py-3"
-    >
-      <div className="mb-2 text-[10px] font-bold tracking-[0.14em] text-[#4E5650] uppercase">
-        Table of Contents
-      </div>
-      <ol className="space-y-1 text-[11.5px] leading-snug text-[#2A312C]">
-        {entries.map((entry) => {
-          const pageLabel = isMeasuring
-            ? '88'
-            : pageByTocKey[entry.key] !== undefined
-              ? String(pageByTocKey[entry.key])
-              : '';
-          return (
-            <li
-              key={entry.key}
-              className={`flex items-baseline gap-1.5 ${entry.indent ? 'pl-4 text-[11px] text-[#4A534D]' : ''}`}
-            >
-              <span className={`min-w-0 shrink ${entry.indent ? 'text-[#3C453F]' : 'text-[#1A1F1C]'}`}>
-                {entry.label}
-              </span>
-              <span
-                aria-hidden="true"
-                className="min-w-[16px] flex-1 border-b border-dotted border-[#BDB4A3]"
-              />
-              <span className="shrink-0 font-mono-code text-[11px] font-medium tabular-nums text-[#4A4338]">
-                {pageLabel}
-              </span>
-            </li>
-          );
-        })}
-      </ol>
-    </nav>
-  );
+const NUMBERED_TOC_LABEL_RE = /^(\d+\.)\s+(.+)$/;
+
+function splitNumberedTocLabel(label: string): { number: string | null; title: string } {
+  const match = label.match(NUMBERED_TOC_LABEL_RE);
+  if (!match) return { number: null, title: label };
+  return { number: match[1], title: match[2] };
 }
 
 type MeasurementBlock =
-  | { kind: 'unit'; unit: Extract<PrintFlowUnit, { kind: 'node' | 'toc' }> }
+  | { kind: 'unit'; unit: Extract<PrintFlowUnit, { kind: 'node' | 'toc-heading' }> }
+  | {
+      kind: 'toc-list';
+      items: Array<Extract<PrintFlowUnit, { kind: 'toc-entry' }>>;
+    }
   | {
       kind: 'list';
       listGroupId: string;
@@ -126,7 +116,20 @@ function groupUnitsForRendering(units: PrintFlowUnit[]): MeasurementBlock[] {
   const grouped: MeasurementBlock[] = [];
 
   for (const unit of units) {
-    if (unit.kind === 'list-item') {
+    if (unit.kind === 'cover') {
+      continue;
+    }
+    if (unit.kind === 'toc-entry') {
+      const prev = grouped[grouped.length - 1];
+      if (prev && prev.kind === 'toc-list') {
+        prev.items.push(unit);
+      } else {
+        grouped.push({
+          kind: 'toc-list',
+          items: [unit],
+        });
+      }
+    } else if (unit.kind === 'list-item') {
       const prev = grouped[grouped.length - 1];
       if (prev && prev.kind === 'list' && prev.listGroupId === unit.listGroupId) {
         prev.items.push(unit);
@@ -174,6 +177,17 @@ export const PaginatedLetterView: React.FC<PaginatedLetterViewProps> = ({
 
   const measureBlocks = useMemo(() => groupUnitsForRendering(units), [units]);
 
+  const hasNumberedTocEntries = useMemo(
+    () =>
+      units.some(
+        (u) =>
+          u.kind === 'toc-entry' &&
+          !u.entry.indent &&
+          splitNumberedTocLabel(u.entry.label).number !== null,
+      ),
+    [units],
+  );
+
   const [pagination, setPagination] = useState<PaginatedResult>(() => ({
     pages: [units.map((u) => u.id)],
     pageByTocKey: {},
@@ -211,7 +225,36 @@ export const PaginatedLetterView: React.FC<PaginatedLetterViewProps> = ({
 
     const items: PaginatableItem[] = units.map((unit, idx) => {
       const prev = idx > 0 ? units[idx - 1] : undefined;
+
+      if (unit.kind === 'cover') {
+        return {
+          id: unit.id,
+          height: 1,
+          gapBefore: 0,
+          pageBreakAfter: true,
+        };
+      }
+
       const height = measuredHeights.get(unit.id) ?? 20;
+
+      if (unit.kind === 'toc-heading') {
+        return {
+          id: unit.id,
+          height,
+          gapBefore: 0,
+          keepWithNext: true,
+        };
+      }
+
+      if (unit.kind === 'toc-entry') {
+        const sameToc = prev?.kind === 'toc-entry';
+        return {
+          id: unit.id,
+          height,
+          gapBefore: sameToc ? 0 : (unit.gapBefore ?? TOC_LIST_GAP),
+          pageBreakAfter: unit.pageBreakAfter,
+        };
+      }
 
       if (unit.kind === 'list-item') {
         const sameList = prev?.kind === 'list-item' && prev.listGroupId === unit.listGroupId;
@@ -230,15 +273,6 @@ export const PaginatedLetterView: React.FC<PaginatedLetterViewProps> = ({
           gapBefore: sameTable ? 0 : (unit.gapBefore ?? DEFAULT_BLOCK_GAP),
           tableGroupId: unit.tableGroupId,
           tableHeaderHeight: tableHeadHeights.get(unit.tableGroupId) ?? 32,
-        };
-      }
-
-      if (unit.kind === 'toc') {
-        return {
-          id: unit.id,
-          height,
-          gapBefore: unit.gapBefore ?? DEFAULT_BLOCK_GAP,
-          pageBreakAfter: unit.pageBreakAfter,
         };
       }
 
@@ -340,14 +374,21 @@ export const PaginatedLetterView: React.FC<PaginatedLetterViewProps> = ({
     onPageCountChange?.(pagination.pages.length);
   }, [pagination.pages.length, onPageCountChange]);
 
-  const renderFooter = (pageNum: number, totalPages: number) => (
-    <footer className="mt-auto flex items-baseline justify-between gap-4 border-t border-[#DFD7C8] pt-2 text-[10px] text-[#5C655F]">
-      <span className="truncate">{config.footerLabel}</span>
-      <span className="shrink-0 font-mono-code font-medium tabular-nums text-[#4A4338]">
-        Page {pageNum} of {totalPages}
-      </span>
-    </footer>
-  );
+  const renderFooter = (pageNum: number, totalPages: number) => {
+    const mirrorEven = Boolean(config.mirrorFacingPages) && pageNum % 2 === 0;
+    return (
+      <footer
+        className={`mt-auto flex items-baseline justify-between gap-4 border-t border-[#DFD7C8] pt-2 text-[10px] text-[#5C655F] ${
+          mirrorEven ? 'flex-row-reverse' : ''
+        }`}
+      >
+        <span className="truncate">{config.footerLabel}</span>
+        <span className="shrink-0 font-mono-code font-medium tabular-nums text-[#4A4338]">
+          Page {pageNum} of {totalPages}
+        </span>
+      </footer>
+    );
+  };
 
   const renderGroupedPageBlocks = (
     blocks: MeasurementBlock[],
@@ -358,14 +399,32 @@ export const PaginatedLetterView: React.FC<PaginatedLetterViewProps> = ({
         bIdx === 0
           ? 0
           : block.kind === 'unit'
-            ? (block.unit.gapBefore ?? DEFAULT_BLOCK_GAP)
-            : block.kind === 'list'
-              ? (block.items[0].gapBefore ?? DEFAULT_BLOCK_GAP)
-              : (block.rows[0].gapBefore ?? DEFAULT_BLOCK_GAP);
+            ? block.unit.kind === 'toc-heading'
+              ? 0
+              : (block.unit.gapBefore ?? DEFAULT_BLOCK_GAP)
+            : block.kind === 'toc-list'
+              ? (block.items[0].gapBefore ?? TOC_LIST_GAP)
+              : block.kind === 'list'
+                ? (block.items[0].gapBefore ?? DEFAULT_BLOCK_GAP)
+                : (block.rows[0].gapBefore ?? DEFAULT_BLOCK_GAP);
       const wrapStyle = topGapPx > 0 ? { marginTop: `${topGapPx}px` } : undefined;
 
       if (block.kind === 'unit') {
         const u = block.unit;
+        if (u.kind === 'toc-heading') {
+          return (
+            <div
+              key={u.id}
+              data-measure-id={isMeasuring ? u.id : undefined}
+              className="history-print-toc-heading flow-root border-b border-[#D8D0C2] pt-4 pb-3"
+              style={wrapStyle}
+            >
+              <h2 className="font-display text-[28px] font-bold leading-tight tracking-tight text-[#1E2420]">
+                {u.title}
+              </h2>
+            </div>
+          );
+        }
         return (
           <div
             key={u.id}
@@ -373,10 +432,83 @@ export const PaginatedLetterView: React.FC<PaginatedLetterViewProps> = ({
             className="flow-root"
             style={wrapStyle}
           >
-            {u.kind === 'toc'
-              ? renderLetterToc(u.entries, pagination.pageByTocKey, isMeasuring)
-              : u.node}
+            {u.node}
           </div>
+        );
+      }
+
+      if (block.kind === 'toc-list') {
+        return (
+          <nav
+            key={`toc-list-${block.items[0].id}`}
+            aria-label="Table of contents"
+            className="history-print-toc"
+            style={wrapStyle}
+          >
+            <ol className="list-none p-0 m-0">
+              {block.items.map((item) => {
+                const { entry } = item;
+                const parsed = entry.indent
+                  ? { number: null, title: entry.label }
+                  : splitNumberedTocLabel(entry.label);
+                const pageLabel = isMeasuring
+                  ? '88'
+                  : pagination.pageByTocKey[entry.key] !== undefined
+                    ? String(pagination.pageByTocKey[entry.key])
+                    : '';
+                const rowPad = entry.indent
+                  ? 'py-1'
+                  : item.sectionGroupBreak
+                    ? 'pt-4 pb-1.5'
+                    : 'py-1.5';
+                const indentClass = entry.indent
+                  ? hasNumberedTocEntries
+                    ? 'pl-8'
+                    : 'pl-5'
+                  : '';
+
+                return (
+                  <li
+                    key={item.id}
+                    data-measure-id={isMeasuring ? item.id : undefined}
+                    className={`flex items-baseline leading-snug ${rowPad} ${indentClass}`}
+                  >
+                    {entry.indent ? (
+                      <span className="min-w-0 shrink text-[12px] text-[#4E5751]">
+                        {entry.label}
+                      </span>
+                    ) : parsed.number ? (
+                      <>
+                        <span className="w-8 shrink-0 pr-2.5 text-right font-display text-[15px] font-semibold tabular-nums text-[#59625C]">
+                          {parsed.number}
+                        </span>
+                        <span className="min-w-0 shrink text-[13.5px] font-medium text-[#1E2420]">
+                          {parsed.title}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="min-w-0 shrink text-[13.5px] font-semibold text-[#1E2420]">
+                        {entry.label}
+                      </span>
+                    )}
+                    <span
+                      aria-hidden="true"
+                      className="mx-2.5 min-w-[20px] flex-1 border-b border-dotted border-[#BDB4A3]"
+                    />
+                    <span
+                      className={`shrink-0 tabular-nums ${
+                        entry.indent
+                          ? 'text-[12px] text-[#59625C]'
+                          : 'text-[13px] font-medium text-[#383F3A]'
+                      }`}
+                    >
+                      {pageLabel}
+                    </span>
+                  </li>
+                );
+              })}
+            </ol>
+          </nav>
         );
       }
 
@@ -440,11 +572,12 @@ export const PaginatedLetterView: React.FC<PaginatedLetterViewProps> = ({
     });
 
   const totalPages = pagination.pages.length;
+  const pageSizeCss = config.includeBleed ? '8.75in 11.25in' : 'letter';
 
   return (
     <>
-      {/* Override @page margin to 0 only while 8.5 x 11 paginated sheets are active */}
-      <style>{`@media print { @page { size: letter; margin: 0; background: #ffffff; } }`}</style>
+      {/* Override @page size and margin only while paginated Letter sheets are active */}
+      <style>{`@media print { @page { size: ${pageSizeCss}; margin: 0; background: #ffffff; } }`}</style>
 
       {/* Hidden exact-width measurement stage */}
       <div
@@ -473,20 +606,68 @@ export const PaginatedLetterView: React.FC<PaginatedLetterViewProps> = ({
           const pageUnits = pageUnitIds
             .map((id) => unitById.get(id))
             .filter((u): u is PrintFlowUnit => Boolean(u));
-          const pageBlocks = groupUnitsForRendering(pageUnits);
           const pageNum = pageIdx + 1;
+          const metrics = getLetterSheetMetrics(pageNum, {
+            includeBleed: config.includeBleed,
+            mirrorFacingPages: config.mirrorFacingPages,
+          });
+          const sheetStyle = {
+            width: `${metrics.pageWidthIn}in`,
+            height: `${metrics.pageHeightIn}in`,
+            padding: `${metrics.padTopIn}in ${metrics.padRightIn}in ${metrics.padBottomIn}in ${metrics.padLeftIn}in`,
+            boxSizing: 'border-box',
+            '--sheet-w': `${metrics.pageWidthIn}in`,
+            '--sheet-h': `${metrics.pageHeightIn}in`,
+            '--sheet-print-h': `${metrics.printHeightIn}in`,
+            '--sheet-pad-top': `${metrics.padTopIn}in`,
+            '--sheet-pad-right': `${metrics.padRightIn}in`,
+            '--sheet-pad-bottom': `${metrics.padBottomIn}in`,
+            '--sheet-pad-left': `${metrics.padLeftIn}in`,
+          } as React.CSSProperties;
+          const coverUnit =
+            pageUnits.length === 1 && pageUnits[0].kind === 'cover' ? pageUnits[0] : null;
+
+          if (coverUnit) {
+            return (
+              <article
+                key={pageNum}
+                data-page-number={pageNum}
+                data-page-role="cover"
+                data-bleed={config.includeBleed ? 'true' : 'false'}
+                data-side={metrics.isRecto ? 'right' : 'left'}
+                className="history-print-document history-print-letter-sheet relative flex flex-col overflow-hidden rounded-sm border border-[#D8D0C2] bg-white shadow-lg"
+                style={sheetStyle}
+              >
+                <div className="history-print-cover flex min-h-0 flex-1 flex-col items-center justify-center px-6 pb-[0.9in] text-center">
+                  <h1 className="max-w-[6in] font-display text-[36px] font-bold leading-[1.18] tracking-tight text-[#1E2420] text-balance">
+                    {coverUnit.title}
+                  </h1>
+                  {coverUnit.intro && (
+                    <>
+                      <div
+                        aria-hidden="true"
+                        className="my-7 w-20 border-t border-[#C7BEB0]"
+                      />
+                      <div className="max-w-[5.3in] font-display text-[17px] font-medium leading-[1.68] text-[#4E5650]">
+                        {coverUnit.intro}
+                      </div>
+                    </>
+                  )}
+                </div>
+              </article>
+            );
+          }
+
+          const pageBlocks = groupUnitsForRendering(pageUnits);
 
           return (
             <article
               key={pageNum}
               data-page-number={pageNum}
+              data-bleed={config.includeBleed ? 'true' : 'false'}
+              data-side={metrics.isRecto ? 'right' : 'left'}
               className="history-print-document history-print-letter-sheet relative flex flex-col overflow-hidden rounded-sm border border-[#D8D0C2] bg-white shadow-lg"
-              style={{
-                width: `${LETTER_WIDTH_IN}in`,
-                height: `${LETTER_HEIGHT_IN}in`,
-                padding: `${LETTER_MARGIN_TOP_IN}in ${LETTER_MARGIN_X_IN}in ${LETTER_MARGIN_BOTTOM_IN}in ${LETTER_MARGIN_X_IN}in`,
-                boxSizing: 'border-box',
-              }}
+              style={sheetStyle}
             >
               <div className={`min-h-0 flex-1 overflow-hidden text-[#383F3A] ${bodyClassName}`}>
                 {renderGroupedPageBlocks(pageBlocks, false)}

@@ -38,7 +38,7 @@ function getPdfPageCount(filePath: string): number {
 }
 
 function extractPdfRawText(filePath: string): string {
-  return execFileSync('pdftotext', ['-enc', 'UTF-8', filePath, '-'], {
+  return execFileSync('pdftotext', ['-layout', '-enc', 'UTF-8', filePath, '-'], {
     encoding: 'utf-8',
     maxBuffer: 32 * 1024 * 1024,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -82,13 +82,173 @@ function isGoogleBooksCoverOnlyScan(text: string, pageCount: number): boolean {
 function isBoilerplatePrintLine(line: string): boolean {
   const t = line.trim();
   if (!t) return false;
-  // Browser-printed PDF date/URL/page-fraction headers and footers
-  if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(t)) return true;
+  // Browser-printed PDF date/URL/page-fraction headers and footers (both wrapped and -layout single-line)
+  if (/^\d{1,2}\/\d{1,2}\/\d{4}(?:\s+(?:https?:\/\/)?(?:files\.usgwarchives\.net|www\.)\S+)?$/i.test(t)) {
+    return true;
+  }
   if (/^\d{1,3}\/\d{1,3}$/.test(t)) return true;
-  if (/^(?:https?:\/\/)?(?:files\.usgwarchives\.net|www\.)\S+$/i.test(t)) return true;
+  if (/^(?:https?:\/\/)?(?:files\.usgwarchives\.net|www\.)\S+(?:\s+\d{1,3}\/\d{1,3})?$/i.test(t)) {
+    return true;
+  }
   if (/^https?:\/\/\S+\s+\d+\/\d+$/i.test(t)) return true;
   if (/^Page\s+\d+(?:\s+of\s+\d+)?$/i.test(t)) return true;
   return false;
+}
+
+interface LayoutSegment {
+  start: number;
+  end: number;
+  center: number;
+  text: string;
+}
+
+function splitLayoutSegments(line: string): LayoutSegment[] {
+  const segments: LayoutSegment[] = [];
+  const re = /\S+(?: {1,2}\S+)*/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(line)) !== null) {
+    const text = m[0].replace(/\s+/g, ' ').trim();
+    if (!text) continue;
+    segments.push({
+      start: m.index,
+      end: m.index + m[0].length,
+      center: m.index + m[0].length / 2,
+      text,
+    });
+  }
+  return segments;
+}
+
+/**
+ * Detect aligned multi-column table blocks produced by `pdftotext -layout`
+ * and serialize them as Markdown pipe tables so downstream renderers keep columns intact.
+ */
+function formatLayoutTableBlock(lines: string[]): string | null {
+  if (lines.length < 2) return null;
+
+  const lineSegs = lines.map((l) => splitLayoutSegments(l)).filter((s) => s.length > 0);
+  if (lineSegs.length < 2) return null;
+
+  const multiColLines = lineSegs.filter((s) => s.length >= 2);
+  if (multiColLines.length < 3) return null;
+  // Require majority of lines in the block to be multi-column (allowing wrapped cell lines)
+  if (multiColLines.length / lineSegs.length < 0.6) return null;
+
+  const maxCols = Math.max(...lineSegs.map((s) => s.length));
+  if (maxCols < 2 || maxCols > 6) return null;
+
+  // Reject prose paragraphs with accidental wide gaps or ASCII-art horizontal rule lists
+  if (lineSegs.some((segs) => segs.some((s) => s.text.length > 68 || /_{4,}|-{5,}/.test(s.text)))) {
+    return null;
+  }
+
+  // Require real tabular spacing (at least 4 spaces between adjacent columns on multi-column lines)
+  const hasWideColumnGaps = multiColLines.every((segs) => {
+    for (let i = 1; i < segs.length; i++) {
+      if (segs[i].start - segs[i - 1].end < 4) return false;
+    }
+    return true;
+  });
+  if (!hasWideColumnGaps) return null;
+
+  // Build column x-clusters using all segments across multi-column lines
+  const allSegs = multiColLines.flat().sort((a, b) => a.center - b.center);
+  const clusters: Array<{ minStart: number; maxEnd: number; centers: number[]; center: number }> = [];
+  for (const seg of allSegs) {
+    let bestIdx = -1;
+    let bestDist = Infinity;
+    for (let i = 0; i < clusters.length; i++) {
+      const c = clusters[i];
+      const overlaps = seg.start <= c.maxEnd + 2 && seg.end >= c.minStart - 2;
+      const dist = Math.abs(seg.center - c.center);
+      if (overlaps && dist < bestDist) {
+        bestDist = dist;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx >= 0) {
+      const c = clusters[bestIdx];
+      c.minStart = Math.min(c.minStart, seg.start);
+      c.maxEnd = Math.max(c.maxEnd, seg.end);
+      c.centers.push(seg.center);
+      c.center = c.centers.reduce((a, b) => a + b, 0) / c.centers.length;
+    } else {
+      clusters.push({
+        minStart: seg.start,
+        maxEnd: seg.end,
+        centers: [seg.center],
+        center: seg.center,
+      });
+    }
+  }
+
+  clusters.sort((a, b) => a.center - b.center);
+  if (clusters.length < 2 || clusters.length > 6) return null;
+
+  const colCount = clusters.length;
+  const assignColumn = (seg: LayoutSegment): number => {
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < clusters.length; i++) {
+      const dist = Math.abs(seg.center - clusters[i].center);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  };
+
+  const rows: string[][] = [];
+  for (const segs of lineSegs) {
+    // A single-segment line indented into a non-first column is a wrapped cell continuation
+    if (segs.length === 1 && rows.length > 0) {
+      const col = assignColumn(segs[0]);
+      if (col > 0 || rows[rows.length - 1][col]) {
+        const prev = rows[rows.length - 1];
+        prev[col] = prev[col] ? `${prev[col]} ${segs[0].text}` : segs[0].text;
+        continue;
+      }
+    }
+    const row = Array.from({ length: colCount }, () => '');
+    for (const seg of segs) {
+      const col = assignColumn(seg);
+      row[col] = row[col] ? `${row[col]} ${seg.text}` : seg.text;
+    }
+    rows.push(row);
+  }
+
+  if (rows.length < 2) return null;
+
+  // Verify the table actually uses at least 2 distinct columns cleanly
+  const usedCols = new Set<number>();
+  for (const r of rows) {
+    r.forEach((cell, idx) => {
+      if (cell) usedCols.add(idx);
+    });
+  }
+  if (usedCols.size < 2) return null;
+
+  const escapeCell = (s: string) => s.replace(/\|/g, '\\|').trim();
+  const formatRow = (r: string[]) => `| ${r.map(escapeCell).join(' | ')} |`;
+
+  // If the first row looks like a column header (e.g. blank first cell with headers in cols 1..N,
+  // or distinct header labels), use it as header; for pure 2-column key-value tables with no
+  // header row, keep row 0 as data under clean generic headers ("Field" / "Details") only when
+  // row 0 looks like a data pair rather than a header.
+  const firstRow = rows[0];
+  const isTwoColKeyValue =
+    colCount === 2 &&
+    Boolean(firstRow[0]) &&
+    Boolean(firstRow[1]) &&
+    (/\d{4}/.test(firstRow[1]) || /^date\b|^name\b|^place\b|^born\b|^died\b/i.test(firstRow[0]));
+
+  const headerRow = isTwoColKeyValue ? ['Item', 'Details'] : firstRow;
+  const bodyRows = isTwoColKeyValue ? rows : rows.slice(1);
+  if (bodyRows.length === 0) return null;
+
+  const sepRow = `| ${Array.from({ length: colCount }, () => '---').join(' | ')} |`;
+  return [formatRow(headerRow), sepRow, ...bodyRows.map(formatRow)].join('\n');
 }
 
 export function cleanExtractedDocumentText(raw: string, opts?: { isPdf?: boolean }): string {
@@ -135,6 +295,16 @@ export function cleanExtractedDocumentText(raw: string, opts?: { isPdf?: boolean
 
   const flushBuf = () => {
     if (buf.length === 0) return;
+
+    if (opts?.isPdf) {
+      const tableMarkdown = formatLayoutTableBlock(buf);
+      if (tableMarkdown) {
+        paragraphs.push(tableMarkdown);
+        buf = [];
+        return;
+      }
+    }
+
     // Detect whether this contiguous block of lines is hard-wrapped prose
     // (common in PDFs and older pasted .doc transcriptions) vs. distinct single-line paragraphs/headings.
     let continuationPairs = 0;
@@ -194,7 +364,7 @@ export function cleanExtractedDocumentText(raw: string, opts?: { isPdf?: boolean
   flushBuf();
 
   text = paragraphs
-    .map((p) => p.replace(/[ \t]{2,}/g, ' ').trim())
+    .map((p) => (p.startsWith('| ') && p.includes('\n| ---') ? p : p.replace(/[ \t]{2,}/g, ' ').trim()))
     .filter(Boolean)
     .join('\n\n');
 

@@ -41,7 +41,7 @@ export interface LinkableUiState {
   viewport: CanvasViewportState;
 }
 
-export const DEFAULT_VIEW_MODE: TreeViewMode = 'horizontal';
+export const DEFAULT_VIEW_MODE: TreeViewMode = 'icicle';
 export const DEFAULT_ANCESTOR_DEPTH = 4;
 export const DEFAULT_DESCENDANT_DEPTH = 2;
 export const DEFAULT_SHOW_SIBLINGS = true;
@@ -74,6 +74,7 @@ const VALID_DRAWER_TABS = new Set<DrawerTab>(['overview', 'timeline', 'media', '
 
 function parseViewMode(raw: string | null): TreeViewMode {
   const val = (raw || '').trim().toLowerCase();
+  if (val === 'horizontal' || val === 'horiz') return 'horizontal';
   if (val === 'vertical' || val === 'hourglass' || val === 'descendants') return 'vertical';
   if (
     val === 'icicle' ||

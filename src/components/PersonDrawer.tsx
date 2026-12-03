@@ -97,6 +97,7 @@ interface PersonDrawerProps {
   data: FamilyTreeData;
   personId: string;
   readOnly?: boolean;
+  hasOverlayOpen?: boolean;
   activeTab?: DrawerTab;
   onChangeTab?: (tab: DrawerTab) => void;
   onClose: () => void;
@@ -133,6 +134,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
   data,
   personId,
   readOnly = false,
+  hasOverlayOpen = false,
   activeTab,
   onChangeTab,
   onClose,
@@ -183,6 +185,8 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
   const [printIncludeToc, setPrintIncludeToc] = useState(true);
   const [printLayout, setPrintLayout] = useState<'continuous' | 'letter'>('continuous');
   const [printShowPageNumbers, setPrintShowPageNumbers] = useState(true);
+  const [printBookBleed, setPrintBookBleed] = useState(false);
+  const [printMirrorPages, setPrintMirrorPages] = useState(true);
   const [printPageCount, setPrintPageCount] = useState<number | null>(null);
   const [linkCopied, setLinkCopied] = useState(false);
   const [showAllResearchLinks, setShowAllResearchLinks] = useState(false);
@@ -306,20 +310,25 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
   const activeHistoryMarkdown = resolvedHistory.markdown;
 
   useEffect(() => {
-    if (!historyReaderOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key !== 'Escape') return;
+      if (historyReaderOpen) {
         if (historyPrintView) {
           setHistoryPrintView(false);
         } else {
           setHistoryReaderOpen(false);
           setEditingHistory(false);
         }
+        return;
       }
+      if (hasOverlayOpen || showAttachExisting || croppingPhoto) return;
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [historyReaderOpen, historyPrintView]);
+  }, [historyReaderOpen, historyPrintView, hasOverlayOpen, showAttachExisting, croppingPhoto, onClose]);
 
   useEffect(() => {
     const active = historyReaderOpen && !editingHistory;
@@ -383,11 +392,14 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
       printLayout === 'letter'
         ? {
             footerLabel: historySubject.title,
+            coverTitle: historySubject.title,
             showPageNumbers: printShowPageNumbers,
+            includeBleed: printBookBleed,
+            mirrorFacingPages: printMirrorPages,
             onPageCountChange: setPrintPageCount,
           }
         : undefined,
-    [printLayout, historySubject.title, printShowPageNumbers],
+    [printLayout, historySubject.title, printShowPageNumbers, printBookBleed, printMirrorPages],
   );
 
   const primaryPortrait = useMemo(
@@ -671,256 +683,273 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
   );
 
   return (
-    <aside className="flex h-full w-full flex-col border-l border-[#DDD5C7] bg-[#FFFDF9] shadow-xl sm:w-[480px]">
-      {/* Top Profile Banner */}
-      <div className="border-b border-[#E7E0D3] bg-[#FAF6EE] px-5 pt-4 pb-3">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3.5">
-            {primaryPortrait ? (
-              <div className="relative shrink-0">
-                <button
-                  type="button"
-                  onClick={() => onOpenMedia(primaryPortrait.photo, 'Primary portrait')}
-                  title="Open cover portrait"
-                  className="group relative block h-14 w-14 overflow-hidden rounded-full border-2 border-[#D4CBB9] shadow-xs"
-                >
-                  <PersonAvatar
-                    photo={primaryPortrait.photo}
-                    crop={primaryPortrait.crop}
-                    alt={person.fullName}
-                    className="h-full w-full"
-                    imgClassName="transition group-hover:scale-105"
-                  />
-                </button>
-                {!readOnly && onUpdateMediaCrop && (
+    <>
+      <div
+        onClick={onClose}
+        className="fixed inset-0 z-40 flex items-center justify-center bg-[#181C19]/55 p-2.5 backdrop-blur-xs sm:p-5 lg:p-6"
+      >
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={person.fullName}
+          onClick={(e) => e.stopPropagation()}
+          className="flex h-full w-full max-w-[1360px] flex-col overflow-hidden rounded-2xl border border-[#DDD5C7] bg-[#FFFDF9] shadow-2xl"
+        >
+          {/* Top Profile Banner */}
+          <div className="border-b border-[#E7E0D3] bg-[#FAF6EE] px-5 pt-4 pb-3.5 sm:px-7 sm:pt-5">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex min-w-0 flex-1 flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                <div className="flex min-w-0 items-center gap-4">
+                  {primaryPortrait ? (
+                    <div className="relative shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onOpenMedia(primaryPortrait.photo, 'Primary portrait')}
+                        title="Open cover portrait"
+                        className="group relative block h-14 w-14 overflow-hidden rounded-full border-2 border-[#D4CBB9] shadow-xs sm:h-16 sm:w-16"
+                      >
+                        <PersonAvatar
+                          photo={primaryPortrait.photo}
+                          crop={primaryPortrait.crop}
+                          alt={person.fullName}
+                          className="h-full w-full"
+                          imgClassName="transition group-hover:scale-105"
+                        />
+                      </button>
+                      {!readOnly && onUpdateMediaCrop && (
+                        <button
+                          type="button"
+                          onClick={() => setCroppingPhoto(primaryPortrait.photo)}
+                          title="Center and zoom thumbnail"
+                          aria-label="Center and zoom thumbnail"
+                          className="absolute -right-1 -bottom-1 flex h-6 w-6 items-center justify-center rounded-full border border-[#D4CBB9] bg-[#FFFDF9] text-[#2C5B46] shadow-xs transition hover:border-[#2C5B46] hover:bg-[#FAF6EE]"
+                        >
+                          <Crop className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div
+                      className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-full font-display text-xl font-bold sm:h-16 sm:w-16 sm:text-2xl ${
+                        person.sex === 'M'
+                          ? 'bg-[#E8F0F4] text-[#35566B]'
+                          : person.sex === 'F'
+                            ? 'bg-[#F6E9E7] text-[#8E4740]'
+                            : 'bg-[#ECEAE4] text-[#5D5850]'
+                      }`}
+                    >
+                      {(person.givenName[0] || '') + (person.surname[0] || '') || '?'}
+                    </div>
+                  )}
+
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <h2 className="truncate font-display text-2xl font-bold leading-tight text-[#1E2420] sm:text-3xl">
+                        {person.fullName}
+                      </h2>
+                    </div>
+                    {person.nickname && (
+                      <div className="mt-0.5 truncate text-xs font-medium text-[#2C5B46]">
+                        Known as "{person.nickname}"
+                      </div>
+                    )}
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-[#646D67]">
+                      {lifespan && <span className="font-medium text-[#37403A]">{lifespan}</span>}
+                      {relationshipLabel && (
+                        <span className="rounded-full bg-[#2C5B46]/10 px-2 py-0.5 text-[11px] font-medium text-[#2C5B46]">
+                          {relationshipLabel}
+                        </span>
+                      )}
+                      <GrandparentLineChips lines={grandparentalLines} />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Action Strip */}
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => setCroppingPhoto(primaryPortrait.photo)}
-                    title="Center and zoom thumbnail"
-                    aria-label="Center and zoom thumbnail"
-                    className="absolute -right-1 -bottom-1 flex h-6 w-6 items-center justify-center rounded-full border border-[#D4CBB9] bg-[#FFFDF9] text-[#2C5B46] shadow-xs transition hover:border-[#2C5B46] hover:bg-[#FAF6EE]"
+                    onClick={() => {
+                      setEditingHistory(false);
+                      setHistoryReaderOpen(true);
+                    }}
+                    title={`Open ancestor history for ${person.fullName} in reader view`}
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#D8D0C2] bg-white px-2.5 text-xs font-medium whitespace-nowrap text-[#2D3530] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
                   >
-                    <Crop className="h-3 w-3" />
+                    <ScrollText className="h-3.5 w-3.5 shrink-0" />
+                    History
                   </button>
-                )}
-              </div>
-            ) : (
-              <div
-                className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-full font-display text-xl font-bold ${
-                  person.sex === 'M'
-                    ? 'bg-[#E8F0F4] text-[#35566B]'
-                    : person.sex === 'F'
-                      ? 'bg-[#F6E9E7] text-[#8E4740]'
-                      : 'bg-[#ECEAE4] text-[#5D5850]'
-                }`}
-              >
-                {(person.givenName[0] || '') + (person.surname[0] || '') || '?'}
-              </div>
-            )}
-
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h2 className="truncate font-display text-2xl font-bold leading-tight text-[#1E2420]">
-                  {person.fullName}
-                </h2>
-              </div>
-              {person.nickname && (
-                <div className="mt-0.5 truncate text-xs font-medium text-[#2C5B46]">
-                  Known as "{person.nickname}"
+                  {linkedVideos.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenMedia(linkedVideos[0].media, linkedVideos[0].context)
+                      }
+                      title={`Play ${linkedVideos[0].media.title || linkedVideos[0].media.filename}`}
+                      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#2C5B46]/45 bg-[#EDF5F0] px-2.5 text-xs font-semibold whitespace-nowrap text-[#2C5B46] transition hover:border-[#2C5B46] hover:bg-[#E1EFE7]"
+                    >
+                      <Film className="h-3.5 w-3.5 shrink-0" />
+                      Watch Video
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onFocusPerson(person.id)}
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#D8D0C2] bg-white px-2.5 text-xs font-medium whitespace-nowrap text-[#2D3530] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
+                  >
+                    <Focus className="h-3.5 w-3.5 shrink-0" />
+                    Center Tree
+                  </button>
+                  {data.meta.rootPersonId !== person.id && (
+                    <button
+                      type="button"
+                      onClick={() => onSetRootPerson(person.id)}
+                      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#D8D0C2] bg-white px-2.5 text-xs font-medium whitespace-nowrap text-[#2D3530] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
+                    >
+                      <Home className="h-3.5 w-3.5 shrink-0" />
+                      Set as Root
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const shareUrl = buildRootPersonUrl(data, person.id, window.location.href);
+                      void navigator.clipboard?.writeText(shareUrl).then(() => {
+                        setLinkCopied(true);
+                        window.setTimeout(() => setLinkCopied(false), 1800);
+                      });
+                    }}
+                    title={`Copy shareable link with ${person.fullName} as root`}
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#D8D0C2] bg-white px-2.5 text-xs font-medium whitespace-nowrap text-[#2D3530] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
+                  >
+                    {linkCopied ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 shrink-0 text-[#2C5B46]" />
+                        <span className="text-[#2C5B46]">Copied link</span>
+                      </>
+                    ) : (
+                      <>
+                        <Link2 className="h-3.5 w-3.5 shrink-0" />
+                        <span>Copy Link</span>
+                      </>
+                    )}
+                  </button>
                 </div>
-              )}
-              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[#646D67]">
-                {lifespan && <span className="font-medium text-[#37403A]">{lifespan}</span>}
-                {relationshipLabel && (
-                  <span className="rounded-full bg-[#2C5B46]/10 px-2 py-0.5 text-[11px] font-medium text-[#2C5B46]">
-                    {relationshipLabel}
-                  </span>
-                )}
-                <GrandparentLineChips lines={grandparentalLines} />
               </div>
+
+              <button
+                type="button"
+                onClick={onClose}
+                title="Close person view"
+                aria-label="Close person view"
+                className="shrink-0 rounded-lg p-1.5 text-[#6B736D] transition hover:bg-[#ECE5D8] hover:text-[#1E2420]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* Segmented Tabs */}
+            <div
+              className={`mt-4 grid w-full gap-0.5 rounded-lg border border-[#E5DDD0] bg-[#EFEAE0] p-0.5 sm:inline-grid sm:w-auto ${
+                readOnly ? 'grid-cols-3' : 'grid-cols-4'
+              }`}
+            >
+              {(
+                [
+                  { id: 'overview', label: 'Overview', count: undefined },
+                  { id: 'timeline', label: 'Timeline', count: timeline.length },
+                  { id: 'media', label: 'Media', count: allMedia.length },
+                  ...(!readOnly ? [{ id: 'edit' as const, label: 'Edit', count: undefined }] : []),
+                ] as const
+              ).map((t) => {
+                const active = tab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setTab(t.id)}
+                    className={`flex h-7 items-center justify-center gap-1.5 rounded-md px-3.5 text-xs font-semibold whitespace-nowrap transition ${
+                      active
+                        ? 'bg-[#2C5B46] text-white shadow-2xs'
+                        : 'text-[#5D6660] hover:text-[#1E2420]'
+                    }`}
+                  >
+                    <span>{t.label}</span>
+                    {t.count !== undefined && t.count > 0 && (
+                      <span
+                        className={`rounded-full px-1.5 py-0.2 text-[10px] font-medium tabular-nums ${
+                          active ? 'bg-white/20 text-white' : 'bg-[#E2DACB] text-[#4E5751]'
+                        }`}
+                      >
+                        {t.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          <button
-            onClick={onClose}
-            title="Close inspector"
-            className="rounded-lg p-1 text-[#6B736D] hover:bg-[#ECE5D8]"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        {/* Action Strip */}
-        <div className="mt-3 flex flex-nowrap items-center gap-1.5 overflow-x-auto">
-          <button
-            type="button"
-            onClick={() => {
-              setEditingHistory(false);
-              setHistoryReaderOpen(true);
-            }}
-            title={`Open ancestor history for ${person.fullName} in reader view`}
-            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-[#D8D0C2] bg-white px-2.5 text-xs font-medium whitespace-nowrap text-[#2D3530] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
-          >
-            <ScrollText className="h-3.5 w-3.5 shrink-0" />
-            History
-          </button>
-          {linkedVideos.length > 0 && (
-            <button
-              type="button"
-              onClick={() =>
-                onOpenMedia(linkedVideos[0].media, linkedVideos[0].context)
-              }
-              title={`Play ${linkedVideos[0].media.title || linkedVideos[0].media.filename}`}
-              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-[#2C5B46]/45 bg-[#EDF5F0] px-2.5 text-xs font-semibold whitespace-nowrap text-[#2C5B46] transition hover:border-[#2C5B46] hover:bg-[#E1EFE7]"
-            >
-              <Film className="h-3.5 w-3.5 shrink-0" />
-              Watch Video
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => onFocusPerson(person.id)}
-            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-[#D8D0C2] bg-white px-2.5 text-xs font-medium whitespace-nowrap text-[#2D3530] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
-          >
-            <Focus className="h-3.5 w-3.5 shrink-0" />
-            Center Tree
-          </button>
-          {data.meta.rootPersonId !== person.id && (
-            <button
-              type="button"
-              onClick={() => onSetRootPerson(person.id)}
-              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-[#D8D0C2] bg-white px-2.5 text-xs font-medium whitespace-nowrap text-[#2D3530] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
-            >
-              <Home className="h-3.5 w-3.5 shrink-0" />
-              Set as Root
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              const shareUrl = buildRootPersonUrl(data, person.id, window.location.href);
-              void navigator.clipboard?.writeText(shareUrl).then(() => {
-                setLinkCopied(true);
-                window.setTimeout(() => setLinkCopied(false), 1800);
-              });
-            }}
-            title={`Copy shareable link with ${person.fullName} as root`}
-            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-[#D8D0C2] bg-white px-2.5 text-xs font-medium whitespace-nowrap text-[#2D3530] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
-          >
-            {linkCopied ? (
-              <>
-                <Check className="h-3.5 w-3.5 shrink-0 text-[#2C5B46]" />
-                <span className="text-[#2C5B46]">Copied link</span>
-              </>
-            ) : (
-              <>
-                <Link2 className="h-3.5 w-3.5 shrink-0" />
-                <span>Copy Link</span>
-              </>
-            )}
-          </button>
-        </div>
-
-        {/* Segmented Tabs */}
-        <div
-          className={`mt-3 grid gap-0.5 rounded-lg border border-[#E5DDD0] bg-[#EFEAE0] p-0.5 ${
-            readOnly ? 'grid-cols-3' : 'grid-cols-4'
-          }`}
-        >
-          {(
-            [
-              { id: 'overview', label: 'Overview', count: undefined },
-              { id: 'timeline', label: 'Timeline', count: timeline.length },
-              { id: 'media', label: 'Media', count: allMedia.length },
-              ...(!readOnly ? [{ id: 'edit' as const, label: 'Edit', count: undefined }] : []),
-            ] as const
-          ).map((t) => {
-            const active = tab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id)}
-                className={`flex h-7 items-center justify-center gap-1 rounded-md px-1.5 text-xs font-semibold whitespace-nowrap transition ${
-                  active
-                    ? 'bg-[#2C5B46] text-white shadow-2xs'
-                    : 'text-[#5D6660] hover:text-[#1E2420]'
-                }`}
-              >
-                <span>{t.label}</span>
-                {t.count !== undefined && t.count > 0 && (
-                  <span
-                    className={`rounded-full px-1.5 py-0.2 text-[10px] font-medium tabular-nums ${
-                      active ? 'bg-white/20 text-white' : 'bg-[#E2DACB] text-[#4E5751]'
-                    }`}
-                  >
-                    {t.count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Scrollable Body */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-        {/* ================= OVERVIEW TAB ================= */}
-        {tab === 'overview' && (
-          <div className="space-y-5">
-            {person.familyAsChildIds.length === 0 && person.familyAsSpouseIds.length === 0 && (
-              <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-xs text-amber-900">
-                This person is not linked to the family tree yet. Use the buttons below to link a parent, spouse, or child.
-              </div>
-            )}
-
-            {/* Vitals Summary */}
-            <section className="rounded-xl border border-[#E7E0D3] bg-[#FCF9F3] p-3.5">
-              <div className="space-y-2.5 text-xs">
-                <div className="flex items-start gap-2.5">
-                  <Calendar className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#2C5B46]" />
-                  <div>
-                    <div className="font-semibold text-[#3C453F]">Birth</div>
-                    <div className="text-[#59625C]">
-                      {person.birth?.date || person.birth?.place
-                        ? [person.birth.date, person.birth.place].filter(Boolean).join(' · ')
-                        : 'Not recorded'}
-                    </div>
+          {/* Scrollable Body */}
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-7 sm:py-6">
+            {/* ================= OVERVIEW TAB ================= */}
+            {tab === 'overview' && (
+              <div className="space-y-5">
+                {person.familyAsChildIds.length === 0 && person.familyAsSpouseIds.length === 0 && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-xs text-amber-900">
+                    This person is not linked to the family tree yet. Use the buttons below to link a parent, spouse, or child.
                   </div>
-                </div>
+                )}
 
-                {person.death?.deceased && (
-                  <div className="flex items-start gap-2.5">
-                    <Calendar className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#9B4D38]" />
-                    <div>
-                      <div className="font-semibold text-[#3C453F]">Death</div>
-                      <div className="text-[#59625C]">
-                        {person.death.date || person.death.place
-                          ? [person.death.date, person.death.place].filter(Boolean).join(' · ')
-                          : 'Deceased (date unknown)'}
-                      </div>
-                      {person.death.cause && (
-                        <div className="mt-0.5 text-[11px] text-[#7B837D]">
-                          Cause: {person.death.cause}
+                <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(320px,1fr)] lg:items-start">
+                  <div className="space-y-5">
+                    {/* Vitals Summary */}
+                    <section className="rounded-xl border border-[#E7E0D3] bg-[#FCF9F3] p-4">
+                      <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+                        <div className="flex items-start gap-2.5">
+                          <Calendar className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#2C5B46]" />
+                          <div>
+                            <div className="font-semibold text-[#3C453F]">Birth</div>
+                            <div className="text-[#59625C]">
+                              {person.birth?.date || person.birth?.place
+                                ? [person.birth.date, person.birth.place].filter(Boolean).join(' · ')
+                                : 'Not recorded'}
+                            </div>
+                          </div>
                         </div>
-                      )}
-                    </div>
-                  </div>
-                )}
 
-                {person.burial && (
-                  <div className="flex items-start gap-2.5">
-                    <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#6F7872]" />
-                    <div>
-                      <div className="font-semibold text-[#3C453F]">Burial</div>
-                      <div className="text-[#59625C]">
-                        {[person.burial.date, person.burial.place].filter(Boolean).join(' · ')}
+                        {person.death?.deceased && (
+                          <div className="flex items-start gap-2.5">
+                            <Calendar className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#9B4D38]" />
+                            <div>
+                              <div className="font-semibold text-[#3C453F]">Death</div>
+                              <div className="text-[#59625C]">
+                                {person.death.date || person.death.place
+                                  ? [person.death.date, person.death.place].filter(Boolean).join(' · ')
+                                  : 'Deceased (date unknown)'}
+                              </div>
+                              {person.death.cause && (
+                                <div className="mt-0.5 text-[11px] text-[#7B837D]">
+                                  Cause: {person.death.cause}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
+                        {person.burial && (
+                          <div className="flex items-start gap-2.5 sm:col-span-2">
+                            <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#6F7872]" />
+                            <div>
+                              <div className="font-semibold text-[#3C453F]">Burial</div>
+                              <div className="text-[#59625C]">
+                                {[person.burial.date, person.burial.place].filter(Boolean).join(' · ')}
+                              </div>
+                            </div>
+                          </div>
+                        )}
                       </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </section>
+                    </section>
 
             {/* Notes */}
             <section className="rounded-xl border border-[#E8DEC9] bg-[#FDF8EC] p-3.5">
@@ -1108,7 +1137,10 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                 )}
               </section>
             )}
+                  </div>
 
+                  {/* Right Column: Immediate Family */}
+                  <div className="space-y-5">
             {/* Parents */}
             <section>
               <div className="mb-2 flex items-center justify-between">
@@ -1358,12 +1390,14 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                 </div>
               </section>
             )}
-          </div>
-        )}
+                  </div>
+                </div>
+              </div>
+            )}
 
         {/* ================= TIMELINE TAB ================= */}
         {tab === 'timeline' && (
-          <div className="space-y-3">
+          <div className="mx-auto max-w-4xl space-y-4">
             {timeline.length === 0 ? (
               <div className="rounded-xl border border-dashed border-[#DDD5C7] py-10 text-center text-xs text-[#7D847E]">
                 No dated life events recorded yet. Switch to Edit to add vitals or residences.
@@ -1694,7 +1728,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                 No photos, videos, or documents linked to this person yet.
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4">
                 {allMedia.map((entry) => {
                   const isDoc = isDocumentMedia(entry.media);
                   const isVideo = isVideoMedia(entry.media);
@@ -1713,7 +1747,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                             !isDoc && !isVideo ? imageGallery : undefined,
                           )
                         }
-                        className="relative block h-28 w-full overflow-hidden bg-[#F1ECE2]"
+                        className="relative block h-36 w-full overflow-hidden bg-[#F1ECE2] sm:h-40"
                       >
                         {isDoc ? (
                           <div className="flex h-full flex-col items-center justify-center gap-1.5 p-3 text-[#8C4D2D]">
@@ -1814,7 +1848,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
 
         {/* ================= EDIT TAB ================= */}
         {tab === 'edit' && (
-          <form onSubmit={handleSaveEdit} className="space-y-4">
+          <form onSubmit={handleSaveEdit} className="mx-auto max-w-4xl space-y-4">
             <div className="grid grid-cols-2 gap-2.5">
               <div>
                 <label className="block text-[11px] font-semibold text-[#4E5751]">Given name(s)</label>
@@ -1872,6 +1906,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
               </div>
             </div>
 
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:items-start">
             <div className="space-y-2 rounded-xl border border-[#E7E0D3] bg-[#FCF9F3] p-3">
               <div className="text-[11px] font-semibold text-[#2C5B46] uppercase">Birth</div>
               <DateInput
@@ -1930,6 +1965,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                   />
                 </>
               )}
+            </div>
             </div>
 
             {chronologyWarnings.length > 0 && (
@@ -2191,6 +2227,8 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
             </div>
           </form>
         )}
+          </div>
+        </div>
       </div>
 
       {showAttachExisting && !readOnly && (
@@ -2221,7 +2259,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
         <div
           role="region"
           aria-label={historySubject.title}
-          className="fixed inset-0 z-40 flex flex-col bg-[#FFFDF9]"
+          className="fixed inset-0 z-[45] flex flex-col bg-[#FFFDF9]"
         >
           <header className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 border-b border-[#E5DDD0] bg-[#FAF6EE]/95 px-4 py-3 backdrop-blur-sm sm:px-6">
             <div className="flex min-w-0 flex-wrap items-center gap-2.5">
@@ -2530,15 +2568,41 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                   </span>
                 )}
                 {printLayout === 'letter' && (
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[#383F3A] select-none">
-                    <input
-                      type="checkbox"
-                      checked={printShowPageNumbers}
-                      onChange={(e) => setPrintShowPageNumbers(e.target.checked)}
-                      className="h-3.5 w-3.5 rounded border-[#C7BEB0] accent-[#2C5B46]"
-                    />
-                    Page numbers
-                  </label>
+                  <>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[#383F3A] select-none">
+                      <input
+                        type="checkbox"
+                        checked={printShowPageNumbers}
+                        onChange={(e) => setPrintShowPageNumbers(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded border-[#C7BEB0] accent-[#2C5B46]"
+                      />
+                      Page numbers
+                    </label>
+                    <label
+                      className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[#383F3A] select-none"
+                      title="Mirror inner binding gutters (0.75 in) and outer margins (0.55 in) across facing odd/even book pages"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={printMirrorPages}
+                        onChange={(e) => setPrintMirrorPages(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded border-[#C7BEB0] accent-[#2C5B46]"
+                      />
+                      Mirror facing pages
+                    </label>
+                    <label
+                      className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[#383F3A] select-none"
+                      title="Add 0.125 in print bleed on all four edges (8.75 x 11.25 in sheet) for commercial book printers"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={printBookBleed}
+                        onChange={(e) => setPrintBookBleed(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded border-[#C7BEB0] accent-[#2C5B46]"
+                      />
+                      Book bleed (0.125&quot;)
+                    </label>
+                  </>
                 )}
                 {printLayout === 'letter' && printPageCount !== null && (
                   <span className="rounded-md border border-[#D8D0C2] bg-white px-2 py-1 font-mono-code text-[11px] text-[#4E5751]">
@@ -2628,7 +2692,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
           </div>,
           document.body,
         )}
-    </aside>
+    </>
   );
 };
 

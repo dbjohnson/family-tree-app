@@ -951,3 +951,182 @@ export function buildMigrationData(
     unlocatedPeopleCount,
   };
 }
+
+export interface MapLabelInput {
+  id: string;
+  x: number;
+  y: number;
+  r: number;
+  label: string;
+  preferredOffset: [number, number, 'start' | 'middle' | 'end'];
+  priority: number;
+}
+
+export interface ResolvedMapLabel {
+  id: string;
+  x: number;
+  y: number;
+  anchor: 'start' | 'middle' | 'end';
+  box: { left: number; top: number; right: number; bottom: number };
+  leader?: { x1: number; y1: number; x2: number; y2: number };
+}
+
+/**
+ * Resolve SVG hub label coordinates so labels never overlap each other or hub dots
+ * in dense geographic clusters (such as New England and NY/PA), adding a subtle leader
+ * line whenever a label shifts well away from its dot.
+ */
+export function resolveMapLabelPositions(
+  inputs: MapLabelInput[],
+  options?: { width?: number; height?: number; fontSize?: number; pad?: number },
+): Record<string, ResolvedMapLabel> {
+  const width = options?.width ?? 700;
+  const height = options?.height ?? 410;
+  const fontSize = options?.fontSize ?? 9.5;
+  const pad = options?.pad ?? 6;
+  const charWidth = fontSize * 0.58;
+  const boxHeight = fontSize * 1.24;
+
+  const makeBox = (lx: number, ly: number, anchor: 'start' | 'middle' | 'end', label: string) => {
+    const w = Math.max(20, label.length * charWidth + 4);
+    const left = anchor === 'start' ? lx - 2 : anchor === 'end' ? lx - w + 2 : lx - w / 2;
+    const top = ly - fontSize * 0.92;
+    return { left, top, right: left + w, bottom: top + boxHeight };
+  };
+
+  const overlapsBox = (
+    a: { left: number; top: number; right: number; bottom: number },
+    b: { left: number; top: number; right: number; bottom: number },
+    margin = 2.5,
+  ) =>
+    !(
+      a.right + margin <= b.left ||
+      a.left - margin >= b.right ||
+      a.bottom + margin <= b.top ||
+      a.top - margin >= b.bottom
+    );
+
+  const boxOverlapArea = (
+    a: { left: number; top: number; right: number; bottom: number },
+    b: { left: number; top: number; right: number; bottom: number },
+    margin = 2,
+  ) => {
+    const ox = Math.max(0, Math.min(a.right + margin, b.right + margin) - Math.max(a.left - margin, b.left - margin));
+    const oy = Math.max(0, Math.min(a.bottom + margin, b.bottom + margin) - Math.max(a.top - margin, b.top - margin));
+    return ox * oy;
+  };
+
+  const ordered = [...inputs].sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id));
+  const placedBoxes: Array<{ id: string; box: { left: number; top: number; right: number; bottom: number } }> = [];
+  const results: Record<string, ResolvedMapLabel> = {};
+
+  for (const item of ordered) {
+    const [prefOx, prefOy, prefAnchor] = item.preferredOffset;
+    const candidates: Array<[number, number, 'start' | 'middle' | 'end']> = [
+      [prefOx, prefOy, prefAnchor],
+    ];
+
+    const radii = [11, 18, 28, 40, 54, 70];
+    const dirs: Array<[number, number, 'start' | 'middle' | 'end']> = [
+      [0, -1, 'middle'],
+      [1, -0.45, 'start'],
+      [-1, -0.45, 'end'],
+      [1, 0.35, 'start'],
+      [-1, 0.35, 'end'],
+      [0, 1.15, 'middle'],
+      [0.85, -1.0, 'start'],
+      [-0.85, -1.0, 'end'],
+      [0.85, 1.0, 'start'],
+      [-0.85, 1.0, 'end'],
+      [1.3, 0, 'start'],
+      [-1.3, 0, 'end'],
+    ];
+    for (const rad of radii) {
+      for (const [dx, dy, anc] of dirs) {
+        candidates.push([Math.round(dx * rad), Math.round(dy * rad), anc]);
+      }
+    }
+
+    let best: {
+      lx: number;
+      ly: number;
+      anchor: 'start' | 'middle' | 'end';
+      box: { left: number; top: number; right: number; bottom: number };
+      score: number;
+    } | null = null;
+
+    for (let idx = 0; idx < candidates.length; idx++) {
+      const [ox, oy, anchor] = candidates[idx];
+      const lx = item.x + ox;
+      const ly = item.y + oy;
+      const box = makeBox(lx, ly, anchor, item.label);
+
+      let penalty = idx === 0 ? 0 : Math.hypot(ox - prefOx, oy - prefOy) * 0.45 + Math.hypot(ox, oy) * 0.6;
+
+      // Keep inside viewport bounds
+      if (box.left < pad) penalty += (pad - box.left) * 80 + 500;
+      if (box.right > width - pad) penalty += (box.right - (width - pad)) * 80 + 500;
+      if (box.top < pad) penalty += (pad - box.top) * 80 + 500;
+      if (box.bottom > height - pad) penalty += (box.bottom - (height - pad)) * 80 + 500;
+
+      // Penalize overlap with already-placed labels heavily
+      let collides = false;
+      for (const pb of placedBoxes) {
+        if (overlapsBox(box, pb.box, 2.5)) {
+          collides = true;
+          penalty += 5000 + boxOverlapArea(box, pb.box, 2.5) * 40;
+        }
+      }
+
+      // Penalize covering any hub dot
+      for (const dot of ordered) {
+        const dotBox = {
+          left: dot.x - dot.r - 1.5,
+          top: dot.y - dot.r - 1.5,
+          right: dot.x + dot.r + 1.5,
+          bottom: dot.y + dot.r + 1.5,
+        };
+        if (overlapsBox(box, dotBox, 1)) {
+          penalty += (dot.id === item.id ? 2000 : 1200) + boxOverlapArea(box, dotBox, 1) * 20;
+        }
+      }
+
+      if (!best || penalty < best.score) {
+        best = { lx, ly, anchor, box, score: penalty };
+        if (idx === 0 && !collides && penalty < 10) {
+          break;
+        }
+      }
+    }
+
+    const chosen = best!;
+    placedBoxes.push({ id: item.id, box: chosen.box });
+
+    // Add subtle leader line when the label moved noticeably far from its hub dot
+    const nearestX = Math.max(chosen.box.left, Math.min(item.x, chosen.box.right));
+    const nearestY = Math.max(chosen.box.top, Math.min(item.y, chosen.box.bottom));
+    const dist = Math.hypot(nearestX - item.x, nearestY - item.y);
+    let leader: ResolvedMapLabel['leader'];
+    if (dist > item.r + 10) {
+      const ux = (nearestX - item.x) / dist;
+      const uy = (nearestY - item.y) / dist;
+      leader = {
+        x1: item.x + ux * (item.r + 2),
+        y1: item.y + uy * (item.r + 2),
+        x2: nearestX - ux * 2,
+        y2: nearestY - uy * 2,
+      };
+    }
+
+    results[item.id] = {
+      id: item.id,
+      x: chosen.lx,
+      y: chosen.ly,
+      anchor: chosen.anchor,
+      box: chosen.box,
+      leader,
+    };
+  }
+
+  return results;
+}
