@@ -69,6 +69,7 @@ import {
   resolvePersonAncestorHistory,
   type HistoryBranchFilter,
 } from '../lib/ancestorHistory.ts';
+import { buildHistoryStoriesAppendix } from '../lib/historyStories.ts';
 import { getActiveFamilyContent } from '../lib/familyContent.ts';
 import { buildRootPersonUrl } from '../lib/personLinks.ts';
 import type { DrawerTab } from '../lib/urlState.ts';
@@ -83,6 +84,7 @@ import { extractYear } from '../lib/dates.ts';
 import type { RelativeKind } from './AddRelativeModal.tsx';
 import { DateInput, isDateFieldValid } from './DateInput.tsx';
 import { GrandparentLineChips } from './GrandparentLineChip.tsx';
+import { useLoadedStoryBlocks } from './HistoryStoriesAppendix.tsx';
 import { NoteContent } from './NoteContent.tsx';
 import { NoteEditor } from './NoteEditor.tsx';
 import { PersonAvatar } from './PersonAvatar.tsx';
@@ -177,6 +179,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
   const [historyPrintView, setHistoryPrintView] = useState(false);
   const [printIncludeMaps, setPrintIncludeMaps] = useState(true);
   const [printIncludeDocs, setPrintIncludeDocs] = useState(true);
+  const [printIncludeStories, setPrintIncludeStories] = useState(true);
   const [printIncludeToc, setPrintIncludeToc] = useState(true);
   const [printLayout, setPrintLayout] = useState<'continuous' | 'letter'>('continuous');
   const [printShowPageNumbers, setPrintShowPageNumbers] = useState(true);
@@ -273,6 +276,21 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
     }
     return resolvePersonAncestorHistory(data, person.id, { track: historyTrack });
   }, [data, person, historyReaderOpen, historyTrack]);
+
+  const storiesAppendix = useMemo(() => {
+    if (!person || !historyReaderOpen) {
+      return { sections: [], totalStories: 0, totalReferences: 0 };
+    }
+    return buildHistoryStoriesAppendix(data, person.id, { track: historyTrack });
+  }, [data, person, historyReaderOpen, historyTrack]);
+
+  const hasStoriesAppendix =
+    storiesAppendix.totalStories + storiesAppendix.totalReferences > 0;
+
+  const loadedStories = useLoadedStoryBlocks(
+    storiesAppendix,
+    historyReaderOpen && !editingHistory && hasStoriesAppendix,
+  );
 
   const historySubject = useMemo(
     () =>
@@ -2362,6 +2380,8 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                   showDocuments
                   lineRootPersonId={person.id}
                   bottomLabel="Interactive migration map"
+                  storiesAppendix={hasStoriesAppendix ? storiesAppendix : undefined}
+                  loadedStories={hasStoriesAppendix ? loadedStories : undefined}
                   bottomSlot={
                     <MigrationView
                       data={data}
@@ -2469,6 +2489,17 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                   />
                   Include documents
                 </label>
+                {hasStoriesAppendix && (
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[#383F3A] select-none">
+                    <input
+                      type="checkbox"
+                      checked={printIncludeStories}
+                      onChange={(e) => setPrintIncludeStories(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-[#C7BEB0] accent-[#2C5B46]"
+                    />
+                    Include stories
+                  </label>
+                )}
                 <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[#383F3A] select-none">
                   <input
                     type="checkbox"
@@ -2478,6 +2509,11 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                   />
                   Table of contents
                 </label>
+                {hasStoriesAppendix && printIncludeStories && loadedStories.isLoading && (
+                  <span className="rounded-md border border-[#D8D0C2] bg-white px-2 py-1 font-mono-code text-[11px] text-[#59625C]">
+                    Loading stories ({loadedStories.loadedCount}/{loadedStories.totalCount})...
+                  </span>
+                )}
                 {printLayout === 'letter' && (
                   <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[#383F3A] select-none">
                     <input
@@ -2526,6 +2562,12 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                   lineRootPersonId={person.id}
                   bottomLabel={printIncludeMaps ? 'Ancestral migration map' : undefined}
                   bottomSlot={printBottomSlot}
+                  storiesAppendix={
+                    hasStoriesAppendix && printIncludeStories ? storiesAppendix : undefined
+                  }
+                  loadedStories={
+                    hasStoriesAppendix && printIncludeStories ? loadedStories : undefined
+                  }
                   printable
                   letterPagination={letterPaginationConfig}
                 />
@@ -2555,6 +2597,12 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                     lineRootPersonId={person.id}
                     bottomLabel={printIncludeMaps ? 'Ancestral migration map' : undefined}
                     bottomSlot={printBottomSlot}
+                    storiesAppendix={
+                      hasStoriesAppendix && printIncludeStories ? storiesAppendix : undefined
+                    }
+                    loadedStories={
+                      hasStoriesAppendix && printIncludeStories ? loadedStories : undefined
+                    }
                     printable
                   />
                 </article>

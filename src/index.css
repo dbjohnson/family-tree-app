@@ -1254,8 +1254,24 @@
   color: #701e2b !important;
 }
 .history-print-document .bg-\[\#FAF8F4\],
-.history-print-document .bg-\[\#FAF6EE\] {
+.history-print-document .bg-\[\#FAF6EE\],
+.history-print-document .bg-\[\#FCFBF8\] {
   background-color: #faf8f4 !important;
+}
+.history-print-document .bg-\[\#2C5B46\] {
+  background-color: #234b39 !important;
+  color: #ffffff !important;
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
+}
+:root[data-palette="indigo"] .history-print-document .bg-\[\#2C5B46\] {
+  background-color: #1e458f !important;
+}
+:root[data-palette="savoy"] .history-print-document .bg-\[\#2C5B46\] {
+  background-color: #284794 !important;
+}
+:root[data-palette="oxblood"] .history-print-document .bg-\[\#2C5B46\] {
+  background-color: #701e2b !important;
 }
 .history-print-document .bg-\[\#F3EEE4\] {
   background-color: #f4f1ea !important;
@@ -1271,7 +1287,9 @@
 .history-print-document .border-\[\#DFD7C8\],
 .history-print-document .border-\[\#CFC6B6\],
 .history-print-document .border-\[\#E5DDD0\],
-.history-print-document .border-\[\#D8D0C2\] {
+.history-print-document .border-\[\#D8D0C2\],
+.history-print-document .border-\[\#DDD5C7\],
+.history-print-document .border-\[\#D4CBB9\] {
   border-color: #d8d0c2 !important;
 }
 .history-print-document .divide-\[\#ECE5D8\] > :not(:last-child) {
@@ -1445,15 +1463,19 @@
     page-break-after: auto;
   }
 
-  .history-print-heading {
+  .history-print-heading,
+  .history-print-story-header {
     break-after: avoid;
     page-break-after: avoid;
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 
   .history-print-map,
   .history-print-doc,
   .history-print-legend,
-  .history-print-toc {
+  .history-print-toc,
+  .history-print-story-ref {
     break-inside: avoid;
     page-break-inside: avoid;
   }

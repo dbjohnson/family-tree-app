@@ -12,6 +12,15 @@ import {
   resolvePersonAncestorHistory,
 } from '../src/lib/ancestorHistory.ts';
 import {
+  decodeHtmlEntities,
+  parseArchivalHtmlToBlocks,
+  sanitizeArchivalHtml,
+} from '../src/lib/archivalHtml.ts';
+import {
+  buildHistoryStoriesAppendix,
+  isCemeteryTranscription,
+} from '../src/lib/historyStories.ts';
+import {
   resetActiveFamilyContent,
   setActiveFamilyContent,
 } from '../src/lib/familyContent.ts';
@@ -1297,4 +1306,211 @@ test('matchInsetMapLegendLines maps map legend keys and slot IDs onto grandparen
   const parsedMediaAlias = parseUiStateFromSearch(tree, '?section=media');
   assert.equal(parsedMediaAlias.section, 'data');
   assert.equal(parsedMediaAlias.dataTab, 'media');
+});
+
+test('isCemeteryTranscription excludes full cemetery transcriptions while preserving cemetery narratives', () => {
+  assert.equal(
+    isCemeteryTranscription({
+      title: 'Bear Creek Cemetery, Decatur County, Tennessee (TNGenWeb)',
+      filename: 'Bear Creek Cemetery, Decatur County, TN.htm',
+    }),
+    true,
+  );
+  assert.equal(
+    isCemeteryTranscription({
+      title: 'Evans Cemetery, Henderson County, Tennessee (TNGenWeb Transcription)',
+      filename: 'Evans Cemetery.htm',
+    }),
+    true,
+  );
+  assert.equal(
+    isCemeteryTranscription({
+      title: 'The Secret Cemetery in Pomfret',
+      filename: 'The Secret Cemetery in Pomfret.htm',
+    }),
+    false,
+  );
+  assert.equal(
+    isCemeteryTranscription({
+      title: 'Destruction of the Graves of Patience Morton and John Faunce',
+      filename: 'Destruction of the Graves.htm',
+    }),
+    false,
+  );
+  assert.equal(
+    isCemeteryTranscription({
+      title: 'Corinth Methodist Church, Decatur Co., TN',
+      filename: 'Corinth Methodist Church.htm',
+    }),
+    false,
+  );
+});
+
+test('buildHistoryStoriesAppendix organizes stories and PDF/DOC references by line, excludes cemetery transcriptions, and respects branch tracks', () => {
+  const tree = makeSyntheticTree();
+  // Add an unrelated disconnected person with a story to verify ancestral-tree scoping
+  tree.people.I99 = {
+    id: 'I99',
+    givenName: 'Unrelated',
+    surname: 'Stranger',
+    fullName: 'Unrelated Stranger',
+    sex: 'M',
+    residences: [],
+    events: [],
+    notes: [],
+    nameCitations: [],
+    citations: [],
+    media: [{ mediaId: 'M99' }],
+    familyAsSpouseIds: [],
+    familyAsChildIds: [],
+  };
+
+  tree.media = {
+    M1: {
+      id: 'M1',
+      file: './media/giovanni_story.htm',
+      filename: 'giovanni_story.htm',
+      format: 'htm',
+      type: 'DOCUMENT',
+      title: 'Letters from Bologna',
+    },
+    M2: {
+      id: 'M2',
+      file: './media/conti_memoir.html',
+      filename: 'conti_memoir.html',
+      format: 'html',
+      type: 'DOCUMENT',
+      title: 'Conti Family Memoir',
+    },
+    M3: {
+      id: 'M3',
+      file: './media/mercer_will.pdf',
+      filename: 'mercer_will.pdf',
+      format: 'pdf',
+      type: 'DOCUMENT',
+      title: 'Will of Arthur Mercer',
+    },
+    M4: {
+      id: 'M4',
+      file: './media/shared_chronicle.htm',
+      filename: 'shared_chronicle.htm',
+      format: 'htm',
+      type: 'DOCUMENT',
+      title: 'County Pioneer Chronicle',
+    },
+    M5: {
+      id: 'M5',
+      file: './media/oak_cemetery.htm',
+      filename: 'oak_cemetery.htm',
+      format: 'htm',
+      type: 'DOCUMENT',
+      title: 'Oak Hill Cemetery, Wayne County, Michigan (TNGenWeb Transcription)',
+    },
+    M6: {
+      id: 'M6',
+      file: './media/portrait.jpg',
+      filename: 'portrait.jpg',
+      format: 'jpg',
+      type: 'PHOTO',
+      title: 'Portrait',
+    },
+    M99: {
+      id: 'M99',
+      file: './media/stranger_story.htm',
+      filename: 'stranger_story.htm',
+      format: 'htm',
+      type: 'DOCUMENT',
+      title: 'Unrelated Story',
+    },
+  };
+
+  // Attach media to ancestors across lines:
+  // I4 = Giovanni Orlandi (Paternal Orlandi), I5 = Rosa Conti (Paternal Conti),
+  // I6 = Arthur Mercer (Maternal Mercer), I7 = Martha Bell/Kowalski (Maternal)
+  tree.people.I4.media.push({ mediaId: 'M1' }, { mediaId: 'M4' }, { mediaId: 'M5' }, { mediaId: 'M6' });
+  tree.people.I5.media.push({ mediaId: 'M2' });
+  tree.people.I6.media.push({ mediaId: 'M3' }, { mediaId: 'M4' });
+
+  const combined = buildHistoryStoriesAppendix(tree, 'I1', { track: 'all' });
+  assert.equal(combined.totalStories, 3);
+  assert.equal(combined.totalReferences, 1);
+  assert.deepEqual(
+    combined.sections.map((s) => `${s.letter}:${s.heading}`),
+    [
+      'A:Paternal Orlandi Line',
+      'B:Paternal Conti Line',
+      'C:Maternal Mercer Line',
+      'D:Shared Across Lines',
+    ],
+  );
+  assert.equal(combined.sections[0].stories[0].label, 'Story A.1');
+  assert.equal(combined.sections[0].stories[0].title, 'Letters from Bologna');
+  assert.equal(combined.sections[1].stories[0].label, 'Story B.1');
+  assert.equal(combined.sections[2].references[0].label, 'Ref C.1');
+  assert.equal(combined.sections[2].references[0].formatLabel, 'PDF');
+  assert.equal(combined.sections[3].stories[0].label, 'Story D.1');
+  assert.equal(combined.sections[3].stories[0].lines.length, 2);
+
+  // Cemetery transcription (M5), photo (M6), and unrelated stranger story (M99) must be excluded
+  const allIncludedIds = combined.sections.flatMap((s) => [
+    ...s.stories.map((x) => x.media.id),
+    ...s.references.map((x) => x.media.id),
+  ]);
+  assert.ok(!allIncludedIds.includes('M5'));
+  assert.ok(!allIncludedIds.includes('M6'));
+  assert.ok(!allIncludedIds.includes('M99'));
+
+  // Paternal track scopes strictly to paternal lines; M4 resolves to Paternal Orlandi on paternal track
+  const paternal = buildHistoryStoriesAppendix(tree, 'I1', { track: 'paternal' });
+  assert.equal(paternal.totalStories, 3);
+  assert.equal(paternal.totalReferences, 0);
+  assert.deepEqual(
+    paternal.sections.map((s) => s.heading),
+    ['Paternal Orlandi Line', 'Paternal Conti Line'],
+  );
+
+  // Maternal track scopes strictly to maternal lines; M4 resolves to Maternal Mercer on maternal track
+  const maternal = buildHistoryStoriesAppendix(tree, 'I1', { track: 'maternal' });
+  assert.equal(maternal.totalStories, 1);
+  assert.equal(maternal.totalReferences, 1);
+  assert.deepEqual(
+    maternal.sections.map((s) => s.heading),
+    ['Maternal Mercer Line'],
+  );
+  assert.equal(maternal.sections[0].stories[0].media.id, 'M4');
+  assert.equal(maternal.sections[0].references[0].media.id, 'M3');
+});
+
+test('parseArchivalHtmlToBlocks sanitizes Ancestry metadataxml stories, splits long blocks, and strips broken images', () => {
+  const rawHtml = `<!doctype html><html><body><metadataxml><content>
+    <h2>Family Narrative &amp; Notes</h2>
+    <p style="color: blue; font-family: Arial">First <strong>bold</strong> paragraph with <a href="https://example.org/doc">source link</a>.<img src="http://null/191.GIF" alt="broken"></p>
+    <div><p>Second paragraph inside a div.</p><p>Third paragraph.</p></div>
+    <blockquote>Quoted oral history&rsquo;s excerpt.</blockquote>
+    <img src="data:image/png;base64,iVBORw0KGgo=" alt="Historic portrait">
+    <script>alert('xss')</script>
+  </content></metadataxml></body></html>`;
+
+  const sanitized = sanitizeArchivalHtml(rawHtml);
+  assert.ok(!sanitized.includes('<script'));
+  assert.ok(!sanitized.includes('http://null/191.GIF'));
+  assert.ok(!sanitized.includes('color: blue'));
+
+  const blocks = parseArchivalHtmlToBlocks(rawHtml, 'htm');
+  assert.equal(blocks[0].kind, 'heading');
+  assert.equal(blocks[0].kind === 'heading' ? blocks[0].text : '', 'Family Narrative & Notes');
+  assert.equal(blocks[1].kind, 'paragraph');
+  if (blocks[1].kind === 'paragraph') {
+    assert.ok(blocks[1].runs.some((r) => r.bold && r.text === 'bold'));
+    assert.ok(blocks[1].runs.some((r) => r.href === 'https://example.org/doc'));
+  }
+  assert.ok(blocks.some((b) => b.kind === 'paragraph' && b.runs.map((r) => r.text).join('') === 'Second paragraph inside a div.'));
+  assert.ok(blocks.some((b) => b.kind === 'quote' && b.runs.map((r) => r.text).join('').includes('oral history\u2019s excerpt')));
+  assert.ok(blocks.some((b) => b.kind === 'image' && b.alt === 'Historic portrait'));
+
+  // Plain-text <br>-separated stories split cleanly into multiple paragraphs
+  const brStory = '<metadataxml><content>Line one.<br><br>Line two.<br><br>Line three.</content></metadataxml>';
+  const brBlocks = parseArchivalHtmlToBlocks(brStory, 'htm');
+  assert.equal(brBlocks.length, 3);
+  assert.equal(decodeHtmlEntities('Tom &amp; Jerry&#39;s &mdash; &quot;Story&quot;'), 'Tom & Jerry\'s \u2014 "Story"');
 });

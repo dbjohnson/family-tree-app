@@ -24,7 +24,7 @@ export type PrintFlowUnit =
   | {
       kind: 'toc';
       id: string;
-      entries: Array<{ key: string; label: string }>;
+      entries: Array<{ key: string; label: string; indent?: boolean }>;
       gapBefore?: number;
     }
   | {
@@ -63,7 +63,7 @@ const TABLE_FRAME_BUFFER = 10;
 const PAGE_SAFETY_BUFFER = 14;
 
 function renderLetterToc(
-  entries: Array<{ key: string; label: string }>,
+  entries: Array<{ key: string; label: string; indent?: boolean }>,
   pageByTocKey: Record<string, number>,
   showPageNumbers: boolean,
   isMeasuring: boolean,
@@ -85,8 +85,13 @@ function renderLetterToc(
                 ? String(pageByTocKey[entry.key])
                 : '';
             return (
-              <li key={entry.key} className="flex items-baseline gap-1.5">
-                <span className="min-w-0 shrink text-[#1A1F1C]">{entry.label}</span>
+              <li
+                key={entry.key}
+                className={`flex items-baseline gap-1.5 ${entry.indent ? 'pl-4 text-[11px] text-[#4A534D]' : ''}`}
+              >
+                <span className={`min-w-0 shrink ${entry.indent ? 'text-[#3C453F]' : 'text-[#1A1F1C]'}`}>
+                  {entry.label}
+                </span>
                 <span
                   aria-hidden="true"
                   className="min-w-[16px] flex-1 border-b border-dotted border-[#BDB4A3]"
@@ -112,10 +117,15 @@ function renderLetterToc(
       </div>
       <ol className="columns-1 gap-x-8 space-y-1 text-[11.5px] leading-snug text-[#2A312C] sm:columns-2">
         {entries.map((entry, idx) => (
-          <li key={entry.key} className="break-inside-avoid">
-            <span className="mr-1.5 font-mono-code text-[10px] text-[#6B736D]">
-              {String(idx + 1).padStart(2, '0')}.
-            </span>
+          <li
+            key={entry.key}
+            className={`break-inside-avoid ${entry.indent ? 'pl-4 text-[11px] text-[#4A534D]' : ''}`}
+          >
+            {!entry.indent && (
+              <span className="mr-1.5 font-mono-code text-[10px] text-[#6B736D]">
+                {String(idx + 1).padStart(2, '0')}.
+              </span>
+            )}
             <span>{entry.label}</span>
           </li>
         ))}

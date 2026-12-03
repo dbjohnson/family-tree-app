@@ -26,12 +26,11 @@ import type { MediaPersonTagInput } from '../lib/treeOps.ts';
 import {
   formatBytes,
   formatLifespan,
-  formatMediaUrl,
   getMediaAssetUrl,
   isDocumentMedia,
   isVideoMedia,
 } from '../lib/dates.ts';
-import { getRemoteAuthHeaders, useStaticAssetPaths } from '../lib/staticSite.ts';
+import { fetchArchivalDocumentRaw, sanitizeArchivalHtml } from '../lib/archivalHtml.ts';
 import { NoteContent } from './NoteContent.tsx';
 
 export interface LightboxMediaEntry {
@@ -53,42 +52,6 @@ interface MediaLightboxProps {
   onUpdateHighlights?: (mediaId: string, highlights: MediaHighlight[]) => void;
   onUpsertTag?: (mediaId: string, tag: MediaPersonTagInput) => void;
   onRemoveTag?: (mediaId: string, tagId: string) => void;
-}
-
-function stripLegacyInlineColors(styleText: string): string {
-  return styleText
-    .split(';')
-    .map((decl) => decl.trim())
-    .filter((decl) => {
-      if (!decl) return false;
-      const prop = decl.split(':')[0]?.trim().toLowerCase() || '';
-      return !['color', 'background', 'background-color', 'mso-highlight', 'font-family'].includes(prop);
-    })
-    .join('; ');
-}
-
-function sanitizeArchivalHtml(raw: string): string {
-  const contentMatch = raw.match(/<content>([\s\S]*?)<\/content>/i);
-  const bodyMatch = raw.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
-  let html = contentMatch ? contentMatch[1] : bodyMatch ? bodyMatch[1] : raw;
-  html = html
-    .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/<style[\s\S]*?<\/style>/gi, '')
-    .replace(/<(?:meta|link)[^>]*>/gi, '')
-    .replace(/\son\w+="[^"]*"/gi, '')
-    .replace(/\son\w+='[^']*'/gi, '')
-    // Strip legacy HTML presentational color/background attributes (<font color="blue">, bgcolor, etc.)
-    .replace(/\s(?:color|bgcolor|background|text|link|vlink|alink)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    // Strip inline color/background/font-family CSS declarations so documents follow light/dark theme cleanly
-    .replace(/\sstyle\s*=\s*"([^"]*)"/gi, (_m, css: string) => {
-      const cleaned = stripLegacyInlineColors(css);
-      return cleaned ? ` style="${cleaned}"` : '';
-    })
-    .replace(/\sstyle\s*=\s*'([^']*)'/gi, (_m, css: string) => {
-      const cleaned = stripLegacyInlineColors(css);
-      return cleaned ? ` style='${cleaned}'` : '';
-    });
-  return html.trim();
 }
 
 export const MediaLightbox: React.FC<MediaLightboxProps> = ({
@@ -382,22 +345,8 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
     let active = true;
     setDocHtml(null);
     setDocError(null);
-    const loadDoc = useStaticAssetPaths()
-      ? fetch(formatMediaUrl(item.file)).then((r) => {
-          if (!r.ok) throw new Error(`HTTP ${r.status}`);
-          return r.text();
-        })
-      : fetch(`/api/media/document?file=${encodeURIComponent(item.filename)}`, {
-          headers: getRemoteAuthHeaders(),
-          credentials: 'same-origin',
-        })
-          .then((r) => {
-            if (!r.ok) throw new Error(`HTTP ${r.status}`);
-            return r.json() as Promise<{ html: string }>;
-          })
-          .then((res) => res.html);
 
-    loadDoc
+    fetchArchivalDocumentRaw(item)
       .then((rawHtml) => {
         if (active) setDocHtml(sanitizeArchivalHtml(rawHtml));
       })

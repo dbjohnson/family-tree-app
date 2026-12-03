@@ -46,6 +46,13 @@ import {
   matchHistoryDocumentPlateIds,
   type HistoryDocumentPlateSpec,
 } from '../lib/historyDocuments.ts';
+import type { HistoryStoriesAppendix } from '../lib/historyStories.ts';
+import {
+  buildStoriesAppendixPrintFlowUnits,
+  getStoriesAppendixTocEntries,
+  HistoryStoriesAppendixView,
+  type LoadedStoriesState,
+} from './HistoryStoriesAppendix.tsx';
 
 interface NoteContentProps {
   text: string;
@@ -60,6 +67,8 @@ interface NoteContentProps {
   letterPagination?: LetterPaginationConfig;
   bottomSlot?: React.ReactNode;
   bottomLabel?: string;
+  storiesAppendix?: HistoryStoriesAppendix;
+  loadedStories?: LoadedStoriesState;
   onSelectPerson?: (personId: string) => void;
   onOpenMediaById?: (mediaId: string) => void;
   peopleById?: Record<string, Person>;
@@ -533,6 +542,8 @@ export const NoteContent: React.FC<NoteContentProps> = ({
   letterPagination,
   bottomSlot,
   bottomLabel,
+  storiesAppendix,
+  loadedStories,
   onSelectPerson,
   onOpenMediaById,
   peopleById,
@@ -542,6 +553,7 @@ export const NoteContent: React.FC<NoteContentProps> = ({
   const hoverTimerRef = useRef<number | null>(null);
   const headingRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const bottomSlotRef = useRef<HTMLDivElement | null>(null);
+  const appendixAnchorRefs = useRef<Record<string, HTMLElement | null>>({});
 
   const clearHoverTimer = () => {
     if (hoverTimerRef.current !== null) {
@@ -606,6 +618,16 @@ export const NoteContent: React.FC<NoteContentProps> = ({
       )
       .filter((x): x is { blockIdx: number; label: string } => x !== null);
   }, [blocks, showToc]);
+
+  const appendixTocEntries = useMemo(
+    () => (storiesAppendix ? getStoriesAppendixTocEntries(storiesAppendix) : []),
+    [storiesAppendix],
+  );
+
+  const hasVisibleToc =
+    showToc &&
+    tocItems.length + (bottomSlot && bottomLabel ? 1 : 0) + (appendixTocEntries.length > 0 ? 1 : 0) >=
+      2;
 
   const lineIndex = useMemo<GrandparentalLineIndex | null>(() => {
     if (!treeData || (!showLineChips && !showDocuments)) return null;
@@ -739,13 +761,18 @@ export const NoteContent: React.FC<NoteContentProps> = ({
     const insetMaps = showInsetMaps ? getHistoryInsetMaps() : {};
 
     const pushToc = () => {
-      if (showToc && tocItems.length >= 2) {
-        const entries = tocItems.map((item) => ({
-          key: `block-${item.blockIdx}`,
-          label: item.label,
-        }));
+      if (hasVisibleToc) {
+        const entries: Array<{ key: string; label: string; indent?: boolean }> = tocItems.map(
+          (item) => ({
+            key: `block-${item.blockIdx}`,
+            label: item.label,
+          }),
+        );
         if (bottomSlot && bottomLabel) {
           entries.push({ key: 'bottom', label: bottomLabel });
+        }
+        for (const aEntry of appendixTocEntries) {
+          entries.push(aEntry);
         }
         units.push({
           kind: 'toc',
@@ -923,6 +950,10 @@ export const NoteContent: React.FC<NoteContentProps> = ({
       });
     }
 
+    if (storiesAppendix && storiesAppendix.sections.length > 0 && loadedStories) {
+      units.push(...buildStoriesAppendixPrintFlowUnits(storiesAppendix, loadedStories));
+    }
+
     return units;
   }, [
     printable,
@@ -933,10 +964,13 @@ export const NoteContent: React.FC<NoteContentProps> = ({
     showInsetMaps,
     showLineChips,
     lineIndex,
-    showToc,
+    hasVisibleToc,
     tocItems,
+    appendixTocEntries,
     bottomSlot,
     bottomLabel,
+    storiesAppendix,
+    loadedStories,
     documentPlatesAfterBlockIdx,
     sectionLinesByHeadingIdx,
     insetMapByBlockIdx,
@@ -973,7 +1007,7 @@ export const NoteContent: React.FC<NoteContentProps> = ({
     ) : null;
 
   const tocNode =
-    showToc && tocItems.length >= 2 ? (
+    hasVisibleToc ? (
       printable ? (
         <nav
           aria-label="Table of contents"
@@ -999,6 +1033,19 @@ export const NoteContent: React.FC<NoteContentProps> = ({
                 <span>{bottomLabel}</span>
               </li>
             )}
+            {appendixTocEntries.map((entry) => (
+              <li
+                key={entry.key}
+                className={`break-inside-avoid ${entry.indent ? 'pl-4 text-[11px] text-[#4A534D]' : ''}`}
+              >
+                {!entry.indent && (
+                  <span className="mr-1.5 font-mono-code text-[10px] text-[#6B736D]">
+                    {String(tocItems.length + (bottomSlot && bottomLabel ? 2 : 1)).padStart(2, '0')}.
+                  </span>
+                )}
+                <span>{entry.label}</span>
+              </li>
+            ))}
           </ol>
         </nav>
       ) : (
@@ -1043,6 +1090,26 @@ export const NoteContent: React.FC<NoteContentProps> = ({
                 </button>
               </li>
             )}
+            {appendixTocEntries.map((entry) => (
+              <li key={entry.key} className={entry.indent ? 'pl-4' : ''}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    appendixAnchorRefs.current[entry.key]?.scrollIntoView({
+                      behavior: 'smooth',
+                      block: 'start',
+                    });
+                  }}
+                  className={`cursor-pointer text-left underline decoration-[#2C5B46]/35 underline-offset-2 transition hover:text-[#1D4030] hover:decoration-[#2C5B46] ${
+                    entry.indent
+                      ? 'text-[11.5px] font-normal text-[#3C5E4D]'
+                      : 'text-xs font-medium text-[#2C5B46]'
+                  }`}
+                >
+                  {entry.label}
+                </button>
+              </li>
+            ))}
           </ul>
         </nav>
       )
@@ -1228,6 +1295,18 @@ export const NoteContent: React.FC<NoteContentProps> = ({
           }
         })}
         {bottomNode}
+        {storiesAppendix && storiesAppendix.sections.length > 0 && loadedStories && (
+          <HistoryStoriesAppendixView
+            appendix={storiesAppendix}
+            loaded={loadedStories}
+            printable={printable}
+            onSelectPerson={onSelectPerson}
+            onOpenMediaById={onOpenMediaById}
+            registerAnchorRef={(key, el) => {
+              appendixAnchorRefs.current[key] = el;
+            }}
+          />
+        )}
       </div>
 
       {hoverState?.kind === 'person' && (
