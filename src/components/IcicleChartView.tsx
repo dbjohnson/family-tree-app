@@ -590,7 +590,7 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
                   className="h-11 w-11 shrink-0 border border-[#DED6C8]"
                 />
               ) : (
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#E8F1EC] font-display text-sm font-bold text-[#2C5B46]">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#EAF2ED] font-display text-sm font-bold text-[#2C5B46]">
                   {initials(focusPerson)}
                 </div>
               )}
