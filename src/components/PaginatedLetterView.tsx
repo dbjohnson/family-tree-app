@@ -9,6 +9,7 @@ import {
   type PaginatableItem,
   type PaginatedResult,
 } from '../lib/printPagination.ts';
+import { resampleContainerImagesForPrint } from '../lib/printImageResample.ts';
 
 export interface TocEntry {
   key: string;
@@ -167,7 +168,12 @@ export const PaginatedLetterView: React.FC<PaginatedLetterViewProps> = ({
   bodyClassName = 'text-[13px] leading-[1.62]',
 }) => {
   const measureRef = useRef<HTMLDivElement | null>(null);
+  const stackRef = useRef<HTMLDivElement | null>(null);
   const rafRef = useRef<number | null>(null);
+  const [printImagesState, setPrintImagesState] = useState<{
+    ready: boolean;
+    resampled: number;
+  }>({ ready: false, resampled: 0 });
 
   const unitById = useMemo(() => {
     const map = new Map<string, PrintFlowUnit>();
@@ -369,10 +375,38 @@ export const PaginatedLetterView: React.FC<PaginatedLetterViewProps> = ({
     };
   }, [units, scheduleRecompute]);
 
+  const padEvenVerso = Boolean(config.includeBleed) && pagination.pages.length % 2 === 1;
+  const renderedPages = padEvenVerso ? [...pagination.pages, []] : pagination.pages;
+  const totalPages = renderedPages.length;
+
   const { onPageCountChange } = config;
   useEffect(() => {
-    onPageCountChange?.(pagination.pages.length);
-  }, [pagination.pages.length, onPageCountChange]);
+    onPageCountChange?.(totalPages);
+  }, [totalPages, onPageCountChange]);
+
+  // Upsample any low-resolution raster images inside rendered sheets to >= 300 ppi
+  // at their physical print size so browser print and CLI PDF exports pass printer preflight.
+  useEffect(() => {
+    const stack = stackRef.current;
+    if (!stack) return;
+    let cancelled = false;
+    setPrintImagesState((prev) => (prev.ready ? { ...prev, ready: false } : prev));
+    void resampleContainerImagesForPrint(stack, {
+      isCancelled: () => cancelled,
+    }).then((result) => {
+      if (!cancelled) {
+        setPrintImagesState({ ready: true, resampled: result.resampled });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    pagination.pages,
+    config.includeBleed,
+    config.mirrorFacingPages,
+    config.showPageNumbers,
+  ]);
 
   const renderFooter = (pageNum: number, totalPages: number) => {
     const mirrorEven = Boolean(config.mirrorFacingPages) && pageNum % 2 === 0;
@@ -571,7 +605,6 @@ export const PaginatedLetterView: React.FC<PaginatedLetterViewProps> = ({
       );
     });
 
-  const totalPages = pagination.pages.length;
   const pageSizeCss = config.includeBleed ? '8.75in 11.25in' : 'letter';
 
   return (
@@ -601,8 +634,13 @@ export const PaginatedLetterView: React.FC<PaginatedLetterViewProps> = ({
       </div>
 
       {/* Rendered 8.5 x 11 paper sheets */}
-      <div className="history-print-letter-stack flex flex-col items-center gap-6">
-        {pagination.pages.map((pageUnitIds, pageIdx) => {
+      <div
+        ref={stackRef}
+        data-print-images-ready={printImagesState.ready ? 'true' : 'false'}
+        data-print-images-resampled={String(printImagesState.resampled)}
+        className="history-print-letter-stack flex flex-col items-center gap-6"
+      >
+        {renderedPages.map((pageUnitIds, pageIdx) => {
           const pageUnits = pageUnitIds
             .map((id) => unitById.get(id))
             .filter((u): u is PrintFlowUnit => Boolean(u));
@@ -624,6 +662,24 @@ export const PaginatedLetterView: React.FC<PaginatedLetterViewProps> = ({
             '--sheet-pad-bottom': `${metrics.padBottomIn}in`,
             '--sheet-pad-left': `${metrics.padLeftIn}in`,
           } as React.CSSProperties;
+          if (padEvenVerso && pageIdx === renderedPages.length - 1 && pageUnits.length === 0) {
+            return (
+              <article
+                key={pageNum}
+                data-page-number={pageNum}
+                data-page-role="blank-verso"
+                data-bleed={config.includeBleed ? 'true' : 'false'}
+                data-side={metrics.isRecto ? 'right' : 'left'}
+                aria-label="Blank verso page"
+                className="history-print-document history-print-letter-sheet relative flex flex-col overflow-hidden rounded-sm border border-[#D8D0C2] bg-white shadow-lg"
+                style={sheetStyle}
+              >
+                <div className="min-h-0 flex-1" aria-hidden="true">
+                  &nbsp;
+                </div>
+              </article>
+            );
+          }
           const coverUnit =
             pageUnits.length === 1 && pageUnits[0].kind === 'cover' ? pageUnits[0] : null;
 

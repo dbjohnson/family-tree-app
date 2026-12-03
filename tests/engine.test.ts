@@ -54,6 +54,11 @@ import {
 } from '../src/lib/mediaUpload.ts';
 import { cleanupTreeData, normalizePlace } from '../src/lib/normalize.ts';
 import {
+  applySubtleUnsharpMask,
+  computePrintImageResamplePlan,
+  isRasterImageSrc,
+} from '../src/lib/printImageResample.ts';
+import {
   applySectionNumberToTokens,
   collectSectionPersonIdsByHeadingIdx,
   extractCoverIntro,
@@ -2117,4 +2122,67 @@ test('collectFocusPath traces ancestor, descendant, spouse, and sibling paths in
     assert.ok(f4Marriage?.relatedNodeKeys?.includes(spouseNode.key));
     assert.ok(f4Marriage?.relatedNodeKeys?.includes(childNode.key));
   }
+});
+
+test('printImageResample detects low-DPI images, preserves aspect ratio, skips high-DPI/SVGs, and sharpens RGBA buffers', () => {
+  // 405x287 px rendered at 405x287 CSS px (4.22" x 2.99" = 96 ppi) -> resampled to ~320 ppi
+  const lowDpi = computePrintImageResamplePlan({
+    naturalWidth: 405,
+    naturalHeight: 287,
+    renderedWidthPx: 405,
+    renderedHeightPx: 287,
+  });
+  assert.equal(lowDpi.needsResample, true);
+  assert.equal(Math.round(lowDpi.effectiveDpi), 96);
+  assert.equal(lowDpi.targetWidth, 1350);
+  assert.equal(lowDpi.targetHeight, 957);
+  // Preserves original aspect ratio within 0.002
+  assert.ok(Math.abs(lowDpi.targetWidth / lowDpi.targetHeight - 405 / 287) < 0.002);
+
+  // Already >= 300 ppi (1800x1200 rendered at 5.0" x 3.33" = 360 ppi) -> left untouched
+  const highDpi = computePrintImageResamplePlan({
+    naturalWidth: 1800,
+    naturalHeight: 1200,
+    renderedWidthPx: 480,
+    renderedHeightPx: 320,
+  });
+  assert.equal(highDpi.needsResample, false);
+  assert.equal(highDpi.targetWidth, 1800);
+  assert.equal(highDpi.targetHeight, 1200);
+
+  // Clamps very large target scale to maxDimension (4096) and maxScale (6)
+  const tiny = computePrintImageResamplePlan({
+    naturalWidth: 100,
+    naturalHeight: 100,
+    renderedWidthPx: 800,
+    renderedHeightPx: 800,
+  });
+  assert.equal(tiny.needsResample, true);
+  assert.equal(tiny.scale, 6);
+  assert.equal(tiny.targetWidth, 600);
+
+  // Raster vs SVG source detection
+  assert.equal(isRasterImageSrc('./media/history-docs/photo.jpg'), true);
+  assert.equal(isRasterImageSrc('data:image/jpeg;base64,abc'), true);
+  assert.equal(isRasterImageSrc('data:image/svg+xml;utf8,<svg/>'), false);
+  assert.equal(isRasterImageSrc('/assets/map.svg?v=2'), false);
+  assert.equal(isRasterImageSrc(''), false);
+
+  // Subtle unsharp mask enhances high-contrast edges and detects alpha
+  const w = 5;
+  const h = 5;
+  const buf = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) {
+    const val = i === 12 ? 220 : 40; // bright center pixel
+    buf[i * 4] = val;
+    buf[i * 4 + 1] = val;
+    buf[i * 4 + 2] = val;
+    buf[i * 4 + 3] = 255;
+  }
+  const hasAlphaOpaque = applySubtleUnsharpMask(buf, w, h, 0.3, 3);
+  assert.equal(hasAlphaOpaque, false);
+  assert.ok(buf[12 * 4] > 220, 'center bright pixel should sharpen upward');
+
+  buf[3] = 128;
+  assert.equal(applySubtleUnsharpMask(buf, w, h, 0.3, 3), true);
 });

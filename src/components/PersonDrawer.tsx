@@ -43,6 +43,7 @@ import type {
   Sex,
 } from '../types/familyTree.ts';
 import { getNoteBody, getNoteTitle, toPersonNote } from '../lib/noteFormat.ts';
+import { resampleContainerImagesForPrint } from '../lib/printImageResample.ts';
 import {
   formatLifespan,
   getMediaAssetUrl,
@@ -188,6 +189,8 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
   const [printBookBleed, setPrintBookBleed] = useState(false);
   const [printMirrorPages, setPrintMirrorPages] = useState(true);
   const [printPageCount, setPrintPageCount] = useState<number | null>(null);
+  const [preparingPrint, setPreparingPrint] = useState(false);
+  const printSheetWrapRef = useRef<HTMLDivElement>(null);
   const [linkCopied, setLinkCopied] = useState(false);
   const [showAllResearchLinks, setShowAllResearchLinks] = useState(false);
   const [croppingPhoto, setCroppingPhoto] = useState<MediaItem | null>(null);
@@ -2611,16 +2614,31 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                 )}
                 <button
                   type="button"
-                  onClick={() => window.print()}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#2C5B46] px-3.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#224837]"
+                  disabled={preparingPrint}
+                  onClick={async () => {
+                    const wrap = printSheetWrapRef.current;
+                    if (wrap) {
+                      setPreparingPrint(true);
+                      try {
+                        const target =
+                          wrap.querySelector<HTMLElement>('.history-print-letter-stack') ?? wrap;
+                        await resampleContainerImagesForPrint(target);
+                      } finally {
+                        setPreparingPrint(false);
+                      }
+                    }
+                    window.print();
+                  }}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#2C5B46] px-3.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#224837] disabled:cursor-wait disabled:opacity-70"
                 >
                   <Printer className="h-3.5 w-3.5" />
-                  Print / Save PDF
+                  {preparingPrint ? 'Preparing 300 DPI images...' : 'Print / Save PDF'}
                 </button>
               </div>
             </div>
 
             <div
+              ref={printSheetWrapRef}
               className={
                 historyPrintView
                   ? printLayout === 'letter'

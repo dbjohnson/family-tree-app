@@ -301,8 +301,27 @@ async function main() {
         prevCount = count;
       }
 
+      // Wait for PaginatedLetterView's 300+ ppi print image resampling pass to complete
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector('.history-print-letter-stack')
+            ?.getAttribute('data-print-images-ready') === 'true',
+        { timeout: 60_000 },
+      );
+
       const sheetCount = await page.locator('.history-print-letter-sheet').count();
-      console.log(`Paginated ${sheetCount} sheets (bleed=${opts.bleed}, mirror=${opts.mirror})`);
+      const resampledCount = await page.evaluate(
+        () =>
+          Number(
+            document
+              .querySelector('.history-print-letter-stack')
+              ?.getAttribute('data-print-images-resampled') || '0',
+          ),
+      );
+      console.log(
+        `Paginated ${sheetCount} sheets (bleed=${opts.bleed}, mirror=${opts.mirror}, resampledImages=${resampledCount})`,
+      );
 
       await page.pdf({
         path: tmpRaw,
