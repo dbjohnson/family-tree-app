@@ -620,6 +620,607 @@
 :root.dark[data-palette="indigo"] .text-\[\#8D938E\],
 :root.dark[data-palette="indigo"] .text-\[\#999F9A\] { color: #8296ba; }
 
+/* ============================================================================
+ * Optional palette: Savoy blue (`FAMILY_THEME=savoy`)
+ * Activated via <html data-palette="savoy"> from FAMILY_THEME env var or
+ * family.config.json; print sheets (.history-print-document) remain light paper.
+ * ============================================================================ */
+
+:root[data-palette="savoy"] {
+  --plate-header-bg: #14224a;
+  --plate-header-accent: #d4e2ff;
+  --tree-edge-line: #8196c4;
+  --tree-edge-placeholder: #b6c4e3;
+  --mig-map-bg: #e2eaf8;
+  --mig-state-fill: #f3f6fd;
+  --mig-state-stroke: #b8c7e6;
+  --mig-state-label: #687ba6;
+}
+
+:root[data-palette="savoy"] body {
+  background-color: #eef2fa;
+  color: #131b2e;
+}
+
+:root[data-palette="savoy"] .tree-canvas-bg {
+  background-color: #ecf1fa;
+  background-image:
+    radial-gradient(ellipse at 50% 0%, rgba(51, 87, 176, 0.08), transparent 65%),
+    radial-gradient(rgba(51, 87, 176, 0.16) 1px, transparent 1px);
+  background-size: 100% 100%, 24px 24px;
+}
+
+:root[data-palette="savoy"] ::selection {
+  background-color: rgba(51, 87, 176, 0.22);
+  color: #131b2e;
+}
+
+:root[data-palette="savoy"] .archival-doc a,
+:root[data-palette="savoy"] .archival-doc a * {
+  color: #3357b0 !important;
+}
+
+/* Savoy blue light-mode surfaces, borders, and accents */
+:root[data-palette="savoy"] .bg-\[\#F6F2EA\] { background-color: #eef2fa; }
+:root[data-palette="savoy"] .bg-\[\#FFFDF9\] { background-color: #fbfdff; }
+:root[data-palette="savoy"] .bg-\[\#FFFDF9\]\/95 { background-color: rgba(251, 253, 255, 0.95); }
+:root[data-palette="savoy"] .bg-\[\#FFFDF9\]\/92,
+:root[data-palette="savoy"] .bg-\[\#FFFDF9\]\/90 { background-color: rgba(251, 253, 255, 0.92); }
+:root[data-palette="savoy"] .bg-\[\#FFFDF9\]\/80 { background-color: rgba(251, 253, 255, 0.85); }
+:root[data-palette="savoy"] .bg-\[\#FAF6EE\],
+:root[data-palette="savoy"] .bg-\[\#FAF8F4\] { background-color: #f2f5fc; }
+:root[data-palette="savoy"] .bg-\[\#FAF6EE\]\/60 { background-color: rgba(242, 245, 252, 0.65); }
+:root[data-palette="savoy"] .bg-\[\#FAF6EE\]\/50 { background-color: rgba(242, 245, 252, 0.55); }
+:root[data-palette="savoy"] .bg-\[\#FCF9F3\] { background-color: #f6f9fe; }
+:root[data-palette="savoy"] .bg-\[\#F3EEE4\] { background-color: #e8eef9; }
+:root[data-palette="savoy"] .bg-\[\#EFE9DC\],
+:root[data-palette="savoy"] .bg-\[\#EFEAE0\],
+:root[data-palette="savoy"] .bg-\[\#F2ECE0\] { background-color: #e2e9f7; }
+:root[data-palette="savoy"] .bg-\[\#ECE5D8\] { background-color: #dbe4f5; }
+:root[data-palette="savoy"] .bg-\[\#F6FAF7\] { background-color: #eef3fd; }
+:root[data-palette="savoy"] .bg-\[\#EAF2ED\] { background-color: #e1ebfc; }
+:root[data-palette="savoy"] .bg-\[\#2C5B46\] { background-color: #3357b0; }
+:root[data-palette="savoy"] .bg-\[\#2C5B46\]\/90 { background-color: rgba(51, 87, 176, 0.9); }
+:root[data-palette="savoy"] .hover\:bg-\[\#224837\]:hover,
+:root[data-palette="savoy"] .hover\:bg-\[\#2C5B46\]:hover { background-color: #254596; }
+:root[data-palette="savoy"] .bg-\[\#2C5B46\]\/10 { background-color: rgba(51, 87, 176, 0.1); }
+:root[data-palette="savoy"] .bg-\[\#2C5B46\]\/12 { background-color: rgba(51, 87, 176, 0.13); }
+:root[data-palette="savoy"] .bg-\[\#2C5B46\]\/15 { background-color: rgba(51, 87, 176, 0.16); }
+:root[data-palette="savoy"] .hover\:bg-\[\#2C5B46\]\/20:hover { background-color: rgba(51, 87, 176, 0.22); }
+:root[data-palette="savoy"] .hover\:bg-\[\#2C5B46\]\/25:hover { background-color: rgba(51, 87, 176, 0.27); }
+:root[data-palette="savoy"] .text-\[\#2C5B46\] { color: #3357b0; }
+:root[data-palette="savoy"] .text-\[\#234B39\] { color: #274694; }
+:root[data-palette="savoy"] .accent-\[\#2C5B46\] { accent-color: #3357b0; }
+:root[data-palette="savoy"] .hover\:text-\[\#2C5B46\]:hover,
+:root[data-palette="savoy"] .hover\:text-\[\#1D4030\]:hover,
+:root[data-palette="savoy"] .group:hover .group-hover\:text-\[\#2C5B46\] { color: #24428e; }
+:root[data-palette="savoy"] .border-\[\#2C5B46\],
+:root[data-palette="savoy"] .hover\:border-\[\#2C5B46\]:hover,
+:root[data-palette="savoy"] .focus\:border-\[\#2C5B46\]:focus,
+:root[data-palette="savoy"] .focus-within\:border-\[\#2C5B46\]:focus-within { border-color: #3357b0; }
+:root[data-palette="savoy"] .border-\[\#2C5B46\]\/45 { border-color: rgba(51, 87, 176, 0.45); }
+:root[data-palette="savoy"] .border-\[\#2C5B46\]\/70 { border-color: rgba(51, 87, 176, 0.7); }
+:root[data-palette="savoy"] .border-\[\#2C5B46\]\/80 { border-color: rgba(51, 87, 176, 0.8); }
+:root[data-palette="savoy"] .ring-\[\#2C5B46\],
+:root[data-palette="savoy"] .focus-visible\:ring-\[\#2C5B46\]:focus-visible { --tw-ring-color: #3357b0; }
+:root[data-palette="savoy"] .ring-\[\#2C5B46\]\/25 { --tw-ring-color: rgba(51, 87, 176, 0.28); }
+:root[data-palette="savoy"] .ring-\[\#2C5B46\]\/50 { --tw-ring-color: rgba(51, 87, 176, 0.5); }
+:root[data-palette="savoy"] .decoration-\[\#2C5B46\]\/35 { text-decoration-color: rgba(51, 87, 176, 0.35); }
+:root[data-palette="savoy"] .decoration-\[\#2C5B46\]\/40 { text-decoration-color: rgba(51, 87, 176, 0.4); }
+:root[data-palette="savoy"] .decoration-\[\#2C5B46\]\/45 { text-decoration-color: rgba(51, 87, 176, 0.45); }
+:root[data-palette="savoy"] .hover\:decoration-\[\#2C5B46\]:hover { text-decoration-color: #3357b0; }
+:root[data-palette="savoy"] .border-\[\#DDD5C7\],
+:root[data-palette="savoy"] .border-\[\#DED6C8\],
+:root[data-palette="savoy"] .border-\[\#DFD7C8\],
+:root[data-palette="savoy"] .border-\[\#D8D0C2\],
+:root[data-palette="savoy"] .border-\[\#D4CBB9\],
+:root[data-palette="savoy"] .border-\[\#DCE5DF\],
+:root[data-palette="savoy"] .border-\[\#DFE7E2\] { border-color: #cbd7f0; }
+:root[data-palette="savoy"] .border-\[\#E7E0D3\],
+:root[data-palette="savoy"] .border-\[\#E5DDD0\],
+:root[data-palette="savoy"] .border-\[\#ECE5D8\] { border-color: #dde5f6; }
+
+/* Savoy blue dark-mode: deep cobalt-sapphire palette */
+:root.dark[data-palette="savoy"] {
+  --plate-header-bg: #162652;
+  --plate-header-accent: #d0e0ff;
+  --tree-edge-spouse: #dc9276;
+  --tree-edge-placeholder: #364b78;
+  --tree-edge-line: #4d68a1;
+  --mig-map-bg: #070c1a;
+  --mig-state-fill: #121c36;
+  --mig-state-stroke: #2a3f70;
+  --mig-state-label: #778ebd;
+  --mig-label-text: #ecf1fd;
+  --mig-label-halo: #121c36;
+}
+
+:root.dark[data-palette="savoy"] body {
+  background-color: #0a1020;
+  color: #ecf1fd;
+}
+
+:root.dark[data-palette="savoy"] .tree-canvas-bg {
+  background-color: #0a1020;
+  background-image:
+    radial-gradient(ellipse at 50% 0%, rgba(59, 108, 224, 0.15), transparent 60%),
+    radial-gradient(rgba(128, 166, 255, 0.14) 1px, transparent 1px);
+  background-size: 100% 100%, 24px 24px;
+}
+
+:root.dark[data-palette="savoy"] ::selection,
+:root.dark[data-palette="savoy"] .archival-doc ::selection {
+  background-color: #3357b0 !important;
+  color: #f4f8ff !important;
+}
+
+:root.dark[data-palette="savoy"] .archival-doc a,
+:root.dark[data-palette="savoy"] .archival-doc a * {
+  color: #80a6ff !important;
+}
+
+:root.dark[data-palette="savoy"] .bg-\[\#F6F2EA\] { background-color: #0a1020; }
+:root.dark[data-palette="savoy"] .bg-\[\#FFFDF9\] { background-color: #10182e; }
+:root.dark[data-palette="savoy"] .bg-\[\#FAF6EE\] { background-color: #0d1427; }
+:root.dark[data-palette="savoy"] .bg-\[\#FAF6EE\]\/95 { background-color: rgba(16, 24, 46, 0.96); }
+:root.dark[data-palette="savoy"] .bg-\[\#FAF8F4\] { background-color: #0e1529; }
+:root.dark[data-palette="savoy"] .bg-\[\#FCF9F3\] { background-color: #141f3b; }
+:root.dark[data-palette="savoy"] .bg-\[\#FDF8EC\] { background-color: #121c36; }
+:root.dark[data-palette="savoy"] .bg-white { background-color: #182444; }
+:root.dark[data-palette="savoy"] .bg-white\/95 { background-color: rgba(16, 24, 46, 0.95); }
+:root.dark[data-palette="savoy"] .bg-white\/90 { background-color: rgba(24, 36, 68, 0.92); }
+:root.dark[data-palette="savoy"] .bg-white\/80 { background-color: rgba(24, 36, 68, 0.85); }
+:root.dark[data-palette="savoy"] .bg-\[\#FFFDF9\]\/95 { background-color: rgba(16, 24, 46, 0.95); }
+:root.dark[data-palette="savoy"] .bg-\[\#FFFDF9\]\/92,
+:root.dark[data-palette="savoy"] .bg-\[\#FFFDF9\]\/90 { background-color: rgba(16, 24, 46, 0.92); }
+:root.dark[data-palette="savoy"] .bg-\[\#FFFDF9\]\/80 { background-color: rgba(16, 24, 46, 0.85); }
+:root.dark[data-palette="savoy"] .bg-\[\#FAF6EE\]\/60 { background-color: rgba(13, 20, 39, 0.65); }
+:root.dark[data-palette="savoy"] .bg-\[\#FAF6EE\]\/50 { background-color: rgba(13, 20, 39, 0.55); }
+:root.dark[data-palette="savoy"] .bg-\[\#F3EEE4\] { background-color: #1a274a; }
+:root.dark[data-palette="savoy"] .bg-\[\#EFE9DC\],
+:root.dark[data-palette="savoy"] .bg-\[\#EFEAE0\],
+:root.dark[data-palette="savoy"] .bg-\[\#F2ECE0\] { background-color: #1c294d; }
+:root.dark[data-palette="savoy"] .bg-\[\#F1ECE2\] { background-color: #0b1124; }
+:root.dark[data-palette="savoy"] .bg-\[\#ECE5D8\] { background-color: #213059; }
+:root.dark[data-palette="savoy"] .bg-\[\#E3DCCF\],
+:root.dark[data-palette="savoy"] .bg-\[\#E2DACB\],
+:root.dark[data-palette="savoy"] .bg-\[\#E5DDD0\] { background-color: #253663; }
+:root.dark[data-palette="savoy"] .bg-\[\#E5E0D7\] { background-color: #080d1c; }
+:root.dark[data-palette="savoy"] .bg-\[\#DFD7C8\] { background-color: #2a3d70; }
+:root.dark[data-palette="savoy"] .bg-\[\#F6FAF7\] { background-color: #101a33; }
+:root.dark[data-palette="savoy"] .bg-\[\#EAF2ED\] { background-color: #1c2c54; }
+:root.dark[data-palette="savoy"] .history-print-map,
+:root.dark[data-palette="savoy"] .history-print-doc {
+  background-color: #10182e;
+  border-color: #2a3d6b;
+}
+:root.dark[data-palette="savoy"] .history-print-doc-mat {
+  background-color: #15203d;
+}
+:root.dark[data-palette="savoy"] .history-print-doc figcaption {
+  background-color: #10182e;
+  border-color: #243763;
+}
+
+/* Savoy blue dark-mode brand accents */
+:root.dark[data-palette="savoy"] .bg-\[\#2C5B46\] { background-color: #3357b0; }
+:root.dark[data-palette="savoy"] .bg-\[\#2C5B46\]\/90 { background-color: rgba(51, 87, 176, 0.9); }
+:root.dark[data-palette="savoy"] .hover\:bg-\[\#224837\]:hover,
+:root.dark[data-palette="savoy"] .hover\:bg-\[\#2C5B46\]:hover { background-color: #4068cc; }
+:root.dark[data-palette="savoy"] .bg-\[\#2C5B46\]\/10 { background-color: rgba(128, 166, 255, 0.16); }
+:root.dark[data-palette="savoy"] .bg-\[\#2C5B46\]\/12 { background-color: rgba(128, 166, 255, 0.19); }
+:root.dark[data-palette="savoy"] .bg-\[\#2C5B46\]\/15 { background-color: rgba(128, 166, 255, 0.23); }
+:root.dark[data-palette="savoy"] .hover\:bg-\[\#2C5B46\]\/20:hover { background-color: rgba(128, 166, 255, 0.28); }
+:root.dark[data-palette="savoy"] .hover\:bg-\[\#2C5B46\]\/25:hover { background-color: rgba(128, 166, 255, 0.34); }
+:root.dark[data-palette="savoy"] .text-\[\#2C5B46\],
+:root.dark[data-palette="savoy"] .text-\[\#234B39\] { color: #80a6ff; }
+:root.dark[data-palette="savoy"] .accent-\[\#2C5B46\] { accent-color: #5c8cf5; }
+:root.dark[data-palette="savoy"] .hover\:text-\[\#2C5B46\]:hover,
+:root.dark[data-palette="savoy"] .hover\:text-\[\#1D4030\]:hover,
+:root.dark[data-palette="savoy"] .group:hover .group-hover\:text-\[\#2C5B46\] { color: #acc5ff; }
+
+/* Savoy blue dark-mode hover surfaces */
+:root.dark[data-palette="savoy"] .hover\:bg-white:hover { background-color: #203059; }
+:root.dark[data-palette="savoy"] .hover\:bg-\[\#FFFDF9\]:hover { background-color: #1c294d; }
+:root.dark[data-palette="savoy"] .hover\:bg-\[\#FAF6EE\]:hover,
+:root.dark[data-palette="savoy"] .hover\:bg-\[\#FAF7F0\]:hover,
+:root.dark[data-palette="savoy"] .hover\:bg-\[\#F7F3EA\]:hover { background-color: #1a274a; }
+:root.dark[data-palette="savoy"] .hover\:bg-\[\#F5F0E6\]:hover { background-color: #1d2b52; }
+:root.dark[data-palette="savoy"] .hover\:bg-\[\#F3EEE4\]:hover { background-color: #213059; }
+:root.dark[data-palette="savoy"] .hover\:bg-\[\#EFE9DC\]:hover { background-color: #253663; }
+:root.dark[data-palette="savoy"] .hover\:bg-\[\#ECE5D8\]:hover { background-color: #293c6e; }
+:root.dark[data-palette="savoy"] .hover\:bg-\[\#E4DCCB\]:hover { background-color: #2e447c; }
+
+/* Savoy blue dark-mode borders and rings */
+:root.dark[data-palette="savoy"] .border-\[\#FFFDF9\] { border-color: #10182e; }
+:root.dark[data-palette="savoy"] .border-\[\#E7E0D3\],
+:root.dark[data-palette="savoy"] .border-\[\#E6DFD2\],
+:root.dark[data-palette="savoy"] .border-\[\#E5DDD0\],
+:root.dark[data-palette="savoy"] .border-\[\#E5DEC9\],
+:root.dark[data-palette="savoy"] .border-\[\#E2DACB\],
+:root.dark[data-palette="savoy"] .border-\[\#ECE6DA\],
+:root.dark[data-palette="savoy"] .border-\[\#ECE5D8\],
+:root.dark[data-palette="savoy"] .border-\[\#E8DEC9\],
+:root.dark[data-palette="savoy"] .border-\[\#E8DEC9\]\/80,
+:root.dark[data-palette="savoy"] .border-\[\#E8E1D5\],
+:root.dark[data-palette="savoy"] .border-\[\#EAE2D4\],
+:root.dark[data-palette="savoy"] .border-\[\#EFE8DC\],
+:root.dark[data-palette="savoy"] .border-\[\#EFE9DC\] { border-color: #202f54; }
+:root.dark[data-palette="savoy"] .border-\[\#DCE5DF\],
+:root.dark[data-palette="savoy"] .border-\[\#DFE7E2\] { border-color: #243763; }
+:root.dark[data-palette="savoy"] .border-\[\#DDD5C7\],
+:root.dark[data-palette="savoy"] .border-\[\#DED6C8\],
+:root.dark[data-palette="savoy"] .border-\[\#DFD7C8\],
+:root.dark[data-palette="savoy"] .border-\[\#D9D2C5\],
+:root.dark[data-palette="savoy"] .border-\[\#D9D0C1\],
+:root.dark[data-palette="savoy"] .border-\[\#D8D0C2\],
+:root.dark[data-palette="savoy"] .border-\[\#D5CEC2\],
+:root.dark[data-palette="savoy"] .border-\[\#D4CBB9\],
+:root.dark[data-palette="savoy"] .border-\[\#CFC6B6\] { border-color: #2a3d6b; }
+:root.dark[data-palette="savoy"] .border-\[\#C7BEB0\],
+:root.dark[data-palette="savoy"] .border-\[\#C9C1B2\],
+:root.dark[data-palette="savoy"] .border-\[\#B9AF9E\] { border-color: #3a5491; }
+:root.dark[data-palette="savoy"] .border-\[\#2C5B46\],
+:root.dark[data-palette="savoy"] .hover\:border-\[\#2C5B46\]:hover,
+:root.dark[data-palette="savoy"] .focus\:border-\[\#2C5B46\]:focus,
+:root.dark[data-palette="savoy"] .focus-within\:border-\[\#2C5B46\]:focus-within { border-color: #5c8cf5; }
+:root.dark[data-palette="savoy"] .border-\[\#2C5B46\]\/45 { border-color: rgba(92, 140, 245, 0.48); }
+:root.dark[data-palette="savoy"] .border-\[\#2C5B46\]\/70 { border-color: rgba(92, 140, 245, 0.72); }
+:root.dark[data-palette="savoy"] .border-\[\#2C5B46\]\/80 { border-color: rgba(92, 140, 245, 0.82); }
+:root.dark[data-palette="savoy"] .ring-\[\#DDD5C7\] { --tw-ring-color: #2a3d6b; }
+:root.dark[data-palette="savoy"] .ring-\[\#2C5B46\],
+:root.dark[data-palette="savoy"] .focus-visible\:ring-\[\#2C5B46\]:focus-visible { --tw-ring-color: #5c8cf5; }
+:root.dark[data-palette="savoy"] .ring-\[\#2C5B46\]\/25 { --tw-ring-color: rgba(92, 140, 245, 0.38); }
+:root.dark[data-palette="savoy"] .ring-\[\#2C5B46\]\/50 { --tw-ring-color: rgba(92, 140, 245, 0.55); }
+:root.dark[data-palette="savoy"] .decoration-\[\#2C5B46\]\/35 { text-decoration-color: rgba(128, 166, 255, 0.38); }
+:root.dark[data-palette="savoy"] .decoration-\[\#2C5B46\]\/40 { text-decoration-color: rgba(128, 166, 255, 0.44); }
+:root.dark[data-palette="savoy"] .decoration-\[\#2C5B46\]\/45 { text-decoration-color: rgba(128, 166, 255, 0.5); }
+:root.dark[data-palette="savoy"] .hover\:decoration-\[\#2C5B46\]:hover { text-decoration-color: #acc5ff; }
+:root.dark[data-palette="savoy"] .hover\:border-\[\#DDD5C7\]:hover { border-color: #3a5491; }
+:root.dark[data-palette="savoy"] .hover\:border-\[\#B9AF9E\]:hover { border-color: #4d6eb5; }
+:root.dark[data-palette="savoy"] .divide-\[\#EFE9DD\] > :not(:last-child),
+:root.dark[data-palette="savoy"] .divide-\[\#ECE5D8\] > :not(:last-child) { border-color: #1c2a4d; }
+
+/* Savoy blue dark-mode typography */
+:root.dark[data-palette="savoy"] .text-\[\#1E2420\]:not(.bg-amber-400),
+:root.dark[data-palette="savoy"] .text-\[\#282E2A\],
+:root.dark[data-palette="savoy"] .text-\[\#2D3530\],
+:root.dark[data-palette="savoy"] .text-\[\#2E3631\],
+:root.dark[data-palette="savoy"] .text-\[\#37403A\],
+:root.dark[data-palette="savoy"] .text-\[\#383F3A\],
+:root.dark[data-palette="savoy"] .text-\[\#3B443E\],
+:root.dark[data-palette="savoy"] .text-\[\#3C453F\] { color: #ecf1fd; }
+:root.dark[data-palette="savoy"] .text-\[\#454E48\],
+:root.dark[data-palette="savoy"] .text-\[\#464E49\],
+:root.dark[data-palette="savoy"] .text-\[\#464F49\],
+:root.dark[data-palette="savoy"] .text-\[\#4A534D\],
+:root.dark[data-palette="savoy"] .text-\[\#4C554F\],
+:root.dark[data-palette="savoy"] .text-\[\#4E5751\],
+:root.dark[data-palette="savoy"] .text-\[\#555E58\],
+:root.dark[data-palette="savoy"] .text-\[\#59625C\],
+:root.dark[data-palette="savoy"] .text-\[\#5A635D\],
+:root.dark[data-palette="savoy"] .text-\[\#5B645E\],
+:root.dark[data-palette="savoy"] .text-\[\#5C655F\],
+:root.dark[data-palette="savoy"] .text-\[\#5D6660\],
+:root.dark[data-palette="savoy"] .text-\[\#5E6761\] { color: #b5c4e3; }
+:root.dark[data-palette="savoy"] .text-\[\#646D67\],
+:root.dark[data-palette="savoy"] .text-\[\#666E68\],
+:root.dark[data-palette="savoy"] .text-\[\#6B736D\],
+:root.dark[data-palette="savoy"] .text-\[\#6C756F\],
+:root.dark[data-palette="savoy"] .text-\[\#6F7872\],
+:root.dark[data-palette="savoy"] .text-\[\#727A74\],
+:root.dark[data-palette="savoy"] .text-\[\#756F65\],
+:root.dark[data-palette="savoy"] .text-\[\#7A827C\],
+:root.dark[data-palette="savoy"] .text-\[\#7A847D\],
+:root.dark[data-palette="savoy"] .text-\[\#7B837D\],
+:root.dark[data-palette="savoy"] .text-\[\#7C847E\],
+:root.dark[data-palette="savoy"] .text-\[\#7D847E\],
+:root.dark[data-palette="savoy"] .text-\[\#868F89\],
+:root.dark[data-palette="savoy"] .text-\[\#8A918B\],
+:root.dark[data-palette="savoy"] .text-\[\#8D938E\],
+:root.dark[data-palette="savoy"] .text-\[\#999F9A\] { color: #859ac2; }
+
+/* ============================================================================
+ * Optional palette: Tudor oxblood (`FAMILY_THEME=oxblood`)
+ * Activated via <html data-palette="oxblood"> from FAMILY_THEME env var or
+ * family.config.json; print sheets (.history-print-document) remain light paper.
+ * ============================================================================ */
+
+:root[data-palette="oxblood"] {
+  --plate-header-bg: #291216;
+  --plate-header-accent: #e4c69c;
+  --tree-edge-spouse: #b07830;
+  --tree-edge-line: #b0989a;
+  --tree-edge-placeholder: #d4c4c3;
+  --mig-map-bg: #e7ecee;
+  --mig-state-fill: #f9f4f2;
+  --mig-state-stroke: #d4c2be;
+  --mig-state-label: #8a7375;
+}
+
+:root[data-palette="oxblood"] body {
+  background-color: #f8f2f1;
+  color: #231819;
+}
+
+:root[data-palette="oxblood"] .tree-canvas-bg {
+  background-color: #f8f2f1;
+  background-image:
+    radial-gradient(ellipse at 50% 0%, rgba(132, 37, 52, 0.06), transparent 65%),
+    radial-gradient(rgba(132, 37, 52, 0.14) 1px, transparent 1px);
+  background-size: 100% 100%, 24px 24px;
+}
+
+:root[data-palette="oxblood"] ::selection {
+  background-color: rgba(132, 37, 52, 0.2);
+  color: #231819;
+}
+
+:root[data-palette="oxblood"] .archival-doc a,
+:root[data-palette="oxblood"] .archival-doc a * {
+  color: #842534 !important;
+}
+
+/* Tudor oxblood light-mode surfaces, borders, and accents */
+:root[data-palette="oxblood"] .bg-\[\#F6F2EA\] { background-color: #f8f2f1; }
+:root[data-palette="oxblood"] .bg-\[\#FFFDF9\] { background-color: #fffdfc; }
+:root[data-palette="oxblood"] .bg-\[\#FFFDF9\]\/95 { background-color: rgba(255, 253, 252, 0.95); }
+:root[data-palette="oxblood"] .bg-\[\#FFFDF9\]\/92,
+:root[data-palette="oxblood"] .bg-\[\#FFFDF9\]\/90 { background-color: rgba(255, 253, 252, 0.92); }
+:root[data-palette="oxblood"] .bg-\[\#FFFDF9\]\/80 { background-color: rgba(255, 253, 252, 0.85); }
+:root[data-palette="oxblood"] .bg-\[\#FAF6EE\],
+:root[data-palette="oxblood"] .bg-\[\#FAF8F4\] { background-color: #faf4f3; }
+:root[data-palette="oxblood"] .bg-\[\#FAF6EE\]\/60 { background-color: rgba(250, 244, 243, 0.65); }
+:root[data-palette="oxblood"] .bg-\[\#FAF6EE\]\/50 { background-color: rgba(250, 244, 243, 0.55); }
+:root[data-palette="oxblood"] .bg-\[\#FCF9F3\] { background-color: #fdf8f7; }
+:root[data-palette="oxblood"] .bg-\[\#F3EEE4\] { background-color: #f3eae9; }
+:root[data-palette="oxblood"] .bg-\[\#EFE9DC\],
+:root[data-palette="oxblood"] .bg-\[\#EFEAE0\],
+:root[data-palette="oxblood"] .bg-\[\#F2ECE0\] { background-color: #efe4e2; }
+:root[data-palette="oxblood"] .bg-\[\#ECE5D8\] { background-color: #e9dcda; }
+:root[data-palette="oxblood"] .bg-\[\#F6FAF7\] { background-color: #faf2f3; }
+:root[data-palette="oxblood"] .bg-\[\#EAF2ED\] { background-color: #f5e5e7; }
+:root[data-palette="oxblood"] .bg-\[\#2C5B46\] { background-color: #842534; }
+:root[data-palette="oxblood"] .bg-\[\#2C5B46\]\/90 { background-color: rgba(132, 37, 52, 0.9); }
+:root[data-palette="oxblood"] .hover\:bg-\[\#224837\]:hover,
+:root[data-palette="oxblood"] .hover\:bg-\[\#2C5B46\]:hover { background-color: #6b1d29; }
+:root[data-palette="oxblood"] .bg-\[\#2C5B46\]\/10 { background-color: rgba(132, 37, 52, 0.1); }
+:root[data-palette="oxblood"] .bg-\[\#2C5B46\]\/12 { background-color: rgba(132, 37, 52, 0.13); }
+:root[data-palette="oxblood"] .bg-\[\#2C5B46\]\/15 { background-color: rgba(132, 37, 52, 0.16); }
+:root[data-palette="oxblood"] .hover\:bg-\[\#2C5B46\]\/20:hover { background-color: rgba(132, 37, 52, 0.22); }
+:root[data-palette="oxblood"] .hover\:bg-\[\#2C5B46\]\/25:hover { background-color: rgba(132, 37, 52, 0.27); }
+:root[data-palette="oxblood"] .text-\[\#2C5B46\] { color: #842534; }
+:root[data-palette="oxblood"] .text-\[\#234B39\] { color: #6e1f2c; }
+:root[data-palette="oxblood"] .accent-\[\#2C5B46\] { accent-color: #842534; }
+:root[data-palette="oxblood"] .hover\:text-\[\#2C5B46\]:hover,
+:root[data-palette="oxblood"] .hover\:text-\[\#1D4030\]:hover,
+:root[data-palette="oxblood"] .group:hover .group-hover\:text-\[\#2C5B46\] { color: #661b27; }
+:root[data-palette="oxblood"] .border-\[\#2C5B46\],
+:root[data-palette="oxblood"] .hover\:border-\[\#2C5B46\]:hover,
+:root[data-palette="oxblood"] .focus\:border-\[\#2C5B46\]:focus,
+:root[data-palette="oxblood"] .focus-within\:border-\[\#2C5B46\]:focus-within { border-color: #842534; }
+:root[data-palette="oxblood"] .border-\[\#2C5B46\]\/45 { border-color: rgba(132, 37, 52, 0.45); }
+:root[data-palette="oxblood"] .border-\[\#2C5B46\]\/70 { border-color: rgba(132, 37, 52, 0.7); }
+:root[data-palette="oxblood"] .border-\[\#2C5B46\]\/80 { border-color: rgba(132, 37, 52, 0.8); }
+:root[data-palette="oxblood"] .ring-\[\#2C5B46\],
+:root[data-palette="oxblood"] .focus-visible\:ring-\[\#2C5B46\]:focus-visible { --tw-ring-color: #842534; }
+:root[data-palette="oxblood"] .ring-\[\#2C5B46\]\/25 { --tw-ring-color: rgba(132, 37, 52, 0.28); }
+:root[data-palette="oxblood"] .ring-\[\#2C5B46\]\/50 { --tw-ring-color: rgba(132, 37, 52, 0.5); }
+:root[data-palette="oxblood"] .decoration-\[\#2C5B46\]\/35 { text-decoration-color: rgba(132, 37, 52, 0.35); }
+:root[data-palette="oxblood"] .decoration-\[\#2C5B46\]\/40 { text-decoration-color: rgba(132, 37, 52, 0.4); }
+:root[data-palette="oxblood"] .decoration-\[\#2C5B46\]\/45 { text-decoration-color: rgba(132, 37, 52, 0.45); }
+:root[data-palette="oxblood"] .hover\:decoration-\[\#2C5B46\]:hover { text-decoration-color: #842534; }
+:root[data-palette="oxblood"] .border-\[\#DDD5C7\],
+:root[data-palette="oxblood"] .border-\[\#DED6C8\],
+:root[data-palette="oxblood"] .border-\[\#DFD7C8\],
+:root[data-palette="oxblood"] .border-\[\#D8D0C2\],
+:root[data-palette="oxblood"] .border-\[\#D4CBB9\],
+:root[data-palette="oxblood"] .border-\[\#DCE5DF\],
+:root[data-palette="oxblood"] .border-\[\#DFE7E2\] { border-color: #dfd0ce; }
+:root[data-palette="oxblood"] .border-\[\#E7E0D3\],
+:root[data-palette="oxblood"] .border-\[\#E5DDD0\],
+:root[data-palette="oxblood"] .border-\[\#ECE5D8\] { border-color: #ece0de; }
+
+/* Tudor oxblood dark-mode: deep leather-bound burgundy palette */
+:root.dark[data-palette="oxblood"] {
+  --plate-header-bg: #2e1519;
+  --plate-header-accent: #e8cfa6;
+  --tree-edge-spouse: #d9a45b;
+  --tree-edge-placeholder: #5c4246;
+  --tree-edge-line: #75565b;
+  --mig-map-bg: #141114;
+  --mig-state-fill: #241a1c;
+  --mig-state-stroke: #4a3539;
+  --mig-state-label: #9c8286;
+  --mig-label-text: #f2eaeb;
+  --mig-label-halo: #241a1c;
+}
+
+:root.dark[data-palette="oxblood"] body {
+  background-color: #191113;
+  color: #f2eaeb;
+}
+
+:root.dark[data-palette="oxblood"] .tree-canvas-bg {
+  background-color: #191113;
+  background-image:
+    radial-gradient(ellipse at 50% 0%, rgba(186, 58, 78, 0.12), transparent 60%),
+    radial-gradient(rgba(228, 129, 144, 0.13) 1px, transparent 1px);
+  background-size: 100% 100%, 24px 24px;
+}
+
+:root.dark[data-palette="oxblood"] ::selection,
+:root.dark[data-palette="oxblood"] .archival-doc ::selection {
+  background-color: #842534 !important;
+  color: #fff5f6 !important;
+}
+
+:root.dark[data-palette="oxblood"] .archival-doc a,
+:root.dark[data-palette="oxblood"] .archival-doc a * {
+  color: #e48190 !important;
+}
+
+:root.dark[data-palette="oxblood"] .bg-\[\#F6F2EA\] { background-color: #191113; }
+:root.dark[data-palette="oxblood"] .bg-\[\#FFFDF9\] { background-color: #22181a; }
+:root.dark[data-palette="oxblood"] .bg-\[\#FAF6EE\] { background-color: #1e1517; }
+:root.dark[data-palette="oxblood"] .bg-\[\#FAF6EE\]\/95 { background-color: rgba(34, 24, 26, 0.96); }
+:root.dark[data-palette="oxblood"] .bg-\[\#FAF8F4\] { background-color: #1f1618; }
+:root.dark[data-palette="oxblood"] .bg-\[\#FCF9F3\] { background-color: #271c1f; }
+:root.dark[data-palette="oxblood"] .bg-\[\#FDF8EC\] { background-color: #241a1c; }
+:root.dark[data-palette="oxblood"] .bg-white { background-color: #2c2023; }
+:root.dark[data-palette="oxblood"] .bg-white\/95 { background-color: rgba(34, 24, 26, 0.95); }
+:root.dark[data-palette="oxblood"] .bg-white\/90 { background-color: rgba(44, 32, 35, 0.92); }
+:root.dark[data-palette="oxblood"] .bg-white\/80 { background-color: rgba(44, 32, 35, 0.85); }
+:root.dark[data-palette="oxblood"] .bg-\[\#FFFDF9\]\/95 { background-color: rgba(34, 24, 26, 0.95); }
+:root.dark[data-palette="oxblood"] .bg-\[\#FFFDF9\]\/92,
+:root.dark[data-palette="oxblood"] .bg-\[\#FFFDF9\]\/90 { background-color: rgba(34, 24, 26, 0.92); }
+:root.dark[data-palette="oxblood"] .bg-\[\#FFFDF9\]\/80 { background-color: rgba(34, 24, 26, 0.85); }
+:root.dark[data-palette="oxblood"] .bg-\[\#FAF6EE\]\/60 { background-color: rgba(30, 21, 23, 0.65); }
+:root.dark[data-palette="oxblood"] .bg-\[\#FAF6EE\]\/50 { background-color: rgba(30, 21, 23, 0.55); }
+:root.dark[data-palette="oxblood"] .bg-\[\#F3EEE4\] { background-color: #2e2124; }
+:root.dark[data-palette="oxblood"] .bg-\[\#EFE9DC\],
+:root.dark[data-palette="oxblood"] .bg-\[\#EFEAE0\],
+:root.dark[data-palette="oxblood"] .bg-\[\#F2ECE0\] { background-color: #312427; }
+:root.dark[data-palette="oxblood"] .bg-\[\#F1ECE2\] { background-color: #1c1315; }
+:root.dark[data-palette="oxblood"] .bg-\[\#ECE5D8\] { background-color: #37292c; }
+:root.dark[data-palette="oxblood"] .bg-\[\#E3DCCF\],
+:root.dark[data-palette="oxblood"] .bg-\[\#E2DACB\],
+:root.dark[data-palette="oxblood"] .bg-\[\#E5DDD0\] { background-color: #3d2d31; }
+:root.dark[data-palette="oxblood"] .bg-\[\#E5E0D7\] { background-color: #150e10; }
+:root.dark[data-palette="oxblood"] .bg-\[\#DFD7C8\] { background-color: #453338; }
+:root.dark[data-palette="oxblood"] .bg-\[\#F6FAF7\] { background-color: #24171a; }
+:root.dark[data-palette="oxblood"] .bg-\[\#EAF2ED\] { background-color: #361e24; }
+:root.dark[data-palette="oxblood"] .history-print-map,
+:root.dark[data-palette="oxblood"] .history-print-doc {
+  background-color: #22181a;
+  border-color: #473337;
+}
+:root.dark[data-palette="oxblood"] .history-print-doc-mat {
+  background-color: #291d20;
+}
+:root.dark[data-palette="oxblood"] .history-print-doc figcaption {
+  background-color: #22181a;
+  border-color: #3d2b2f;
+}
+
+/* Tudor oxblood dark-mode brand accents */
+:root.dark[data-palette="oxblood"] .bg-\[\#2C5B46\] { background-color: #992e3f; }
+:root.dark[data-palette="oxblood"] .bg-\[\#2C5B46\]\/90 { background-color: rgba(153, 46, 63, 0.9); }
+:root.dark[data-palette="oxblood"] .hover\:bg-\[\#224837\]:hover,
+:root.dark[data-palette="oxblood"] .hover\:bg-\[\#2C5B46\]:hover { background-color: #b0384b; }
+:root.dark[data-palette="oxblood"] .bg-\[\#2C5B46\]\/10 { background-color: rgba(228, 129, 144, 0.16); }
+:root.dark[data-palette="oxblood"] .bg-\[\#2C5B46\]\/12 { background-color: rgba(228, 129, 144, 0.19); }
+:root.dark[data-palette="oxblood"] .bg-\[\#2C5B46\]\/15 { background-color: rgba(228, 129, 144, 0.23); }
+:root.dark[data-palette="oxblood"] .hover\:bg-\[\#2C5B46\]\/20:hover { background-color: rgba(228, 129, 144, 0.28); }
+:root.dark[data-palette="oxblood"] .hover\:bg-\[\#2C5B46\]\/25:hover { background-color: rgba(228, 129, 144, 0.34); }
+:root.dark[data-palette="oxblood"] .text-\[\#2C5B46\],
+:root.dark[data-palette="oxblood"] .text-\[\#234B39\] { color: #e48190; }
+:root.dark[data-palette="oxblood"] .accent-\[\#2C5B46\] { accent-color: #d46a7a; }
+:root.dark[data-palette="oxblood"] .hover\:text-\[\#2C5B46\]:hover,
+:root.dark[data-palette="oxblood"] .hover\:text-\[\#1D4030\]:hover,
+:root.dark[data-palette="oxblood"] .group:hover .group-hover\:text-\[\#2C5B46\] { color: #f2a8b4; }
+
+/* Tudor oxblood dark-mode hover surfaces */
+:root.dark[data-palette="oxblood"] .hover\:bg-white:hover { background-color: #36272b; }
+:root.dark[data-palette="oxblood"] .hover\:bg-\[\#FFFDF9\]:hover { background-color: #312427; }
+:root.dark[data-palette="oxblood"] .hover\:bg-\[\#FAF6EE\]:hover,
+:root.dark[data-palette="oxblood"] .hover\:bg-\[\#FAF7F0\]:hover,
+:root.dark[data-palette="oxblood"] .hover\:bg-\[\#F7F3EA\]:hover { background-color: #2e2124; }
+:root.dark[data-palette="oxblood"] .hover\:bg-\[\#F5F0E6\]:hover { background-color: #332529; }
+:root.dark[data-palette="oxblood"] .hover\:bg-\[\#F3EEE4\]:hover { background-color: #38292d; }
+:root.dark[data-palette="oxblood"] .hover\:bg-\[\#EFE9DC\]:hover { background-color: #3d2d31; }
+:root.dark[data-palette="oxblood"] .hover\:bg-\[\#ECE5D8\]:hover { background-color: #423136; }
+:root.dark[data-palette="oxblood"] .hover\:bg-\[\#E4DCCB\]:hover { background-color: #4a373c; }
+
+/* Tudor oxblood dark-mode borders and rings */
+:root.dark[data-palette="oxblood"] .border-\[\#FFFDF9\] { border-color: #22181a; }
+:root.dark[data-palette="oxblood"] .border-\[\#E7E0D3\],
+:root.dark[data-palette="oxblood"] .border-\[\#E6DFD2\],
+:root.dark[data-palette="oxblood"] .border-\[\#E5DDD0\],
+:root.dark[data-palette="oxblood"] .border-\[\#E5DEC9\],
+:root.dark[data-palette="oxblood"] .border-\[\#E2DACB\],
+:root.dark[data-palette="oxblood"] .border-\[\#ECE6DA\],
+:root.dark[data-palette="oxblood"] .border-\[\#ECE5D8\],
+:root.dark[data-palette="oxblood"] .border-\[\#E8DEC9\],
+:root.dark[data-palette="oxblood"] .border-\[\#E8DEC9\]\/80,
+:root.dark[data-palette="oxblood"] .border-\[\#E8E1D5\],
+:root.dark[data-palette="oxblood"] .border-\[\#EAE2D4\],
+:root.dark[data-palette="oxblood"] .border-\[\#EFE8DC\],
+:root.dark[data-palette="oxblood"] .border-\[\#EFE9DC\] { border-color: #38282b; }
+:root.dark[data-palette="oxblood"] .border-\[\#DCE5DF\],
+:root.dark[data-palette="oxblood"] .border-\[\#DFE7E2\] { border-color: #402c31; }
+:root.dark[data-palette="oxblood"] .border-\[\#DDD5C7\],
+:root.dark[data-palette="oxblood"] .border-\[\#DED6C8\],
+:root.dark[data-palette="oxblood"] .border-\[\#DFD7C8\],
+:root.dark[data-palette="oxblood"] .border-\[\#D9D2C5\],
+:root.dark[data-palette="oxblood"] .border-\[\#D9D0C1\],
+:root.dark[data-palette="oxblood"] .border-\[\#D8D0C2\],
+:root.dark[data-palette="oxblood"] .border-\[\#D5CEC2\],
+:root.dark[data-palette="oxblood"] .border-\[\#D4CBB9\],
+:root.dark[data-palette="oxblood"] .border-\[\#CFC6B6\] { border-color: #473337; }
+:root.dark[data-palette="oxblood"] .border-\[\#C7BEB0\],
+:root.dark[data-palette="oxblood"] .border-\[\#C9C1B2\],
+:root.dark[data-palette="oxblood"] .border-\[\#B9AF9E\] { border-color: #5e4449; }
+:root.dark[data-palette="oxblood"] .border-\[\#2C5B46\],
+:root.dark[data-palette="oxblood"] .hover\:border-\[\#2C5B46\]:hover,
+:root.dark[data-palette="oxblood"] .focus\:border-\[\#2C5B46\]:focus,
+:root.dark[data-palette="oxblood"] .focus-within\:border-\[\#2C5B46\]:focus-within { border-color: #d46a7a; }
+:root.dark[data-palette="oxblood"] .border-\[\#2C5B46\]\/45 { border-color: rgba(212, 106, 122, 0.48); }
+:root.dark[data-palette="oxblood"] .border-\[\#2C5B46\]\/70 { border-color: rgba(212, 106, 122, 0.72); }
+:root.dark[data-palette="oxblood"] .border-\[\#2C5B46\]\/80 { border-color: rgba(212, 106, 122, 0.82); }
+:root.dark[data-palette="oxblood"] .ring-\[\#DDD5C7\] { --tw-ring-color: #473337; }
+:root.dark[data-palette="oxblood"] .ring-\[\#2C5B46\],
+:root.dark[data-palette="oxblood"] .focus-visible\:ring-\[\#2C5B46\]:focus-visible { --tw-ring-color: #d46a7a; }
+:root.dark[data-palette="oxblood"] .ring-\[\#2C5B46\]\/25 { --tw-ring-color: rgba(212, 106, 122, 0.38); }
+:root.dark[data-palette="oxblood"] .ring-\[\#2C5B46\]\/50 { --tw-ring-color: rgba(212, 106, 122, 0.55); }
+:root.dark[data-palette="oxblood"] .decoration-\[\#2C5B46\]\/35 { text-decoration-color: rgba(228, 129, 144, 0.38); }
+:root.dark[data-palette="oxblood"] .decoration-\[\#2C5B46\]\/40 { text-decoration-color: rgba(228, 129, 144, 0.44); }
+:root.dark[data-palette="oxblood"] .decoration-\[\#2C5B46\]\/45 { text-decoration-color: rgba(228, 129, 144, 0.5); }
+:root.dark[data-palette="oxblood"] .hover\:decoration-\[\#2C5B46\]:hover { text-decoration-color: #f2a8b4; }
+:root.dark[data-palette="oxblood"] .hover\:border-\[\#DDD5C7\]:hover { border-color: #5e4449; }
+:root.dark[data-palette="oxblood"] .hover\:border-\[\#B9AF9E\]:hover { border-color: #75565c; }
+:root.dark[data-palette="oxblood"] .divide-\[\#EFE9DD\] > :not(:last-child),
+:root.dark[data-palette="oxblood"] .divide-\[\#ECE5D8\] > :not(:last-child) { border-color: #332428; }
+
+/* Tudor oxblood dark-mode typography */
+:root.dark[data-palette="oxblood"] .text-\[\#1E2420\]:not(.bg-amber-400),
+:root.dark[data-palette="oxblood"] .text-\[\#282E2A\],
+:root.dark[data-palette="oxblood"] .text-\[\#2D3530\],
+:root.dark[data-palette="oxblood"] .text-\[\#2E3631\],
+:root.dark[data-palette="oxblood"] .text-\[\#37403A\],
+:root.dark[data-palette="oxblood"] .text-\[\#383F3A\],
+:root.dark[data-palette="oxblood"] .text-\[\#3B443E\],
+:root.dark[data-palette="oxblood"] .text-\[\#3C453F\] { color: #f2eaeb; }
+:root.dark[data-palette="oxblood"] .text-\[\#454E48\],
+:root.dark[data-palette="oxblood"] .text-\[\#464E49\],
+:root.dark[data-palette="oxblood"] .text-\[\#464F49\],
+:root.dark[data-palette="oxblood"] .text-\[\#4A534D\],
+:root.dark[data-palette="oxblood"] .text-\[\#4C554F\],
+:root.dark[data-palette="oxblood"] .text-\[\#4E5751\],
+:root.dark[data-palette="oxblood"] .text-\[\#555E58\],
+:root.dark[data-palette="oxblood"] .text-\[\#59625C\],
+:root.dark[data-palette="oxblood"] .text-\[\#5A635D\],
+:root.dark[data-palette="oxblood"] .text-\[\#5B645E\],
+:root.dark[data-palette="oxblood"] .text-\[\#5C655F\],
+:root.dark[data-palette="oxblood"] .text-\[\#5D6660\],
+:root.dark[data-palette="oxblood"] .text-\[\#5E6761\] { color: #ccb8bc; }
+:root.dark[data-palette="oxblood"] .text-\[\#646D67\],
+:root.dark[data-palette="oxblood"] .text-\[\#666E68\],
+:root.dark[data-palette="oxblood"] .text-\[\#6B736D\],
+:root.dark[data-palette="oxblood"] .text-\[\#6C756F\],
+:root.dark[data-palette="oxblood"] .text-\[\#6F7872\],
+:root.dark[data-palette="oxblood"] .text-\[\#727A74\],
+:root.dark[data-palette="oxblood"] .text-\[\#756F65\],
+:root.dark[data-palette="oxblood"] .text-\[\#7A827C\],
+:root.dark[data-palette="oxblood"] .text-\[\#7A847D\],
+:root.dark[data-palette="oxblood"] .text-\[\#7B837D\],
+:root.dark[data-palette="oxblood"] .text-\[\#7C847E\],
+:root.dark[data-palette="oxblood"] .text-\[\#7D847E\],
+:root.dark[data-palette="oxblood"] .text-\[\#868F89\],
+:root.dark[data-palette="oxblood"] .text-\[\#8A918B\],
+:root.dark[data-palette="oxblood"] .text-\[\#8D938E\],
+:root.dark[data-palette="oxblood"] .text-\[\#999F9A\] { color: #a1898e; }
+
 /* Printable Ancestor History sheet: always light archival paper, even in dark mode */
 .history-print-document {
   background-color: #ffffff !important;
@@ -642,6 +1243,15 @@
 }
 .history-print-document .text-\[\#2C5B46\] {
   color: #234b39 !important;
+}
+:root[data-palette="indigo"] .history-print-document .text-\[\#2C5B46\] {
+  color: #1e458f !important;
+}
+:root[data-palette="savoy"] .history-print-document .text-\[\#2C5B46\] {
+  color: #284794 !important;
+}
+:root[data-palette="oxblood"] .history-print-document .text-\[\#2C5B46\] {
+  color: #701e2b !important;
 }
 .history-print-document .bg-\[\#FAF8F4\],
 .history-print-document .bg-\[\#FAF6EE\] {
@@ -742,12 +1352,20 @@
   :root.dark,
   :root[data-palette="indigo"],
   :root.dark[data-palette="indigo"],
+  :root[data-palette="savoy"],
+  :root.dark[data-palette="savoy"],
+  :root[data-palette="oxblood"],
+  :root.dark[data-palette="oxblood"],
   html,
   html.dark,
   body,
   .dark body,
   :root[data-palette="indigo"] body,
-  :root.dark[data-palette="indigo"] body {
+  :root.dark[data-palette="indigo"] body,
+  :root[data-palette="savoy"] body,
+  :root.dark[data-palette="savoy"] body,
+  :root[data-palette="oxblood"] body,
+  :root.dark[data-palette="oxblood"] body {
     color-scheme: light !important;
     overflow: visible !important;
     height: auto !important;

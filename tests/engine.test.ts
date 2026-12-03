@@ -531,6 +531,12 @@ test('FAMILY_THEME env var overrides default palette and normalizes aliases', ()
     process.env.FAMILY_THEME = 'violet';
     assert.equal(loadFamilyContentFromDisk(tmpDir).config.theme, 'indigo');
 
+    process.env.FAMILY_THEME = 'savoy-blue';
+    assert.equal(loadFamilyContentFromDisk(tmpDir).config.theme, 'savoy');
+
+    process.env.FAMILY_THEME = 'crimson';
+    assert.equal(loadFamilyContentFromDisk(tmpDir).config.theme, 'oxblood');
+
     delete process.env.FAMILY_THEME;
     fs.writeFileSync(path.join(tmpDir, '.env'), 'FAMILY_THEME=indigo\n');
     assert.equal(loadFamilyContentFromDisk(tmpDir).config.theme, 'indigo');
@@ -647,6 +653,14 @@ test('dynamic favicon resolves family initial, strips leading "The ", and honors
     assert.equal(letter, 'O');
     assert.match(svg, /fill="#1A3B7C"/);
     assert.match(svg, />O<\/text>/);
+
+    const savoyFav = buildFaviconSvg({ title: 'The Orlandi Family Tree', palette: 'savoy' });
+    assert.equal(savoyFav.letter, 'O');
+    assert.match(savoyFav.svg, /fill="#3357B0"/);
+
+    const oxbloodFav = buildFaviconSvg({ title: 'Johnson Family Tree', palette: 'oxblood' });
+    assert.equal(oxbloodFav.letter, 'J');
+    assert.match(oxbloodFav.svg, /fill="#842534"/);
 
     fs.writeFileSync(
       path.join(tmpDir, 'family.config.json'),

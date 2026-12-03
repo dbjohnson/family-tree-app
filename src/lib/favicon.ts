@@ -36,13 +36,19 @@ export function resolveFaviconLetter(opts: FaviconOptions): string {
   return 'F';
 }
 
+const FAVICON_PALETTE_COLORS: Record<string, { fill: string; textFill: string }> = {
+  forest: { fill: '#2C5B46', textFill: '#FAF6EE' },
+  indigo: { fill: '#1A3B7C', textFill: '#EEF4FF' },
+  savoy: { fill: '#3357B0', textFill: '#F2F6FF' },
+  oxblood: { fill: '#842534', textFill: '#FBF3F2' },
+};
+
 export function buildFaviconSvg(
   opts: FaviconOptions & { palette?: string },
 ): { svg: string; letter: string } {
   const letter = resolveFaviconLetter(opts);
-  const isIndigo = opts.palette === 'indigo';
-  const fill = isIndigo ? '#1A3B7C' : '#2C5B46';
-  const textFill = isIndigo ? '#EEF4FF' : '#FAF6EE';
+  const { fill, textFill } =
+    (opts.palette && FAVICON_PALETTE_COLORS[opts.palette]) || FAVICON_PALETTE_COLORS.forest;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <rect width="64" height="64" rx="14" fill="${fill}" />
   <text

@@ -173,10 +173,30 @@ export const BASE_WIKI_TOPICS: Record<string, WikiTopicFallback> = {
   },
 };
 
-export type FamilyThemePalette = 'forest' | 'indigo';
+export type FamilyThemePalette = 'forest' | 'indigo' | 'savoy' | 'oxblood';
 
 export function normalizeThemePalette(raw?: string): FamilyThemePalette {
   const clean = (raw || '').trim().toLowerCase();
+  if (
+    clean === 'savoy' ||
+    clean === 'savoy-blue' ||
+    clean === 'savoyblue' ||
+    clean === 'azzurro' ||
+    clean === 'azure'
+  ) {
+    return 'savoy';
+  }
+  if (
+    clean === 'oxblood' ||
+    clean === 'tudor' ||
+    clean === 'tudor-oxblood' ||
+    clean === 'crimson' ||
+    clean === 'burgundy' ||
+    clean === 'claret' ||
+    clean === 'red'
+  ) {
+    return 'oxblood';
+  }
   if (
     clean === 'indigo' ||
     clean === 'violet' ||
