@@ -90,7 +90,7 @@ export function formatMediaUrl(file: string): string {
   if (useStaticAssetPaths()) {
     return `./${getStaticDataPrefix()}media/${encoded}`;
   }
-  return `/media/${encoded}`;
+  return `./media/${encoded}`;
 }
 
 export function getMediaAssetUrl(item: {
@@ -104,7 +104,7 @@ export function getMediaAssetUrl(item: {
       const ext = (item.format || 'jpg').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'jpg';
       return `./${getStaticDataPrefix()}cached/${encodeURIComponent(item.id)}.${ext}`;
     }
-    return `/api/media/cached/${encodeURIComponent(item.id)}`;
+    return `./api/media/cached/${encodeURIComponent(item.id)}`;
   }
   return formatMediaUrl(item.file);
 }

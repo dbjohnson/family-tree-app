@@ -32,6 +32,7 @@ import {
 } from './lib/treeOps.ts';
 import { TreeCanvas, type ViewportCommand } from './components/TreeCanvas.tsx';
 import { PersonDrawer } from './components/PersonDrawer.tsx';
+import { HistoryReaderView } from './components/HistoryReaderView.tsx';
 import { AddRelativeModal, type RelativeKind } from './components/AddRelativeModal.tsx';
 import { MediaLightbox, type LightboxMediaEntry } from './components/MediaLightbox.tsx';
 import { PeopleDirectory } from './components/PeopleDirectory.tsx';
@@ -142,6 +143,7 @@ export function App() {
   const [dataTab, setDataTab] = useState<DataSubTab>('overview');
   const [focusPersonId, setFocusPersonId] = useState<string>('');
   const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
+  const [historyPersonId, setHistoryPersonId] = useState<string | null>(null);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('overview');
   const [focusHistory, setFocusHistory] = useState<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
@@ -313,7 +315,7 @@ export function App() {
   // Load tree from local API (dev/server), editable Cloudflare Worker, or static R2 bundle
   useEffect(() => {
     if (!isHostedBuild) {
-      fetch('/api/tree')
+      fetch('./api/tree')
         .then((res) => {
           if (!res.ok) throw new Error(`Failed to load tree (HTTP ${res.status})`);
           treeEtagRef.current = res.headers.get('X-Tree-Etag') || res.headers.get('ETag');
@@ -344,7 +346,7 @@ export function App() {
             const saved = readStoredSecret(cfg.salt);
             if (saved) {
               setStaticSecret(saved);
-              const loginRes = await fetch('/api/auth/login', {
+              const loginRes = await fetch('./api/auth/login', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 credentials: 'same-origin',
@@ -357,7 +359,7 @@ export function App() {
               }
             }
           }
-          const treeRes = await fetch('/api/tree', {
+          const treeRes = await fetch('./api/tree', {
             cache: 'no-cache',
             headers: getRemoteAuthHeaders(),
             credentials: 'same-origin',
@@ -412,7 +414,7 @@ export function App() {
     (async () => {
       try {
         const useApi = !isHostedBuild || Boolean(siteConfig?.editable);
-        const url = useApi ? '/api/seed' : getStaticSeedUrl();
+        const url = useApi ? './api/seed' : getStaticSeedUrl();
         const res = await fetch(url, {
           cache: 'no-cache',
           ...(useApi ? { headers: getRemoteAuthHeaders(), credentials: 'same-origin' as const } : {}),
@@ -447,7 +449,7 @@ export function App() {
       setStaticSecret(secret);
 
       if (siteConfig.editable) {
-        const loginRes = await fetch('/api/auth/login', {
+        const loginRes = await fetch('./api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'same-origin',
@@ -458,7 +460,7 @@ export function App() {
           setPasswordError('Incorrect password. Please try again.');
           return;
         }
-        const treeRes = await fetch('/api/tree', {
+        const treeRes = await fetch('./api/tree', {
           cache: 'no-cache',
           headers: getRemoteAuthHeaders(),
           credentials: 'same-origin',
@@ -520,7 +522,7 @@ export function App() {
       if (treeEtagRef.current) {
         headers['If-Match'] = treeEtagRef.current;
       }
-      const res = await fetch('/api/tree', {
+      const res = await fetch('./api/tree', {
         method: 'PUT',
         headers,
         credentials: 'same-origin',
@@ -656,6 +658,7 @@ export function App() {
       navigateFocus(id);
       setSection('tree');
       setSelectedPersonId(null);
+      setHistoryPersonId(null);
     },
     [navigateFocus],
   );
@@ -676,7 +679,7 @@ export function App() {
         title,
         contentType: file.type || 'application/octet-stream',
       });
-      const initRes = await fetch(`/api/media/upload/init?${initParams.toString()}`, {
+      const initRes = await fetch(`./api/media/upload/init?${initParams.toString()}`, {
         method: 'POST',
         headers: authHeaders,
         credentials: 'same-origin',
@@ -702,7 +705,7 @@ export function App() {
             key: init.key,
             partNumber: String(partNumber),
           });
-          const partRes = await fetch(`/api/media/upload/part?${partParams.toString()}`, {
+          const partRes = await fetch(`./api/media/upload/part?${partParams.toString()}`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/octet-stream', ...authHeaders },
             credentials: 'same-origin',
@@ -715,7 +718,7 @@ export function App() {
           parts.push((await partRes.json()) as { partNumber: number; etag: string });
           partNumber += 1;
         }
-        const completeRes = await fetch('/api/media/upload/complete', {
+        const completeRes = await fetch('./api/media/upload/complete', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...authHeaders },
           credentials: 'same-origin',
@@ -727,7 +730,7 @@ export function App() {
         }
         return (await completeRes.json()) as MediaUploadSingleResult;
       } catch (err) {
-        void fetch('/api/media/upload/abort', {
+        void fetch('./api/media/upload/abort', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...authHeaders },
           credentials: 'same-origin',
@@ -738,7 +741,7 @@ export function App() {
     }
 
     const params = new URLSearchParams({ filename: file.name, title });
-    const res = await fetch(`/api/media/upload?${params.toString()}`, {
+    const res = await fetch(`./api/media/upload?${params.toString()}`, {
       method: 'POST',
       headers: { 'Content-Type': file.type || 'application/octet-stream', ...authHeaders },
       credentials: 'same-origin',
@@ -814,7 +817,7 @@ export function App() {
     const gedcomText = await file.text();
     setSaveState('saving');
     try {
-      const res = await fetch('/api/import/gedcom', {
+      const res = await fetch('./api/import/gedcom', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ gedcomText, fileName: file.name }),
@@ -830,6 +833,7 @@ export function App() {
       defaultRootPersonIdRef.current = root;
       setFocusPersonId(root);
       setSelectedPersonId(root);
+      setHistoryPersonId(null);
       setPast([]);
       setFuture([]);
       setSaveState('saved');
@@ -910,26 +914,26 @@ export function App() {
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#F6F2EA] text-[#1E2420]">
       {/* Top Application Header */}
-      <header className="z-30 grid h-14 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 border-b border-[#DDD5C7] bg-[#FFFDF9] px-4 shadow-2xs">
+      <header className="z-30 grid h-14 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 border-b border-black/15 bg-[#2C5B46] px-4 text-white shadow-xs dark:border-white/10">
         {/* Brand */}
         <div className="flex min-w-0 items-center gap-2.5 justify-self-start">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#2C5B46] text-white shadow-xs">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/20 bg-white/15 text-white shadow-2xs">
             <Trees className="h-4 w-4" />
           </div>
           <div className="hidden min-w-0 sm:block">
             <div className="flex items-center gap-1.5">
-              <span className="truncate font-display text-lg font-bold leading-none text-[#1E2420]">
+              <span className="truncate font-display text-lg font-bold leading-none text-white">
                 {data.meta.title}
               </span>
             </div>
-            <div className="mt-0.5 truncate text-[10px] leading-none text-[#7D847E] tabular-nums">
+            <div className="mt-0.5 truncate text-[10px] leading-none text-white/75 tabular-nums">
               {data.meta.stats.peopleCount} people · {data.meta.stats.mediaCount} media
             </div>
           </div>
         </div>
 
         {/* Centered Primary Navigation + Search */}
-        <nav className="flex h-8 items-center gap-0.5 justify-self-center rounded-lg border border-[#E5DDD0] bg-[#F3EEE4] p-0.5">
+        <nav className="flex h-8 items-center gap-0.5 justify-self-center rounded-lg border border-white/15 bg-black/20 p-0.5">
           {(
             [
               { id: 'tree', label: 'Tree', icon: Network, iconClassName: '-rotate-90' },
@@ -945,8 +949,8 @@ export function App() {
                 onClick={() => handleNavigateSection(id)}
                 className={`flex h-full items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold whitespace-nowrap transition ${
                   active
-                    ? 'bg-[#FFFDF9] text-[#2C5B46] shadow-2xs'
-                    : 'text-[#5C655F] hover:text-[#1E2420]'
+                    ? 'bg-white/20 text-white shadow-2xs ring-1 ring-inset ring-white/15'
+                    : 'text-white/80 hover:bg-white/10 hover:text-white'
                 }`}
               >
                 <Icon className={`h-3.5 w-3.5 shrink-0 ${iconClassName}`} />
@@ -955,18 +959,18 @@ export function App() {
             );
           })}
 
-          <div className="mx-0.5 h-4 w-px bg-[#DDD5C7]" />
+          <div className="mx-0.5 h-4 w-px bg-white/20" />
 
           {/* Quick Search Trigger */}
           <button
             type="button"
             onClick={() => setSearchOpen(true)}
             title="Search people and media (Ctrl+K)"
-            className="flex h-full items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold whitespace-nowrap text-[#5C655F] transition hover:bg-[#FFFDF9]/70 hover:text-[#1E2420]"
+            className="flex h-full items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold whitespace-nowrap text-white/80 transition hover:bg-white/10 hover:text-white"
           >
             <Search className="h-3.5 w-3.5 shrink-0" />
             <span className="hidden md:inline">Search</span>
-            <kbd className="hidden rounded border border-[#DDD5C7] bg-[#FFFDF9] px-1 py-0.5 font-mono-code text-[10px] font-medium leading-none text-[#7D847E] lg:inline">
+            <kbd className="hidden rounded border border-white/20 bg-white/10 px-1 py-0.5 font-mono-code text-[10px] font-medium leading-none text-white/80 lg:inline">
               Ctrl K
             </kbd>
           </button>
@@ -987,15 +991,17 @@ export function App() {
                     : 'All changes saved'
               }
               aria-live="polite"
-              className="hidden h-8 w-[64px] shrink-0 items-center justify-end gap-1 text-[11px] font-medium whitespace-nowrap text-[#7D847E] md:flex"
+              className="hidden h-8 w-[64px] shrink-0 items-center justify-end gap-1 text-[11px] font-medium whitespace-nowrap text-white/80 md:flex"
             >
               {saveState === 'saving' ? (
                 <>
-                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#2C5B46]" />
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-white" />
                   <span>Saving</span>
                 </>
               ) : saveState === 'error' ? (
-                <span className="text-red-600">Error</span>
+                <span className="rounded bg-red-950/50 px-1.5 py-0.5 text-red-200 ring-1 ring-red-300/40">
+                  Error
+                </span>
               ) : (
                 <span className="opacity-0 select-none" aria-hidden="true">
                   Saved
@@ -1010,7 +1016,7 @@ export function App() {
             onClick={toggleTheme}
             title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
             aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#DDD5C7] bg-white text-[#4E5751] transition hover:border-[#B9AF9E] hover:bg-[#FAF6EE]"
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-white/10 text-white transition hover:border-white/35 hover:bg-white/20"
           >
             {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
           </button>
@@ -1118,6 +1124,23 @@ export function App() {
         </main>
       </div>
 
+      {/* Ancestor History Reader View */}
+      {historyPersonId && data.people[historyPersonId] && (
+        <HistoryReaderView
+          data={data}
+          personId={historyPersonId}
+          readOnly={readOnly}
+          hasOverlayOpen={Boolean(selectedPersonId || addRelativeState || searchOpen || lightboxState)}
+          onClose={() => setHistoryPersonId(null)}
+          onSelectPerson={(id) => setSelectedPersonId(id)}
+          onFocusPerson={handleFocusInTree}
+          onUpdatePerson={(id, updater) => commitChange(updatePerson(data, id, updater))}
+          onOpenMedia={(item, contextNote, gallery) =>
+            setLightboxState({ item, contextNote, gallery })
+          }
+        />
+      )}
+
       {/* Person Profile & Editor Modal */}
       {selectedPersonId && data.people[selectedPersonId] && (
         <PersonDrawer
@@ -1129,6 +1152,10 @@ export function App() {
           onChangeTab={setDrawerTab}
           onClose={() => setSelectedPersonId(null)}
           onSelectPerson={(id) => setSelectedPersonId(id)}
+          onOpenHistory={(id) => {
+            setHistoryPersonId(id);
+            setSelectedPersonId(null);
+          }}
           onFocusPerson={handleFocusInTree}
           onSetRootPerson={(id) => {
             const next: FamilyTreeData = {
@@ -1166,6 +1193,9 @@ export function App() {
             const next = deletePerson(data, id);
             commitChange(next);
             setSelectedPersonId(null);
+            if (historyPersonId === id) {
+              setHistoryPersonId(null);
+            }
             if (focusPersonId === id) {
               navigateFocus(next.meta.rootPersonId);
             }

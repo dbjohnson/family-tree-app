@@ -82,6 +82,25 @@ function timingSafeEqual(a, b) {
   return diff === 0;
 }
 
+function getMountContext(request) {
+  const raw = String(request.headers.get('X-Mount-Prefix') || '')
+    .trim()
+    .replace(/^\/+|\/+$/g, '')
+    .toLowerCase();
+  if (raw && /^[a-z0-9-]+$/.test(raw)) {
+    return {
+      mountPrefix: `/${raw}`,
+      cookieName: `${SESSION_COOKIE}_${raw}`,
+      cookiePath: `/${raw}/`,
+    };
+  }
+  return {
+    mountPrefix: '',
+    cookieName: SESSION_COOKIE,
+    cookiePath: '/',
+  };
+}
+
 function parseCookies(cookieHeader) {
   const map = new Map();
   if (!cookieHeader) return map;
@@ -90,19 +109,19 @@ function parseCookies(cookieHeader) {
     if (idx < 0) continue;
     const k = part.slice(0, idx).trim();
     const v = part.slice(idx + 1).trim();
-    if (k) map.set(k, v);
+    if (k && !map.has(k)) map.set(k, v);
   }
   return map;
 }
 
-function extractRequestToken(request) {
+function extractRequestToken(request, cookieName = SESSION_COOKIE) {
   const auth = request.headers.get('Authorization') || '';
   if (auth.startsWith('Bearer ')) {
     const t = auth.slice(7).trim();
     if (t) return t;
   }
   const cookies = parseCookies(request.headers.get('Cookie'));
-  return cookies.get(SESSION_COOKIE) || '';
+  return cookies.get(cookieName) || '';
 }
 
 async function verifyToken(token, env) {
@@ -130,11 +149,12 @@ function isBrowserNavigation(request) {
   return accept.includes('text/html');
 }
 
-function renderMediaUnlockHtml(env, displayName) {
+function renderMediaUnlockHtml(env, displayName, mountPrefix = '') {
   const siteTitle = env.SITE_TITLE || 'Family Tree';
   const salt = env.AUTH_SALT || '';
   const iterations = Number(env.AUTH_ITERATIONS || 100_000);
-  const safeCfg = JSON.stringify({ salt, iterations }).replace(/</g, '\\u003c');
+  const loginUrl = `${mountPrefix}/api/auth/login`;
+  const safeCfg = JSON.stringify({ salt, iterations, loginUrl }).replace(/</g, '\\u003c');
   const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -284,7 +304,7 @@ function renderMediaUnlockHtml(env, displayName) {
       }
 
       async function loginWithToken(token) {
-        var res = await fetch('/api/auth/login', {
+        var res = await fetch(cfg.loginUrl || '/api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'same-origin',
@@ -356,8 +376,8 @@ function renderMediaUnlockHtml(env, displayName) {
   });
 }
 
-async function requireAuth(request, env, pathname) {
-  const token = extractRequestToken(request);
+async function requireAuth(request, env, pathname, mount) {
+  const token = extractRequestToken(request, mount.cookieName);
   const ok = await verifyToken(token, env);
   if (!ok) {
     if (pathname && pathname.startsWith('/media/') && isBrowserNavigation(request)) {
@@ -367,7 +387,7 @@ async function requireAuth(request, env, pathname) {
       } catch {
         // Keep raw path segment if malformed percent-encoding
       }
-      return renderMediaUnlockHtml(env, displayName.split('/').pop() || 'this file');
+      return renderMediaUnlockHtml(env, displayName.split('/').pop() || 'this file', mount.mountPrefix);
     }
     return jsonResponse({ error: 'Unauthorized' }, 401);
   }
@@ -890,6 +910,7 @@ export default {
     const url = new URL(request.url);
     const pathname = url.pathname;
     const prefix = normalizePrefix(env.SLUG_PREFIX);
+    const mount = getMountContext(request);
     const bucket = env.BUCKET;
 
     if (!bucket) {
@@ -925,7 +946,7 @@ export default {
         { ok: true },
         200,
         {
-          'Set-Cookie': `${SESSION_COOKIE}=${token}; Path=/; HttpOnly${secureFlag}; SameSite=Lax; Max-Age=2592000`,
+          'Set-Cookie': `${mount.cookieName}=${token}; Path=${mount.cookiePath}; HttpOnly${secureFlag}; SameSite=Lax; Max-Age=2592000`,
         },
       );
     }
@@ -936,13 +957,13 @@ export default {
         { ok: true },
         200,
         {
-          'Set-Cookie': `${SESSION_COOKIE}=; Path=/; HttpOnly${secureFlag}; SameSite=Lax; Max-Age=0`,
+          'Set-Cookie': `${mount.cookieName}=; Path=${mount.cookiePath}; HttpOnly${secureFlag}; SameSite=Lax; Max-Age=0`,
         },
       );
     }
 
     if (pathname === '/api/auth/check' && request.method === 'GET') {
-      const ok = await verifyToken(extractRequestToken(request), env);
+      const ok = await verifyToken(extractRequestToken(request, mount.cookieName), env);
       return jsonResponse({ authenticated: ok });
     }
 
@@ -965,7 +986,7 @@ export default {
     }
 
     // 4. Everything below requires valid password authentication
-    const authErr = await requireAuth(request, env, pathname);
+    const authErr = await requireAuth(request, env, pathname, mount);
     if (authErr) return authErr;
 
     // GET /api/tree

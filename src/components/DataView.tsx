@@ -193,7 +193,7 @@ export const DataView: React.FC<DataViewProps> = ({
                   ) : (
                     <>
                       <a
-                        href="/api/export/gedcom-zip"
+                        href="./api/export/gedcom-zip"
                         className="flex w-full items-center justify-between gap-3 rounded-xl border border-[#DDD5C7] bg-[#FAF6EE] px-4 py-3 text-left transition hover:border-[#2C5B46] hover:bg-white"
                       >
                         <div className="flex items-center gap-3">
@@ -213,7 +213,7 @@ export const DataView: React.FC<DataViewProps> = ({
                       </a>
 
                       <a
-                        href="/api/export/gedcom-zip?includeVideos=0"
+                        href="./api/export/gedcom-zip?includeVideos=0"
                         className="flex w-full items-center justify-between gap-3 rounded-xl border border-[#DDD5C7] bg-[#FAF6EE] px-4 py-3 text-left transition hover:border-[#2C5B46] hover:bg-white"
                       >
                         <div className="flex items-center gap-3">
@@ -233,7 +233,7 @@ export const DataView: React.FC<DataViewProps> = ({
                       </a>
 
                       <a
-                        href="/api/export/gedcom"
+                        href="./api/export/gedcom"
                         className="flex w-full items-center justify-between gap-3 rounded-xl border border-[#DDD5C7] bg-[#FAF6EE] px-4 py-3 text-left transition hover:border-[#2C5B46] hover:bg-white"
                       >
                         <div className="flex items-center gap-3">

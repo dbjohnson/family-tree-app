@@ -718,7 +718,7 @@ export function fetchArchivalDocumentRaw(item: {
           if (!r.ok) throw new Error(`HTTP ${r.status}`);
           return r.text();
         })
-      : fetch(`/api/media/document?file=${encodeURIComponent(relPath || item.filename)}`, {
+      : fetch(`./api/media/document?file=${encodeURIComponent(relPath || item.filename)}`, {
           headers: getRemoteAuthHeaders(),
           credentials: 'same-origin',
         })
