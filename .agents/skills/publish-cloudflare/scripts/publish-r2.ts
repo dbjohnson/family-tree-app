@@ -21,6 +21,9 @@
  *   --public-url <url>    Custom domain URL (env: R2_PUBLIC_URL)
  *   --password <secret>   Shared password (env: PUBLISH_PASSWORD)
  *   --clear-password      Remove password protection on next publish
+ *   --admin-password <pw> Admin password for viewing visitor logs (env: ADMIN_PASSWORD)
+ *   --clear-admin-password Remove admin password on next publish
+ *   --visitors            Print remote visitor log from Cloudflare R2
  *   --exclude-videos      Skip uploading large video files (.mp4/.mov/.webm)
  *   --build-only          Build static bundle and print summary without calling Cloudflare
  *   --dry-run             Preview sync/pull/unpublish plan without modifying files
@@ -135,6 +138,7 @@ interface PublishState {
   salt?: string;
   iterations?: number;
   authHash?: string;
+  adminHash?: string;
   protected: boolean;
   secretPrefix?: string;
   remoteTreeEtag?: string;
@@ -149,6 +153,9 @@ interface CliOptions {
   publicUrl: string;
   password?: string;
   clearPassword: boolean;
+  adminPassword?: string;
+  clearAdminPassword: boolean;
+  visitors: boolean;
   editable: boolean;
   workerName?: string;
   excludeVideos: boolean;
@@ -168,6 +175,9 @@ function parseArgs(argv: string[], prevState: PublishState | null): CliOptions {
     publicUrl: (process.env.R2_PUBLIC_URL || '').replace(/\/+$/, ''),
     password: process.env.PUBLISH_PASSWORD || process.env.PASSWORD || undefined,
     clearPassword: false,
+    adminPassword: process.env.ADMIN_PASSWORD || undefined,
+    clearAdminPassword: false,
+    visitors: false,
     editable: process.env.R2_EDITABLE === '1' || Boolean(prevState?.editable),
     workerName: process.env.R2_WORKER || prevState?.workerName || undefined,
     excludeVideos: false,
@@ -187,6 +197,9 @@ function parseArgs(argv: string[], prevState: PublishState | null): CliOptions {
     else if (arg === '--public-url' && argv[i + 1]) opts.publicUrl = argv[++i].replace(/\/+$/, '');
     else if (arg === '--password' && argv[i + 1] !== undefined) opts.password = argv[++i];
     else if (arg === '--clear-password') opts.clearPassword = true;
+    else if (arg === '--admin-password' && argv[i + 1] !== undefined) opts.adminPassword = argv[++i];
+    else if (arg === '--clear-admin-password') opts.clearAdminPassword = true;
+    else if (arg === '--visitors') opts.visitors = true;
     else if (arg === '--editable') opts.editable = true;
     else if (arg === '--read-only') opts.editable = false;
     else if (arg === '--worker' && argv[i + 1]) {
@@ -312,6 +325,7 @@ function buildStaticBundle(opts: CliOptions, prevState: PublishState | null) {
   let salt: string | undefined;
   let derivedToken: string | undefined;
   let authHash: string | undefined;
+  let adminHash: string | undefined;
   let secretPrefix = '';
 
   if (!opts.clearPassword && opts.password) {
@@ -329,19 +343,24 @@ function buildStaticBundle(opts: CliOptions, prevState: PublishState | null) {
     secretPrefix = '';
   }
 
-  const siteConfig = isProtected
-    ? {
-        protected: true,
-        editable: opts.editable,
-        salt,
-        iterations: PASSWORD_ITERATIONS,
-        title: tree.meta.title || FAMILY_CONFIG.title || 'Family Tree',
-      }
-    : {
-        protected: false,
-        editable: opts.editable,
-        title: tree.meta.title || FAMILY_CONFIG.title || 'Family Tree',
-      };
+  if (opts.editable && !opts.clearAdminPassword) {
+    if (opts.adminPassword) {
+      salt = salt || prevState?.salt || crypto.randomBytes(16).toString('hex');
+      const adminToken = deriveSecretFolder(opts.adminPassword, salt, PASSWORD_ITERATIONS);
+      adminHash = sha256Hex(adminToken);
+    } else if (prevState?.adminHash && (salt || prevState.salt)) {
+      salt = salt || prevState.salt;
+      adminHash = prevState.adminHash;
+    }
+  }
+
+  const siteConfig = {
+    protected: isProtected,
+    editable: opts.editable,
+    ...(opts.editable ? { adminConfigured: Boolean(adminHash) } : {}),
+    ...(salt ? { salt, iterations: PASSWORD_ITERATIONS } : {}),
+    title: tree.meta.title || FAMILY_CONFIG.title || 'Family Tree',
+  };
 
   const siteConfigPath = path.join(STAGE_DIR, 'site-config.json');
   fs.writeFileSync(siteConfigPath, JSON.stringify(siteConfig, null, 2) + '\n');
@@ -422,6 +441,7 @@ function buildStaticBundle(opts: CliOptions, prevState: PublishState | null) {
     isProtected,
     salt,
     authHash,
+    adminHash,
     secretPrefix,
     slugPrefix,
     skippedVideos,
@@ -844,6 +864,7 @@ async function deployCloudflareWorker(
     siteTitle: string;
     salt?: string;
     authHash?: string;
+    adminHash?: string;
     customPublicUrl: string;
   },
 ): Promise<string> {
@@ -859,6 +880,9 @@ async function deployCloudflareWorker(
   }
   if (params.authHash) {
     bindings.push({ type: 'secret_text', name: 'AUTH_HASH', text: params.authHash });
+  }
+  if (params.adminHash) {
+    bindings.push({ type: 'secret_text', name: 'ADMIN_HASH', text: params.adminHash });
   }
 
   const metadata = {
@@ -891,10 +915,13 @@ async function deployCloudflareWorker(
     );
   }
 
-  if (!params.authHash) {
+  const secretsToDelete: string[] = [];
+  if (!params.authHash) secretsToDelete.push('AUTH_HASH');
+  if (!params.adminHash) secretsToDelete.push('ADMIN_HASH');
+  for (const secretName of secretsToDelete) {
     // Cloudflare Workers retains existing secret_text bindings across uploads unless deleted.
     const deleteSecretRes = await fetch(
-      `${API_BASE}/accounts/${accountId}/workers/scripts/${encodeURIComponent(params.workerName)}/secrets/AUTH_HASH`,
+      `${API_BASE}/accounts/${accountId}/workers/scripts/${encodeURIComponent(params.workerName)}/secrets/${secretName}`,
       {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
@@ -903,7 +930,7 @@ async function deployCloudflareWorker(
     if (!deleteSecretRes.ok && deleteSecretRes.status !== 404) {
       const errText = await deleteSecretRes.text();
       throw new Error(
-        `Failed to clear AUTH_HASH secret on Worker "${params.workerName}" (HTTP ${deleteSecretRes.status}): ${errText}`,
+        `Failed to clear ${secretName} secret on Worker "${params.workerName}" (HTTP ${deleteSecretRes.status}): ${errText}`,
       );
     }
   }
@@ -1160,6 +1187,41 @@ async function main() {
   const prevState = loadState();
   const opts = parseArgs(process.argv.slice(2), prevState);
 
+  if (opts.visitors) {
+    const token = process.env.CLOUDFLARE_API_TOKEN;
+    if (!token) throw new Error('Set CLOUDFLARE_API_TOKEN to view Cloudflare visitor logs.');
+    const accountId = await resolveAccountId(token, prevState);
+    const tokenId = await resolveTokenId(token, accountId);
+    const r2 = new R2Client(accountId, opts.bucket, tokenId, token);
+    const { dataPrefix } = resolveRemoteTreeKey(opts, prevState);
+    const logObj = await r2.getObjectText(`${dataPrefix}_visitors/log.json`);
+    if (!logObj) {
+      console.log(JSON.stringify({ totalVisits: 0, uniqueVisitors: 0, visits: [], visitors: [] }, null, 2));
+      return;
+    }
+    const parsed = JSON.parse(logObj.text) as {
+      updatedAt?: string;
+      totalVisits?: number;
+      visits?: unknown[];
+      visitors?: Record<string, unknown>;
+    };
+    const visitorsList = Object.values(parsed.visitors || {});
+    console.log(
+      JSON.stringify(
+        {
+          updatedAt: parsed.updatedAt,
+          totalVisits: parsed.totalVisits || (parsed.visits || []).length,
+          uniqueVisitors: visitorsList.length,
+          recentVisits: (parsed.visits || []).slice(0, 50),
+          visitors: visitorsList,
+        },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+
   if (opts.status) {
     await runStatusOrPull('status', opts, prevState);
     return;
@@ -1292,9 +1354,10 @@ async function main() {
 
   const desiredKeys = new Set(built.entries.map((e) => e.key));
   const historyPrefix = `${built.slugPrefix}${built.secretPrefix}_history/`;
-  // Never delete server-side _history/ backup snapshots
+  const visitorsPrefix = `${built.slugPrefix}${built.secretPrefix}_visitors/`;
+  // Never delete server-side _history/ backup snapshots or _visitors/ logs
   const toDelete = [...remote.keys()].filter(
-    (k) => !desiredKeys.has(k) && !k.startsWith(historyPrefix),
+    (k) => !desiredKeys.has(k) && !k.startsWith(historyPrefix) && !k.startsWith(visitorsPrefix),
   );
 
   const uploadBytes = [...toUpload, ...toUploadLast].reduce((s, e) => s + e.size, 0);
@@ -1353,6 +1416,7 @@ async function main() {
       siteTitle: built.tree.meta.title || FAMILY_CONFIG.title || 'Family Tree',
       salt: built.salt,
       authHash: built.authHash,
+      adminHash: built.adminHash,
       customPublicUrl: opts.publicUrl,
     });
   }
@@ -1371,6 +1435,7 @@ async function main() {
     address: publicBase,
     ...(built.salt ? { salt: built.salt, iterations: PASSWORD_ITERATIONS } : {}),
     ...(built.authHash ? { authHash: built.authHash } : {}),
+    ...(built.adminHash ? { adminHash: built.adminHash } : {}),
     protected: built.isProtected,
     ...(built.secretPrefix ? { secretPrefix: built.secretPrefix } : {}),
     remoteTreeEtag: treeEtag,

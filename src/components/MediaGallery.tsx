@@ -16,6 +16,7 @@ import type { LightboxMediaEntry } from './MediaLightbox.tsx';
 interface MediaGalleryProps {
   data: FamilyTreeData;
   onOpenMedia: (item: MediaItem, gallery?: LightboxMediaEntry[]) => void;
+  onRequireContributor?: (action: (author: string) => void) => void;
   onUploadStandaloneMedia?: (
     files: File[],
     onProgress?: (progress: MediaUploadProgress) => void,
@@ -25,6 +26,7 @@ interface MediaGalleryProps {
 export const MediaGallery: React.FC<MediaGalleryProps> = ({
   data,
   onOpenMedia,
+  onRequireContributor,
   onUploadStandaloneMedia,
 }) => {
   const [search, setSearch] = useState('');
@@ -108,6 +110,14 @@ export const MediaGallery: React.FC<MediaGalleryProps> = ({
     }
   };
 
+  const guardEdit = (action: () => void) => {
+    if (onRequireContributor) {
+      onRequireContributor(() => action());
+    } else {
+      action();
+    }
+  };
+
   const handleDrop = (e: React.DragEvent) => {
     if (!onUploadStandaloneMedia || !hasDraggedFiles(e.dataTransfer)) return;
     e.preventDefault();
@@ -115,7 +125,7 @@ export const MediaGallery: React.FC<MediaGalleryProps> = ({
     setIsDragOver(false);
     if (uploading) return;
     const files = extractDroppedFiles(e.dataTransfer);
-    void startUpload(files);
+    guardEdit(() => void startUpload(files));
   };
 
   const imageGallery: LightboxMediaEntry[] = useMemo(
@@ -164,7 +174,7 @@ export const MediaGallery: React.FC<MediaGalleryProps> = ({
               <button
                 type="button"
                 disabled={uploading}
-                onClick={() => fileRef.current?.click()}
+                onClick={() => guardEdit(() => fileRef.current?.click())}
                 title="Upload one or more photos, videos, or documents"
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#2C5B46] px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#224837] disabled:opacity-50"
               >

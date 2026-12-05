@@ -82,6 +82,7 @@ import {
 import { deriveFolderSecret } from '../src/lib/staticSite.ts';
 import { buildSeedBaseline, computeSeedEdits } from '../src/lib/seedDiff.ts';
 import {
+  classifySpouses,
   collectFocusPath,
   computeTreeLayout,
   formatAncestorRelation,
@@ -89,11 +90,29 @@ import {
   type TreeViewMode,
 } from '../src/lib/treeLayout.ts';
 import {
+  recordTreeChanges,
+  summarizeContributors,
+} from '../src/lib/changeLog.ts';
+import {
+  decodeContributorHeader,
+  getContributorHeaders,
+  normalizeContributorName,
+} from '../src/lib/contributor.ts';
+import {
+  createEmptyVisitorStore,
+  parseUserAgent,
+  recordVisitInStore,
+} from '../src/lib/visitors.ts';
+import {
   addChildToFamily,
   addParentToPerson,
   createPerson,
+  createSource,
+  deletePerson,
   getPersonResearchLinks,
+  updateFamilyMarriage,
   updatePerson,
+  upsertMediaPersonTag,
 } from '../src/lib/treeOps.ts';
 import { mergeTrees } from '../src/lib/treeSync.ts';
 import {
@@ -2185,4 +2204,473 @@ test('printImageResample detects low-DPI images, preserves aspect ratio, skips h
 
   buf[3] = 128;
   assert.equal(applySubtleUnsharpMask(buf, w, h, 0.3, 3), true);
+});
+
+test('recordTreeChanges attributes additions, edits, sources, tags, and deletes while ignoring root-only changes', () => {
+  const base = makeSyntheticTree();
+
+  // Root-only change should not append a change log entry
+  const rootOnly = { ...base, meta: { ...base.meta, rootPersonId: 'I2' } };
+  const afterRootOnly = recordTreeChanges(base, rootOnly, 'Jane Smith', '2026-12-05T10:00:00.000Z');
+  assert.equal(afterRootOnly.changeLog, undefined);
+
+  // Create a new father for I4 (who has no parents yet) and link in one commit
+  const created = createPerson(base, {
+    givenName: 'Arthur',
+    surname: 'Orlandi',
+    sex: 'M',
+    birthDate: '1870',
+  });
+  const linked = addParentToPerson(created.data, 'I4', created.personId, 'father');
+  const step1 = recordTreeChanges(base, linked, '  Jane   Smith  ', '2026-12-05T10:05:00.000Z');
+  assert.equal(step1.people[created.personId].addedBy, 'Jane Smith');
+  assert.equal(step1.people[created.personId].changedBy, 'Jane Smith');
+  assert.equal(step1.changeLog?.length, 1);
+  assert.equal(step1.changeLog?.[0].action, 'added');
+  assert.equal(step1.changeLog?.[0].entityKind, 'person');
+  assert.equal(step1.changeLog?.[0].author, 'Jane Smith');
+  assert.match(step1.changeLog?.[0].summary || '', /father of/i);
+
+  // Edit birth date & add a note as a second contributor
+  const editedPerson = updatePerson(step1, 'I1', (p) => ({
+    ...p,
+    birth: { ...p.birth, date: '15 MAR 1930' },
+    notes: [...p.notes, 'Confirmed from county register'],
+  }));
+  const step2 = recordTreeChanges(step1, editedPerson, 'Bryan Johnson', '2026-12-05T10:10:00.000Z');
+  assert.equal(step2.people.I1.changedBy, 'Bryan Johnson');
+  assert.equal(step2.changeLog?.length, 2);
+  const editEntry = step2.changeLog?.[1];
+  assert.equal(editEntry?.action, 'edited');
+  assert.equal(editEntry?.author, 'Bryan Johnson');
+  assert.ok(editEntry?.changes?.some((c) => c.field === 'Birth date' && c.after === '15 MAR 1930'));
+  assert.ok(editEntry?.changes?.some((c) => c.field === 'Note' && c.kind === 'added'));
+
+  // Edit marriage & create source
+  const famId = Object.keys(step2.families)[0];
+  const married = updateFamilyMarriage(step2, famId, '12 JUN 1955', 'Detroit, Michigan');
+  const step3 = recordTreeChanges(step2, married, 'Jane Smith', '2026-12-05T10:15:00.000Z');
+  assert.equal(step3.families[famId].changedBy, 'Jane Smith');
+  assert.equal(step3.changeLog?.at(-1)?.entityKind, 'family');
+
+  const withSource = createSource(step3, { abbr: 'County Register', title: 'County Vital Register' });
+  const step4 = recordTreeChanges(step3, withSource.data, 'Jane Smith', '2026-12-05T10:20:00.000Z');
+  assert.equal(step4.sources[withSource.sourceId].changedBy, 'Jane Smith');
+  assert.equal(step4.changeLog?.at(-1)?.entityKind, 'source');
+
+  // Tag a photo & delete a person
+  const withMedia: FamilyTreeData = {
+    ...step4,
+    media: {
+      M1: {
+        id: 'M1',
+        file: './media/family.jpg',
+        filename: 'family.jpg',
+        format: 'jpg',
+        type: 'PHOTO',
+        title: 'Family Portrait',
+      },
+    },
+  };
+  const tagged = upsertMediaPersonTag(withMedia, 'M1', {
+    xPct: 50,
+    yPct: 40,
+    personId: 'I1',
+    label: withMedia.people.I1.fullName,
+  });
+  const step5 = recordTreeChanges(withMedia, tagged, 'Bryan Johnson', '2026-12-05T10:25:00.000Z');
+  assert.equal(step5.media.M1.changedBy, 'Bryan Johnson');
+  assert.ok(step5.changeLog?.some((e) => e.entityKind === 'media' && e.author === 'Bryan Johnson'));
+
+  const deleted = deletePerson(step5, created.personId);
+  const step6 = recordTreeChanges(step5, deleted, 'Bryan Johnson', '2026-12-05T10:30:00.000Z');
+  assert.equal(step6.changeLog?.at(-1)?.action, 'removed');
+  assert.equal(step6.changeLog?.at(-1)?.entityId, created.personId);
+
+  const summary = summarizeContributors(step6.changeLog);
+  assert.equal(summary.length, 2);
+  assert.equal(summary[0].total + summary[1].total, step6.changeLog?.length);
+});
+
+test('mergeTrees combines change logs, remaps colliding IDs in log entries, and avoids changedBy conflicts', () => {
+  const base = makeSyntheticTree();
+
+  // Local adds a new person (gets next ID) and edits I1's nickname
+  const localNew = createPerson(base, { givenName: 'Local', surname: 'Relative', sex: 'F' });
+  const localEdited = updatePerson(localNew.data, 'I1', (p) => ({ ...p, nickname: 'Johnny' }));
+  const local = recordTreeChanges(base, localEdited, 'Alice', '2026-12-05T11:00:00.000Z');
+
+  // Remote adds a different new person (same ID collision!) and edits I1's birth place
+  const remoteNew = createPerson(base, { givenName: 'Remote', surname: 'Cousin', sex: 'M' });
+  const remoteEdited = updatePerson(remoteNew.data, 'I1', (p) => ({
+    ...p,
+    birth: { ...p.birth, place: 'Boston, Massachusetts' },
+  }));
+  const remote = recordTreeChanges(base, remoteEdited, 'Bob', '2026-12-05T11:05:00.000Z');
+
+  assert.equal(localNew.personId, remoteNew.personId);
+
+  const result = mergeTrees(base, local, remote);
+  assert.equal(result.conflicts.length, 0, 'changedBy metadata should not cause merge conflicts');
+  assert.equal(result.summary.remapped.length, 1);
+
+  const remappedId = result.summary.remapped[0].to;
+  assert.ok(result.merged.people[remappedId]);
+  const bobAddEntry = result.merged.changeLog?.find(
+    (e) => e.author === 'Bob' && e.action === 'added' && e.entityKind === 'person',
+  );
+  assert.ok(bobAddEntry);
+  assert.equal(bobAddEntry.entityId, remappedId);
+  assert.equal(bobAddEntry.personId, remappedId);
+  assert.equal(result.merged.changeLog?.length, 4);
+});
+
+test('contributor header encoding and server persistence store changelog.json and uploadedBy attribution', async () => {
+  const unicodeName = 'José Álvarez';
+  assert.equal(normalizeContributorName(`  ${unicodeName}  `), unicodeName);
+  const headers = getContributorHeaders(unicodeName);
+  assert.equal(decodeContributorHeader(headers['X-Contributor-Name']), unicodeName);
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-contrib-'));
+  try {
+    const base = makeSyntheticTree();
+    const edited = recordTreeChanges(
+      base,
+      updatePerson(base, 'I1', (p) => ({ ...p, nickname: 'Joe' })),
+      unicodeName,
+      '2026-12-05T12:00:00.000Z',
+    );
+    saveTreeToDisk(tmpRoot, edited);
+    assert.ok(fs.existsSync(path.join(tmpRoot, 'data', 'changelog.json')));
+
+    const reloaded = loadTreeFromDisk(tmpRoot);
+    assert.equal(reloaded.people.I1.changedBy, unicodeName);
+    assert.equal(reloaded.changeLog?.length, 1);
+    assert.equal(reloaded.changeLog?.[0].author, unicodeName);
+
+    const mw = createTreeMiddleware(tmpRoot);
+    const server = http.createServer((req, res) => {
+      void mw(req, res, () => {
+        res.statusCode = 404;
+        res.end('not found');
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    assert.ok(addr && typeof addr === 'object');
+
+    try {
+      const uploadRes = await fetch(
+        `http://127.0.0.1:${addr.port}/api/media/upload?filename=reunion.jpg&title=Reunion`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'image/jpeg',
+            ...headers,
+          },
+          body: Buffer.from('fake-jpeg-bytes'),
+        },
+      );
+      assert.equal(uploadRes.status, 201);
+      const payload = (await uploadRes.json()) as {
+        item: { id: string; uploadedBy?: string; uploadedAt?: string };
+        changeLogEntry?: { author: string; action: string; entityId: string };
+      };
+      assert.equal(payload.item.uploadedBy, unicodeName);
+      assert.ok(payload.item.uploadedAt);
+      assert.equal(payload.changeLogEntry?.author, unicodeName);
+      assert.equal(payload.changeLogEntry?.action, 'uploaded');
+      assert.equal(payload.changeLogEntry?.entityId, payload.item.id);
+
+      const afterUpload = loadTreeFromDisk(tmpRoot);
+      assert.equal(afterUpload.changeLog?.length, 2);
+      assert.equal(afterUpload.media[payload.item.id]?.uploadedBy, unicodeName);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('visitor tracking parses user agents, deduplicates sessions, tracks returning visitors, and protects admin API', async () => {
+  const iphone = parseUserAgent(
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1',
+  );
+  assert.deepEqual(iphone, { device: 'Mobile', browser: 'Safari', os: 'iOS' });
+
+  const winChrome = parseUserAgent(
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+  );
+  assert.deepEqual(winChrome, { device: 'Desktop', browser: 'Chrome', os: 'Windows' });
+
+  // Same session updates in place without inflating visitCount; new session increments visitCount
+  let store = createEmptyVisitorStore();
+  store = recordVisitInStore(store, {
+    visitorId: 'v_alice',
+    sessionId: 's_1',
+    page: 'Tree',
+    city: 'Detroit',
+    region: 'Michigan',
+    country: 'US',
+    ip: '198.51.100.10',
+    userAgent:
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 Version/17.4 Mobile/15E148 Safari/604.1',
+    timestamp: '2026-12-05T14:00:00.000Z',
+  });
+  store = recordVisitInStore(store, {
+    visitorId: 'v_alice',
+    sessionId: 's_1',
+    name: 'Alice Johnson',
+    page: 'Person: Elena Orlandi',
+    timestamp: '2026-12-05T14:02:00.000Z',
+  });
+  assert.equal(store.totalVisits, 1);
+  assert.equal(store.visits.length, 1);
+  assert.equal(store.visits[0].name, 'Alice Johnson');
+  assert.deepEqual(store.visits[0].pages, ['Tree', 'Person: Elena Orlandi']);
+  assert.equal(store.visitors.v_alice.visitCount, 1);
+  assert.equal(store.visitors.v_alice.totalPageViews, 2);
+
+  // Returning visit on a new session increments visitCount
+  store = recordVisitInStore(store, {
+    visitorId: 'v_alice',
+    sessionId: 's_2',
+    page: 'People Directory',
+    timestamp: '2026-12-06T09:00:00.000Z',
+  });
+  assert.equal(store.totalVisits, 2);
+  assert.equal(store.visits.length, 2);
+  assert.equal(store.visitors.v_alice.visitCount, 2);
+  assert.equal(store.visitors.v_alice.name, 'Alice Johnson');
+
+  // HTTP API test with adminPassword configured
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-visitors-'));
+  try {
+    saveTreeToDisk(tmpRoot, makeSyntheticTree());
+    const mw = createTreeMiddleware(tmpRoot, { adminPassword: 'secret-admin-pw' });
+    const server = http.createServer((req, res) => {
+      void mw(req, res, () => {
+        res.statusCode = 404;
+        res.end('not found');
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    assert.ok(addr && typeof addr === 'object');
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      // Unauthenticated status & blocked visitors endpoint
+      const statusBefore = (await (await fetch(`${baseUrl}/api/admin/status`)).json()) as {
+        configured: boolean;
+        isAdmin: boolean;
+      };
+      assert.equal(statusBefore.configured, true);
+      assert.equal(statusBefore.isAdmin, false);
+
+      const deniedRes = await fetch(`${baseUrl}/api/admin/visitors`);
+      assert.equal(deniedRes.status, 401);
+
+      // Record a visitor beacon
+      const visitRes = await fetch(`${baseUrl}/api/visit`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent':
+            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/125.0.0.0 Safari/537.36',
+        },
+        body: JSON.stringify({
+          visitorId: 'v_cousin',
+          sessionId: 's_cousin_1',
+          name: 'Cousin Sam',
+          page: 'Tree',
+          path: '/',
+        }),
+      });
+      assert.equal(visitRes.status, 200);
+
+      // Wrong admin password fails
+      const badLogin = await fetch(`${baseUrl}/api/admin/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: 'wrong' }),
+      });
+      assert.equal(badLogin.status, 401);
+
+      // Valid admin login returns cookie that unlocks /api/admin/visitors
+      const goodLogin = await fetch(`${baseUrl}/api/admin/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: 'secret-admin-pw' }),
+      });
+      assert.equal(goodLogin.status, 200);
+      const cookie = goodLogin.headers.get('set-cookie')?.split(';')[0] || '';
+      assert.ok(cookie.startsWith('ft_admin='));
+
+      const visitorsRes = await fetch(`${baseUrl}/api/admin/visitors`, {
+        headers: { Cookie: cookie },
+      });
+      assert.equal(visitorsRes.status, 200);
+      const visitorsData = (await visitorsRes.json()) as {
+        totalVisits: number;
+        uniqueVisitors: number;
+        visits: Array<{ name?: string; browser?: string; os?: string }>;
+      };
+      assert.equal(visitorsData.totalVisits, 1);
+      assert.equal(visitorsData.uniqueVisitors, 1);
+      assert.equal(visitorsData.visits[0].name, 'Cousin Sam');
+      assert.equal(visitorsData.visits[0].browser, 'Chrome');
+      assert.equal(visitorsData.visits[0].os, 'macOS');
+
+      // Clear visitors log
+      const clearRes = await fetch(`${baseUrl}/api/admin/visitors`, {
+        method: 'DELETE',
+        headers: { Cookie: cookie },
+      });
+      assert.equal(clearRes.status, 200);
+
+      const afterClear = (await (
+        await fetch(`${baseUrl}/api/admin/visitors`, { headers: { Cookie: cookie } })
+      ).json()) as { totalVisits: number; uniqueVisitors: number };
+      assert.equal(afterClear.totalVisits, 0);
+      assert.equal(afterClear.uniqueVisitors, 0);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('classifySpouses separates current spouse from previous spouses and round-trips GEDCOM DIV', () => {
+  const ged = [
+    '0 HEAD',
+    '1 GEDC',
+    '2 VERS 5.5.1',
+    '1 CHAR UTF-8',
+    '0 @I1@ INDI',
+    '1 NAME Alex /Sample/',
+    '1 SEX M',
+    '1 BIRT',
+    '2 DATE 1945',
+    '1 FAMS @F1@',
+    '1 FAMS @F2@',
+    '0 @I2@ INDI',
+    '1 NAME First /Spouse/',
+    '1 SEX F',
+    '1 BIRT',
+    '2 DATE 1946',
+    '1 FAMS @F1@',
+    '0 @I3@ INDI',
+    '1 NAME Current /Spouse/',
+    '1 SEX F',
+    '1 BIRT',
+    '2 DATE 1950',
+    '1 FAMS @F2@',
+    '0 @I4@ INDI',
+    '1 NAME Divorced /Only/',
+    '1 SEX M',
+    '1 BIRT',
+    '2 DATE 1955',
+    '1 FAMS @F3@',
+    '0 @I5@ INDI',
+    '1 NAME Ex /Partner/',
+    '1 SEX F',
+    '1 BIRT',
+    '2 DATE 1956',
+    '1 FAMS @F3@',
+    '0 @I6@ INDI',
+    '1 NAME Historical /Widower/',
+    '1 SEX M',
+    '1 BIRT',
+    '2 DATE 1860',
+    '1 DEAT',
+    '2 DATE 1940',
+    '1 FAMS @F4@',
+    '1 FAMS @F5@',
+    '0 @I7@ INDI',
+    '1 NAME Early /Wife/',
+    '1 SEX F',
+    '1 BIRT',
+    '2 DATE 1862',
+    '1 DEAT',
+    '2 DATE 1916',
+    '1 FAMS @F4@',
+    '0 @I8@ INDI',
+    '1 NAME Later /Wife/',
+    '1 SEX F',
+    '1 BIRT',
+    '2 DATE 1875',
+    '1 FAMS @F5@',
+    '0 @F1@ FAM',
+    '1 HUSB @I1@',
+    '1 WIFE @I2@',
+    '1 MARR',
+    '2 DATE 1968',
+    '0 @F2@ FAM',
+    '1 HUSB @I1@',
+    '1 WIFE @I3@',
+    '1 MARR',
+    '2 DATE 1995',
+    '0 @F3@ FAM',
+    '1 HUSB @I4@',
+    '1 WIFE @I5@',
+    '1 MARR',
+    '2 DATE 1980',
+    '1 DIV',
+    '2 DATE 1992',
+    '0 @F4@ FAM',
+    '1 HUSB @I6@',
+    '1 WIFE @I7@',
+    '0 @F5@ FAM',
+    '1 HUSB @I6@',
+    '1 WIFE @I8@',
+    '1 MARR',
+    '2 DATE 1917',
+    '0 TRLR',
+  ].join('\n');
+
+  const unpacked = unpackGedcom(ged, { sourceFileName: 'spouses.ged' });
+  assert.equal(unpacked.families.F3?.divorce?.date, '1992');
+
+  const repacked = packGedcom(unpacked);
+  assert.match(repacked, /1 DIV\n2 DATE 1992/);
+
+  // Latest marriage is current; earlier marriage is previous
+  const alex = classifySpouses(unpacked, 'I1');
+  assert.equal(alex.currentSpouse?.person.id, 'I3');
+  assert.deepEqual(
+    alex.previousSpouses.map((s) => s.person.id),
+    ['I2'],
+  );
+
+  // From the living first spouse's perspective, Alex remarried while she was alive
+  const firstSpouse = classifySpouses(unpacked, 'I2');
+  assert.equal(firstSpouse.currentSpouse, null);
+  assert.deepEqual(
+    firstSpouse.previousSpouses.map((s) => s.person.id),
+    ['I1'],
+  );
+
+  // Explicit divorce marks even a sole spouse as previous
+  const divorced = classifySpouses(unpacked, 'I4');
+  assert.equal(divorced.currentSpouse, null);
+  assert.deepEqual(
+    divorced.previousSpouses.map((s) => ({ id: s.person.id, div: s.divorceYear })),
+    [{ id: 'I5', div: 1992 }],
+  );
+
+  // Predeceased first wife (d. 1916) is previous for widower who remarried in 1917
+  const widower = classifySpouses(unpacked, 'I6');
+  assert.equal(widower.currentSpouse?.person.id, 'I8');
+  assert.deepEqual(
+    widower.previousSpouses.map((s) => s.person.id),
+    ['I7'],
+  );
+
+  // For the wife who died in 1916 while still married, husband (remarried 1917) stays current
+  const earlyWife = classifySpouses(unpacked, 'I7');
+  assert.equal(earlyWife.currentSpouse?.person.id, 'I6');
+  assert.deepEqual(earlyWife.previousSpouses, []);
 });

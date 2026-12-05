@@ -1,11 +1,19 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { createMediaUploadLogEntry } from '../lib/changeLog.ts';
+import { decodeContributorHeader, normalizeContributorName } from '../lib/contributor.ts';
 import { packGedcom, unpackGedcom } from '../lib/gedcom.ts';
 import { buildSeedBaseline, type SeedBaseline } from '../lib/seedDiff.ts';
+import {
+  createEmptyVisitorStore,
+  recordVisitInStore,
+} from '../lib/visitors.ts';
 import { generateZipStream, type ZipStreamEntry } from '../lib/zipStream.ts';
-import type { FamilyTreeData, MediaItem } from '../types/familyTree.ts';
+import type { ChangeLogEntry, FamilyTreeData, MediaItem } from '../types/familyTree.ts';
+import type { VisitorAdminResponse, VisitorLogStore } from '../types/visitors.ts';
 import { loadFamilyConfigFromDisk } from './familyContentLoader.ts';
 
 const MIME_TYPES: Record<string, string> = {
@@ -142,6 +150,18 @@ export function loadTreeFromDisk(rootDir: string): FamilyTreeData {
     JSON.parse(fs.readFileSync(path.join(dataDir, name), 'utf-8')) as T;
 
   const media = syncMediaSizesFromDisk(rootDir, readJson<Record<string, MediaItem>>('media.json'));
+  const changeLogPath = path.join(dataDir, 'changelog.json');
+  let changeLog: ChangeLogEntry[] | undefined;
+  if (fs.existsSync(changeLogPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(changeLogPath, 'utf-8')) as unknown;
+      if (Array.isArray(parsed)) {
+        changeLog = parsed as ChangeLogEntry[];
+      }
+    } catch {
+      // Ignore malformed changelog.json
+    }
+  }
 
   return {
     meta: readJson('meta.json'),
@@ -150,6 +170,7 @@ export function loadTreeFromDisk(rootDir: string): FamilyTreeData {
     sources: readJson('sources.json'),
     repositories: readJson('repositories.json'),
     media,
+    ...(changeLog && changeLog.length > 0 ? { changeLog } : {}),
   };
 }
 
@@ -190,6 +211,12 @@ export function saveTreeToDisk(rootDir: string, data: FamilyTreeData): FamilyTre
   writeAtomic('sources.json', updated.sources);
   writeAtomic('repositories.json', updated.repositories);
   writeAtomic('media.json', updated.media);
+  const changeLogPath = path.join(dataDir, 'changelog.json');
+  if (updated.changeLog && updated.changeLog.length > 0) {
+    writeAtomic('changelog.json', updated.changeLog);
+  } else if (fs.existsSync(changeLogPath)) {
+    fs.unlinkSync(changeLogPath);
+  }
 
   return updated;
 }
@@ -234,10 +261,77 @@ function sanitizeFilename(raw: string): string {
   return safe || `upload-${Date.now()}.bin`;
 }
 
-export function createTreeMiddleware(rootDir: string) {
+function sha256Hex(text: string): string {
+  return crypto.createHash('sha256').update(text).digest('hex');
+}
+
+function parseCookies(cookieHeader: string | undefined): Map<string, string> {
+  const map = new Map<string, string>();
+  if (!cookieHeader) return map;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx < 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k && !map.has(k)) map.set(k, v);
+  }
+  return map;
+}
+
+function loadVisitorStoreFromDisk(visitorsPath: string): VisitorLogStore {
+  if (!fs.existsSync(visitorsPath)) return createEmptyVisitorStore();
+  try {
+    const parsed = JSON.parse(fs.readFileSync(visitorsPath, 'utf-8')) as VisitorLogStore;
+    if (parsed && Array.isArray(parsed.visits) && parsed.visitors && typeof parsed.visitors === 'object') {
+      return parsed;
+    }
+  } catch {
+    // Ignore malformed visitor log
+  }
+  return createEmptyVisitorStore();
+}
+
+function saveVisitorStoreToDisk(visitorsPath: string, store: VisitorLogStore): void {
+  fs.mkdirSync(path.dirname(visitorsPath), { recursive: true });
+  const tmp = `${visitorsPath}.tmp-${process.pid}-${Date.now()}`;
+  fs.writeFileSync(tmp, JSON.stringify(store, null, 2) + '\n', 'utf-8');
+  fs.renameSync(tmp, visitorsPath);
+}
+
+function toVisitorAdminResponse(store: VisitorLogStore): VisitorAdminResponse {
+  const visitors = Object.values(store.visitors || {}).sort((a, b) =>
+    b.lastSeenAt.localeCompare(a.lastSeenAt),
+  );
+  return {
+    updatedAt: store.updatedAt,
+    totalVisits: store.totalVisits || store.visits.length,
+    uniqueVisitors: visitors.length,
+    visits: store.visits,
+    visitors,
+  };
+}
+
+function extractClientIp(req: IncomingMessage): string | undefined {
+  const forwarded = req.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim()) {
+    return forwarded.split(',')[0].trim();
+  }
+  const raw = req.socket?.remoteAddress || '';
+  if (!raw) return undefined;
+  return raw.replace(/^::ffff:/, '');
+}
+
+export function createTreeMiddleware(
+  rootDir: string,
+  options: { adminPassword?: string } = {},
+) {
   const mediaDir = path.join(rootDir, 'media');
   const cacheDir = path.join(rootDir, '.cache', 'media');
+  const visitorsPath = path.join(rootDir, '.cache', 'visitors.json');
+  const localAdminPassword = (options.adminPassword ?? process.env.ADMIN_PASSWORD ?? '').trim();
+  const localAdminHash = localAdminPassword ? sha256Hex(localAdminPassword) : '';
   let uploadCommitQueue: Promise<void> = Promise.resolve();
+  let visitorWriteQueue: Promise<void> = Promise.resolve();
 
   const runSerializedUploadCommit = <T,>(fn: () => T): Promise<T> => {
     const next = uploadCommitQueue.then(fn, fn);
@@ -246,6 +340,27 @@ export function createTreeMiddleware(rootDir: string) {
       () => undefined,
     );
     return next;
+  };
+
+  const runSerializedVisitorWrite = <T,>(fn: () => T): Promise<T> => {
+    const next = visitorWriteQueue.then(fn, fn);
+    visitorWriteQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  };
+
+  const isLocalAdmin = (req: IncomingMessage): boolean => {
+    if (!localAdminHash) return true;
+    const headerToken = String(req.headers['x-admin-token'] || '').trim();
+    const cookieToken = parseCookies(req.headers.cookie).get('ft_admin') || '';
+    const candidate = headerToken || cookieToken;
+    if (!candidate) return false;
+    const candidateHash = candidate === localAdminHash ? candidate : sha256Hex(candidate);
+    const a = Buffer.from(candidateHash, 'utf-8');
+    const b = Buffer.from(localAdminHash, 'utf-8');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
   };
 
   return async function treeMiddleware(
@@ -392,6 +507,116 @@ export function createTreeMiddleware(rootDir: string) {
         return;
       }
 
+      if (pathname === '/api/visit' && req.method === 'POST') {
+        const buf = await readBodyBuffer(req, 64 * 1024);
+        let body: {
+          visitorId?: string;
+          sessionId?: string;
+          name?: string;
+          page?: string;
+          path?: string;
+          referrer?: string;
+        } = {};
+        if (buf.length > 0) {
+          try {
+            body = JSON.parse(buf.toString('utf-8')) as typeof body;
+          } catch {
+            sendJson(res, 400, { error: 'Invalid JSON' });
+            return;
+          }
+        }
+        const headerName = decodeContributorHeader(req.headers['x-contributor-name']);
+        const ip = extractClientIp(req);
+        const userAgent = String(req.headers['user-agent'] || '');
+        const admin = isLocalAdmin(req);
+        await runSerializedVisitorWrite(() => {
+          const store = loadVisitorStoreFromDisk(visitorsPath);
+          const nextStore = recordVisitInStore(store, {
+            visitorId: body.visitorId,
+            sessionId: body.sessionId,
+            name: body.name || headerName,
+            isAdmin: admin,
+            page: body.page,
+            path: body.path,
+            referrer: body.referrer,
+            ip,
+            city: 'Local',
+            userAgent,
+          });
+          saveVisitorStoreToDisk(visitorsPath, nextStore);
+        });
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (pathname === '/api/admin/status' && req.method === 'GET') {
+        sendJson(res, 200, {
+          configured: true,
+          isAdmin: isLocalAdmin(req),
+          localMode: !localAdminHash,
+        });
+        return;
+      }
+
+      if (pathname === '/api/admin/login' && req.method === 'POST') {
+        if (!localAdminHash) {
+          sendJson(res, 200, { ok: true, isAdmin: true, localMode: true });
+          return;
+        }
+        const buf = await readBodyBuffer(req, 16 * 1024);
+        let body: { password?: string; token?: string } = {};
+        try {
+          body = JSON.parse(buf.toString('utf-8')) as typeof body;
+        } catch {
+          sendJson(res, 400, { error: 'Invalid JSON' });
+          return;
+        }
+        const raw = (body.password ?? body.token ?? '').trim();
+        const hash = raw ? sha256Hex(raw) : '';
+        const ok =
+          Boolean(hash) &&
+          hash.length === localAdminHash.length &&
+          crypto.timingSafeEqual(Buffer.from(hash, 'utf-8'), Buffer.from(localAdminHash, 'utf-8'));
+        if (!ok) {
+          sendJson(res, 401, { error: 'Incorrect admin password' });
+          return;
+        }
+        res.setHeader(
+          'Set-Cookie',
+          `ft_admin=${localAdminHash}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`,
+        );
+        sendJson(res, 200, { ok: true, isAdmin: true });
+        return;
+      }
+
+      if (pathname === '/api/admin/logout' && req.method === 'POST') {
+        res.setHeader('Set-Cookie', 'ft_admin=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (pathname === '/api/admin/visitors' && req.method === 'GET') {
+        if (!isLocalAdmin(req)) {
+          sendJson(res, 401, { error: 'Admin authentication required' });
+          return;
+        }
+        const store = loadVisitorStoreFromDisk(visitorsPath);
+        sendJson(res, 200, toVisitorAdminResponse(store));
+        return;
+      }
+
+      if (pathname === '/api/admin/visitors' && req.method === 'DELETE') {
+        if (!isLocalAdmin(req)) {
+          sendJson(res, 401, { error: 'Admin authentication required' });
+          return;
+        }
+        await runSerializedVisitorWrite(() => {
+          saveVisitorStoreToDisk(visitorsPath, createEmptyVisitorStore());
+        });
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
       if (pathname === '/api/tree' && req.method === 'GET') {
         const data = loadTreeFromDisk(rootDir);
         sendJson(res, 200, data);
@@ -525,6 +750,7 @@ export function createTreeMiddleware(rootDir: string) {
         let titleParam = '';
         let dateParam = '';
         let noteParam = '';
+        let uploadedByParam = decodeContributorHeader(req.headers['x-contributor-name']);
         let sizeBytes = 0;
         let jsonFileBuf: Buffer | null = null;
         let tmpPath: string | null = null;
@@ -552,11 +778,13 @@ export function createTreeMiddleware(rootDir: string) {
             title?: string;
             date?: string;
             note?: string;
+            uploadedBy?: string;
           };
           rawFilename = body.filename;
           titleParam = body.title?.trim() || '';
           dateParam = body.date?.trim() || '';
           noteParam = body.note?.trim() || '';
+          uploadedByParam = normalizeContributorName(body.uploadedBy) || uploadedByParam;
           jsonFileBuf = Buffer.from(body.contentBase64, 'base64');
           sizeBytes = jsonFileBuf.length;
         } else {
@@ -565,6 +793,8 @@ export function createTreeMiddleware(rootDir: string) {
           titleParam = (urlObj.searchParams.get('title') || '').trim();
           dateParam = (urlObj.searchParams.get('date') || '').trim();
           noteParam = (urlObj.searchParams.get('note') || '').trim();
+          uploadedByParam =
+            normalizeContributorName(urlObj.searchParams.get('author')) || uploadedByParam;
           tmpPath = path.join(
             mediaDir,
             `.upload-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`,
@@ -613,6 +843,7 @@ export function createTreeMiddleware(rootDir: string) {
             const ext = path.extname(safeName).replace(/^\./, '').toLowerCase();
             const type = DOC_EXTS.has(ext) ? 'DOCUMENT' : VIDEO_EXTS.has(ext) ? 'VIDEO' : 'PHOTO';
 
+            const uploadedAt = new Date().toISOString();
             const item: MediaItem = {
               id: nextId,
               file: `./media/${safeName}`,
@@ -622,11 +853,22 @@ export function createTreeMiddleware(rootDir: string) {
               title: titleParam || safeName.replace(/\.[^.]+$/, ''),
               ...(dateParam ? { date: dateParam } : {}),
               ...(noteParam ? { note: noteParam } : {}),
+              ...(uploadedByParam ? { uploadedBy: uploadedByParam, uploadedAt } : {}),
               sizeBytes,
             };
             data.media[nextId] = item;
+            const changeLogEntry = uploadedByParam
+              ? createMediaUploadLogEntry(item, uploadedByParam, uploadedAt)
+              : null;
+            if (changeLogEntry) {
+              data.changeLog = [...(data.changeLog || []), changeLogEntry];
+            }
             const saved = saveTreeToDisk(rootDir, data);
-            return { item, meta: saved.meta };
+            return {
+              item,
+              meta: saved.meta,
+              ...(changeLogEntry ? { changeLogEntry } : {}),
+            };
           } catch (commitErr) {
             if (tmpPath && fs.existsSync(tmpPath)) {
               fs.unlinkSync(tmpPath);

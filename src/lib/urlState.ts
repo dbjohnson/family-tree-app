@@ -4,7 +4,7 @@ import { getActiveFamilyContent } from './familyContent.ts';
 import { getPersonSlug, resolvePersonFromParam } from './personLinks.ts';
 
 export type ActiveSection = 'tree' | 'people' | 'data';
-export type DataSubTab = 'overview' | 'media' | 'sources' | 'edits' | 'gedcom';
+export type DataSubTab = 'overview' | 'media' | 'sources' | 'edits' | 'visitors' | 'gedcom';
 export type DrawerTab = 'overview' | 'timeline' | 'media' | 'edit';
 
 export interface CanvasViewportState {
@@ -69,7 +69,7 @@ export function getDefaultRootPersonId(data: FamilyTreeData): string {
 }
 
 const VALID_SECTIONS = new Set<ActiveSection>(['tree', 'people', 'data']);
-const VALID_DATA_TABS = new Set<DataSubTab>(['overview', 'media', 'sources', 'edits', 'gedcom']);
+const VALID_DATA_TABS = new Set<DataSubTab>(['overview', 'media', 'sources', 'edits', 'visitors', 'gedcom']);
 const VALID_DRAWER_TABS = new Set<DrawerTab>(['overview', 'timeline', 'media', 'edit']);
 
 function parseViewMode(raw: string | null): TreeViewMode {

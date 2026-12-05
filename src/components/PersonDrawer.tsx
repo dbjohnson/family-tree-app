@@ -86,6 +86,7 @@ interface PersonDrawerProps {
   hasOverlayOpen?: boolean;
   activeTab?: DrawerTab;
   onChangeTab?: (tab: DrawerTab) => void;
+  onRequireContributor?: (action: (author: string) => void) => void;
   onClose: () => void;
   onSelectPerson: (personId: string) => void;
   onOpenHistory: (personId: string) => void;
@@ -124,6 +125,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
   hasOverlayOpen = false,
   activeTab,
   onChangeTab,
+  onRequireContributor,
   onClose,
   onSelectPerson,
   onOpenHistory,
@@ -145,6 +147,14 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
   const setTab = (next: DrawerTab) => {
     setInternalTab(next);
     onChangeTab?.(next);
+  };
+  const guardEdit = (action: () => void) => {
+    if (readOnly) return;
+    if (onRequireContributor) {
+      onRequireContributor(() => action());
+    } else {
+      action();
+    }
   };
   const [expandedCitations, setExpandedCitations] = useState<Record<string, boolean>>({});
   const [editingMarriageFamId, setEditingMarriageFamId] = useState<string | null>(null);
@@ -492,7 +502,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
     setIsDragOverMedia(false);
     if (uploading) return;
     const files = extractDroppedFiles(e.dataTransfer);
-    void startMediaUpload(files);
+    guardEdit(() => void startMediaUpload(files));
   };
 
   const handleAttachExisting = (mediaIds: string[]) => {
@@ -577,7 +587,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                       {!readOnly && onUpdateMediaCrop && (
                         <button
                           type="button"
-                          onClick={() => setCroppingPhoto(primaryPortrait.photo)}
+                          onClick={() => guardEdit(() => setCroppingPhoto(primaryPortrait.photo))}
                           title="Center and zoom thumbnail"
                           aria-label="Center and zoom thumbnail"
                           className="absolute -right-1 -bottom-1 flex h-6 w-6 items-center justify-center rounded-full border border-[#D4CBB9] bg-[#FFFDF9] text-[#2C5B46] shadow-xs transition hover:border-[#2C5B46] hover:bg-[#FAF6EE]"
@@ -722,7 +732,13 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                   <button
                     key={t.id}
                     type="button"
-                    onClick={() => setTab(t.id)}
+                    onClick={() => {
+                      if (t.id === 'edit') {
+                        guardEdit(() => setTab('edit'));
+                      } else {
+                        setTab(t.id);
+                      }
+                    }}
                     className={`flex h-7 items-center justify-center gap-1.5 rounded-md px-3.5 text-xs font-semibold whitespace-nowrap transition ${
                       active
                         ? 'bg-[#2C5B46] text-white shadow-2xs'
@@ -804,6 +820,25 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                           </div>
                         )}
                       </div>
+                      {(person.addedBy || person.changedBy) && (
+                        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[#ECE6DA] pt-2 text-[11px] text-[#7A827C]">
+                          {person.addedBy && (
+                            <span>
+                              Added by <span className="font-medium text-[#4E5751]">{person.addedBy}</span>
+                            </span>
+                          )}
+                          {person.changedBy && person.changedBy !== person.addedBy && (
+                            <span>
+                              Last edited by{' '}
+                              <span className="font-medium text-[#4E5751]">{person.changedBy}</span>
+                              {person.changedDate ? ` · ${person.changedDate}` : ''}
+                            </span>
+                          )}
+                          {person.changedBy && person.changedBy === person.addedBy && person.changedDate && (
+                            <span>Updated {person.changedDate}</span>
+                          )}
+                        </div>
+                      )}
                     </section>
 
             {/* Notes */}
@@ -815,12 +850,14 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                 {!readOnly && !addingNote && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setEditingNoteIdx(null);
-                      setNewNoteTitle('');
-                      setNewNoteText('');
-                      setAddingNote(true);
-                    }}
+                    onClick={() =>
+                      guardEdit(() => {
+                        setEditingNoteIdx(null);
+                        setNewNoteTitle('');
+                        setNewNoteText('');
+                        setAddingNote(true);
+                      })
+                    }
                     className="inline-flex items-center gap-1 rounded-md bg-[#EFE9DC] px-2 py-0.5 text-[11px] font-medium text-[#2C5B46] transition hover:bg-[#E4DCCB]"
                   >
                     <Plus className="h-3 w-3" /> Add Note
@@ -913,12 +950,14 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                           <div className="absolute top-1.5 right-1.5 flex items-center gap-0.5 opacity-0 transition group-hover:opacity-100">
                             <button
                               type="button"
-                              onClick={() => {
-                                setAddingNote(false);
-                                setEditingNoteIdx(i);
-                                setEditingNoteTitle(noteTitle);
-                                setEditingNoteText(noteBody);
-                              }}
+                              onClick={() =>
+                                guardEdit(() => {
+                                  setAddingNote(false);
+                                  setEditingNoteIdx(i);
+                                  setEditingNoteTitle(noteTitle);
+                                  setEditingNoteText(noteBody);
+                                })
+                              }
                               title="Edit note"
                               className="rounded p-1 text-[#7D847E] hover:bg-[#EFE9DC] hover:text-[#2C5B46]"
                             >
@@ -927,10 +966,12 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                             <button
                               type="button"
                               onClick={() =>
-                                onUpdatePerson(person.id, (p) => ({
-                                  ...p,
-                                  notes: p.notes.filter((_, idx) => idx !== i),
-                                }))
+                                guardEdit(() =>
+                                  onUpdatePerson(person.id, (p) => ({
+                                    ...p,
+                                    notes: p.notes.filter((_, idx) => idx !== i),
+                                  })),
+                                )
                               }
                               title="Delete note"
                               className="rounded p-1 text-[#7D847E] hover:bg-red-50 hover:text-red-600"
@@ -1146,13 +1187,15 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                           </div>
                           <button
                             type="button"
-                            onClick={() => {
-                              setEditingMarriageFamId(sp.familyId);
-                              setMarriageDraft({
-                                date: sp.marriageDate || '',
-                                place: sp.marriagePlace || '',
-                              });
-                            }}
+                            onClick={() =>
+                              guardEdit(() => {
+                                setEditingMarriageFamId(sp.familyId);
+                                setMarriageDraft({
+                                  date: sp.marriageDate || '',
+                                  place: sp.marriagePlace || '',
+                                });
+                              })
+                            }
                             className="text-[11px] font-medium text-[#2C5B46] hover:underline"
                           >
                             Edit
@@ -1187,7 +1230,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                               <button
                                 type="button"
                                 title="Unlink child from this family"
-                                onClick={() => onUnlinkChild(sp.familyId, ch.id)}
+                                onClick={() => guardEdit(() => onUnlinkChild(sp.familyId, ch.id))}
                                 className="rounded p-1 text-[#999F9A] opacity-0 transition group-hover:opacity-100 hover:bg-red-50 hover:text-red-600"
                               >
                                 <X className="h-3.5 w-3.5" />
@@ -1546,7 +1589,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                 <button
                   type="button"
                   disabled={uploading}
-                  onClick={() => fileInputRef.current?.click()}
+                  onClick={() => guardEdit(() => fileInputRef.current?.click())}
                   title="Upload one or more photos, videos, or documents"
                   className="inline-flex items-center gap-1.5 rounded-lg bg-[#2C5B46] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#224837] disabled:opacity-50"
                 >
@@ -1555,7 +1598,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setShowAttachExisting(true)}
+                  onClick={() => guardEdit(() => setShowAttachExisting(true))}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-[#D8D0C2] bg-white px-3 py-1.5 text-xs font-medium text-[#37403A] hover:bg-[#F5F0E6]"
                 >
                   <Paperclip className="h-3.5 w-3.5" />
@@ -1658,7 +1701,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                           {!readOnly && !isDoc && !isVideo && !isActivePortrait && (
                             <button
                               type="button"
-                              onClick={() => handleSetPrimary(entry.media.id)}
+                              onClick={() => guardEdit(() => handleSetPrimary(entry.media.id))}
                               className="inline-flex items-center gap-0.5 text-[10px] font-medium text-[#2C5B46] hover:underline"
                             >
                               <Star className="h-2.5 w-2.5" /> Set portrait
@@ -1667,7 +1710,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                           {!readOnly && !isDoc && !isVideo && isActivePortrait && onUpdateMediaCrop && (
                             <button
                               type="button"
-                              onClick={() => setCroppingPhoto(entry.media)}
+                              onClick={() => guardEdit(() => setCroppingPhoto(entry.media))}
                               className="inline-flex items-center gap-0.5 text-[10px] font-medium text-[#2C5B46] hover:underline"
                             >
                               <Crop className="h-2.5 w-2.5" /> Frame
@@ -1676,7 +1719,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                           {!readOnly && !isDoc && !isVideo && isActivePortrait && (
                             <button
                               type="button"
-                              onClick={() => handleClearPrimary(entry.media.id)}
+                              onClick={() => guardEdit(() => handleClearPrimary(entry.media.id))}
                               className="text-[10px] text-[#6B736D] hover:underline"
                             >
                               Clear portrait
@@ -1685,7 +1728,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                           {!readOnly && entry.isDirect && (
                             <button
                               type="button"
-                              onClick={() => handleDetachDirectMedia(entry.media.id)}
+                              onClick={() => guardEdit(() => handleDetachDirectMedia(entry.media.id))}
                               className="ml-auto text-[10px] text-[#9B4D38] hover:underline"
                             >
                               Detach

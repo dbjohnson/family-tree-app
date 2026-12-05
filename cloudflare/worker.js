@@ -10,6 +10,7 @@
  * Required bindings:
  *   - BUCKET (R2Bucket)
  *   - AUTH_HASH (secret: SHA-256 hex of the PBKDF2-derived 32-char hex token)
+ *   - ADMIN_HASH (secret, optional: SHA-256 hex of the admin PBKDF2 token for visitor analytics)
  *   - AUTH_SALT (text: hex salt used by the client for PBKDF2-SHA256)
  *   - AUTH_ITERATIONS (text, optional, default "100000")
  *   - SITE_TITLE (text, optional, default "Family Tree")
@@ -17,6 +18,10 @@
  */
 
 const SESSION_COOKIE = 'ft_session';
+const ADMIN_COOKIE = 'ft_admin';
+const MAX_STORED_VISITS = 500;
+const MAX_STORED_VISITORS = 500;
+const MAX_SESSION_PAGES = 12;
 const VIDEO_EXTS = new Set(['mp4', 'm4v', 'mov', 'webm', 'ogv', 'ogg', 'mkv', 'avi']);
 const DOC_EXTS = new Set(['htm', 'html', 'pdf', 'txt']);
 
@@ -57,15 +62,16 @@ function normalizePrefix(raw) {
   return clean ? `${clean}/` : '';
 }
 
-function jsonResponse(payload, status = 200, extraHeaders = {}) {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store',
-      ...extraHeaders,
-    },
+function jsonResponse(payload, status = 200, extraHeaders = {}, cookies = []) {
+  const headers = new Headers({
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...extraHeaders,
   });
+  for (const c of cookies) {
+    headers.append('Set-Cookie', c);
+  }
+  return new Response(JSON.stringify(payload), { status, headers });
 }
 
 async function sha256Hex(text) {
@@ -91,12 +97,14 @@ function getMountContext(request) {
     return {
       mountPrefix: `/${raw}`,
       cookieName: `${SESSION_COOKIE}_${raw}`,
+      adminCookieName: `${ADMIN_COOKIE}_${raw}`,
       cookiePath: `/${raw}/`,
     };
   }
   return {
     mountPrefix: '',
     cookieName: SESSION_COOKIE,
+    adminCookieName: ADMIN_COOKIE,
     cookiePath: '/',
   };
 }
@@ -124,11 +132,37 @@ function extractRequestToken(request, cookieName = SESSION_COOKIE) {
   return cookies.get(cookieName) || '';
 }
 
+function extractAdminToken(request, adminCookieName = ADMIN_COOKIE) {
+  const hdr = (request.headers.get('X-Admin-Token') || '').trim();
+  if (hdr) return hdr;
+  const cookies = parseCookies(request.headers.get('Cookie'));
+  return cookies.get(adminCookieName) || '';
+}
+
+async function verifyAdminToken(token, env) {
+  if (!env.ADMIN_HASH || !token) return false;
+  const hashed = await sha256Hex(token);
+  return timingSafeEqual(hashed, String(env.ADMIN_HASH).trim().toLowerCase());
+}
+
 async function verifyToken(token, env) {
   if (!env.AUTH_HASH) return true; // unprotected mode if AUTH_HASH is unset
   if (!token) return false;
   const hashed = await sha256Hex(token);
-  return timingSafeEqual(hashed, String(env.AUTH_HASH).trim().toLowerCase());
+  if (timingSafeEqual(hashed, String(env.AUTH_HASH).trim().toLowerCase())) return true;
+  if (env.ADMIN_HASH && timingSafeEqual(hashed, String(env.ADMIN_HASH).trim().toLowerCase())) {
+    return true;
+  }
+  return false;
+}
+
+async function isAdminRequest(request, env, mount) {
+  if (!env.ADMIN_HASH) return false;
+  const adminToken = extractAdminToken(request, mount.adminCookieName);
+  if (adminToken && (await verifyAdminToken(adminToken, env))) return true;
+  const sessionToken = extractRequestToken(request, mount.cookieName);
+  if (sessionToken && (await verifyAdminToken(sessionToken, env))) return true;
+  return false;
 }
 
 function escapeHtml(raw) {
@@ -448,26 +482,265 @@ function normalizeEtag(etag) {
   return String(etag).trim().replace(/^W\//i, '').replace(/^"|"$/g, '');
 }
 
-async function backupHistorySnapshot(bucket, prefix, previousText) {
+function normalizeContributorName(raw) {
+  if (!raw) return '';
+  return String(raw).replace(/\s+/g, ' ').trim().slice(0, 80);
+}
+
+function readContributorName(request, fallback = '') {
+  const headerVal = request.headers.get('X-Contributor-Name') || '';
+  if (headerVal) {
+    try {
+      const decoded = normalizeContributorName(decodeURIComponent(headerVal));
+      if (decoded) return decoded;
+    } catch {
+      const raw = normalizeContributorName(headerVal);
+      if (raw) return raw;
+    }
+  }
+  return normalizeContributorName(fallback);
+}
+
+function parseUserAgent(rawUa) {
+  const ua = String(rawUa || '').trim();
+  if (!ua) return { device: 'Unknown', browser: 'Unknown', os: 'Unknown' };
+  let device = 'Desktop';
+  if (/iPad|Tablet|PlayBook|Silk/i.test(ua) || (/Android/i.test(ua) && !/Mobile/i.test(ua))) {
+    device = 'Tablet';
+  } else if (/iPhone|iPod|Android.*Mobile|Windows Phone|Mobile/i.test(ua)) {
+    device = 'Mobile';
+  }
+  let os = 'Unknown';
+  if (/iPhone|iPad|iPod/i.test(ua)) os = 'iOS';
+  else if (/Android/i.test(ua)) os = 'Android';
+  else if (/Windows NT/i.test(ua)) os = 'Windows';
+  else if (/Mac OS X|Macintosh/i.test(ua)) os = 'macOS';
+  else if (/CrOS/i.test(ua)) os = 'ChromeOS';
+  else if (/Linux/i.test(ua)) os = 'Linux';
+  let browser = 'Unknown';
+  if (/EdgA?\/|Edge\//i.test(ua)) browser = 'Edge';
+  else if (/OPR\/|Opera/i.test(ua)) browser = 'Opera';
+  else if (/Firefox\/|FxiOS\//i.test(ua)) browser = 'Firefox';
+  else if (/CriOS\/|Chrome\//i.test(ua)) browser = 'Chrome';
+  else if (/Safari\//i.test(ua) && !/Chrome\/|Chromium\//i.test(ua)) browser = 'Safari';
+  return { device, browser, os };
+}
+
+function cleanShortText(val, maxLen = 160) {
+  if (!val) return undefined;
+  const cleaned = String(val).replace(/\s+/g, ' ').trim().slice(0, maxLen);
+  return cleaned || undefined;
+}
+
+function applyVisitToStore(prev, input) {
+  const store = prev && Array.isArray(prev.visits) && prev.visitors && typeof prev.visitors === 'object'
+    ? {
+        updatedAt: prev.updatedAt,
+        totalVisits: prev.totalVisits || 0,
+        visits: [...prev.visits],
+        visitors: { ...prev.visitors },
+      }
+    : { updatedAt: new Date(0).toISOString(), totalVisits: 0, visits: [], visitors: {} };
+
+  const timestamp = input.timestamp || new Date().toISOString();
+  const randSuffix = Math.random().toString(36).slice(2, 10);
+  const visitorId = cleanShortText(input.visitorId, 64) || `v_${Date.now().toString(36)}_${randSuffix}`;
+  const sessionId = cleanShortText(input.sessionId, 64) || `s_${Date.now().toString(36)}_${randSuffix}`;
+  const name = normalizeContributorName(input.name) || undefined;
+  const page = cleanShortText(input.page, 120);
+  const visitPath = cleanShortText(input.path, 240);
+  const referrer = cleanShortText(input.referrer, 300);
+  const ip = cleanShortText(input.ip, 80);
+  const city = cleanShortText(input.city, 80);
+  const region = cleanShortText(input.region, 80);
+  const country = cleanShortText(input.country, 40);
+  const timezone = cleanShortText(input.timezone, 64);
+  const userAgent = cleanShortText(input.userAgent, 300);
+  const parsedUa = parseUserAgent(userAgent);
+  const location = [city, region, country].filter(Boolean).join(', ') || undefined;
+
+  const existingIdx = store.visits.findIndex((v) => v.sessionId === sessionId);
+  let isNewSession = false;
+  let incrementedPageView = false;
+
+  if (existingIdx >= 0) {
+    const cur = store.visits[existingIdx];
+    const nextPages = [...(cur.pages || [])];
+    if (page && nextPages[nextPages.length - 1] !== page) {
+      nextPages.push(page);
+      incrementedPageView = true;
+      if (nextPages.length > MAX_SESSION_PAGES) {
+        nextPages.splice(0, nextPages.length - MAX_SESSION_PAGES);
+      }
+    }
+    const updatedVisit = {
+      ...cur,
+      lastSeenAt: timestamp,
+      pageViews: (cur.pageViews || 1) + (incrementedPageView ? 1 : 0),
+      pages: nextPages,
+      ...(name ? { name } : {}),
+      ...(input.isAdmin ? { isAdmin: true } : {}),
+      ...(visitPath ? { path: visitPath } : {}),
+      ...(ip ? { ip } : {}),
+      ...(city ? { city } : {}),
+      ...(region ? { region } : {}),
+      ...(country ? { country } : {}),
+      ...(timezone ? { timezone } : {}),
+      ...(userAgent ? { userAgent, ...parsedUa } : {}),
+    };
+    store.visits.splice(existingIdx, 1);
+    store.visits.unshift(updatedVisit);
+  } else {
+    isNewSession = true;
+    incrementedPageView = true;
+    store.visits.unshift({
+      sessionId,
+      visitorId,
+      ...(name ? { name } : {}),
+      ...(input.isAdmin ? { isAdmin: true } : {}),
+      startedAt: timestamp,
+      lastSeenAt: timestamp,
+      pageViews: 1,
+      pages: page ? [page] : [],
+      ...(visitPath ? { path: visitPath } : {}),
+      ...(referrer ? { referrer } : {}),
+      ...(ip ? { ip } : {}),
+      ...(city ? { city } : {}),
+      ...(region ? { region } : {}),
+      ...(country ? { country } : {}),
+      ...(timezone ? { timezone } : {}),
+      ...(userAgent ? { userAgent, ...parsedUa } : {}),
+    });
+    store.totalVisits += 1;
+    if (store.visits.length > MAX_STORED_VISITS) {
+      store.visits.length = MAX_STORED_VISITS;
+    }
+  }
+
+  const prevProfile = store.visitors[visitorId];
+  store.visitors[visitorId] = prevProfile
+    ? {
+        ...prevProfile,
+        ...(name ? { name } : {}),
+        ...(input.isAdmin ? { isAdmin: true } : {}),
+        lastSeenAt: timestamp,
+        visitCount: (prevProfile.visitCount || 0) + (isNewSession ? 1 : 0),
+        totalPageViews: (prevProfile.totalPageViews || 0) + (incrementedPageView ? 1 : 0),
+        ...(ip ? { lastIp: ip } : {}),
+        ...(location ? { lastLocation: location } : {}),
+        ...(userAgent
+          ? { lastDevice: parsedUa.device, lastBrowser: parsedUa.browser, lastOs: parsedUa.os }
+          : {}),
+      }
+    : {
+        visitorId,
+        ...(name ? { name } : {}),
+        ...(input.isAdmin ? { isAdmin: true } : {}),
+        firstSeenAt: timestamp,
+        lastSeenAt: timestamp,
+        visitCount: 1,
+        totalPageViews: 1,
+        ...(ip ? { lastIp: ip } : {}),
+        ...(location ? { lastLocation: location } : {}),
+        ...(userAgent
+          ? { lastDevice: parsedUa.device, lastBrowser: parsedUa.browser, lastOs: parsedUa.os }
+          : {}),
+      };
+
+  const visitorList = Object.values(store.visitors);
+  if (visitorList.length > MAX_STORED_VISITORS) {
+    visitorList.sort((a, b) => String(b.lastSeenAt || '').localeCompare(String(a.lastSeenAt || '')));
+    const trimmed = {};
+    for (const v of visitorList.slice(0, MAX_STORED_VISITORS)) {
+      trimmed[v.visitorId] = v;
+    }
+    store.visitors = trimmed;
+  }
+
+  store.updatedAt = timestamp;
+  return store;
+}
+
+async function recordVisitInR2(bucket, prefix, input) {
+  const key = `${prefix}_visitors/log.json`;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const currentObj = await bucket.get(key);
+    let current = null;
+    if (currentObj) {
+      try {
+        current = JSON.parse(await currentObj.text());
+      } catch {
+        current = null;
+      }
+    }
+    const nextStore = applyVisitToStore(current, input);
+    const putOptions = {
+      httpMetadata: { contentType: 'application/json; charset=utf-8' },
+      ...(currentObj ? { onlyIf: { etagMatches: currentObj.etag } } : {}),
+    };
+    const putRes = await bucket.put(key, JSON.stringify(nextStore), putOptions);
+    if (putRes) return;
+  }
+}
+
+async function readVisitorsFromR2(bucket, prefix) {
+  const key = `${prefix}_visitors/log.json`;
+  const obj = await bucket.get(key);
+  if (!obj) {
+    return {
+      updatedAt: new Date(0).toISOString(),
+      totalVisits: 0,
+      uniqueVisitors: 0,
+      visits: [],
+      visitors: [],
+    };
+  }
+  try {
+    const store = JSON.parse(await obj.text());
+    const visits = Array.isArray(store.visits) ? store.visits : [];
+    const visitors = Object.values(store.visitors || {}).sort((a, b) =>
+      String(b.lastSeenAt || '').localeCompare(String(a.lastSeenAt || '')),
+    );
+    return {
+      updatedAt: store.updatedAt || new Date(0).toISOString(),
+      totalVisits: store.totalVisits || visits.length,
+      uniqueVisitors: visitors.length,
+      visits,
+      visitors,
+    };
+  } catch {
+    return {
+      updatedAt: new Date(0).toISOString(),
+      totalVisits: 0,
+      uniqueVisitors: 0,
+      visits: [],
+      visitors: [],
+    };
+  }
+}
+
+async function backupHistorySnapshot(bucket, prefix, previousText, author = '') {
   if (!previousText) return;
   try {
     const ts = new Date().toISOString().replace(/[:.]/g, '-');
     const rand = Math.random().toString(36).slice(2, 6);
     await bucket.put(`${prefix}_history/${ts}-${rand}.json`, previousText, {
       httpMetadata: { contentType: 'application/json; charset=utf-8' },
+      ...(author ? { customMetadata: { replacedBy: author } } : {}),
     });
   } catch {
     // History snapshots are best-effort and must not block a valid save
   }
 }
 
-async function registerUploadedMediaInTree(bucket, prefix, filename, title, sizeBytes) {
+async function registerUploadedMediaInTree(bucket, prefix, filename, title, sizeBytes, uploadedBy = '') {
   const treeKey = `${prefix}tree.json`;
   const dotIdx = filename.lastIndexOf('.');
   const ext = dotIdx > 0 ? filename.slice(dotIdx).toLowerCase() : '';
   const fmt = ext.replace(/^\./, '') || 'bin';
   const stem = dotIdx > 0 ? filename.slice(0, dotIdx) : filename;
   const type = DOC_EXTS.has(fmt) ? 'DOCUMENT' : VIDEO_EXTS.has(fmt) ? 'VIDEO' : 'PHOTO';
+  const author = normalizeContributorName(uploadedBy);
 
   // Retry up to 8 times in case another family member saves tree.json during upload
   for (let attempt = 0; attempt < 8; attempt++) {
@@ -478,6 +751,7 @@ async function registerUploadedMediaInTree(bucket, prefix, filename, title, size
     const currentText = await currentObj.text();
     const tree = JSON.parse(currentText);
     const id = nextMediaId(tree.media);
+    const uploadedAt = new Date().toISOString();
     const item = {
       id,
       file: `./media/${filename}`,
@@ -485,18 +759,42 @@ async function registerUploadedMediaInTree(bucket, prefix, filename, title, size
       format: fmt,
       type,
       title: (title || stem).trim() || stem,
+      ...(author ? { uploadedBy: author, uploadedAt } : {}),
       sizeBytes,
     };
     tree.media = { ...(tree.media || {}), [id]: item };
+    let changeLogEntry;
+    if (author) {
+      const kindLabel = type === 'VIDEO' ? 'video' : type === 'DOCUMENT' ? 'document' : 'photo';
+      const compactTs = uploadedAt.replace(/[^0-9]/g, '').slice(0, 17);
+      const rand = Math.random().toString(36).slice(2, 7);
+      changeLogEntry = {
+        id: `chg-${compactTs}-0-${rand}`,
+        timestamp: uploadedAt,
+        author,
+        action: 'uploaded',
+        entityKind: 'media',
+        entityId: id,
+        title: item.title || filename,
+        summary: `Uploaded ${kindLabel} (${filename})`,
+      };
+      tree.changeLog = [...(Array.isArray(tree.changeLog) ? tree.changeLog : []), changeLogEntry];
+    }
     tree.meta = computeMetaStats(tree);
 
     const putRes = await bucket.put(treeKey, JSON.stringify(tree), {
       httpMetadata: { contentType: 'application/json; charset=utf-8' },
+      ...(author ? { customMetadata: { author } } : {}),
       onlyIf: { etagMatches: currentObj.etag },
     });
     if (putRes) {
-      await backupHistorySnapshot(bucket, prefix, currentText);
-      return { item, meta: tree.meta, etag: putRes.httpEtag || `"${putRes.etag}"` };
+      await backupHistorySnapshot(bucket, prefix, currentText, author);
+      return {
+        item,
+        meta: tree.meta,
+        etag: putRes.httpEtag || `"${putRes.etag}"`,
+        ...(changeLogEntry ? { changeLogEntry } : {}),
+      };
     }
   }
   throw new Error('Concurrent modification while registering uploaded media');
@@ -922,6 +1220,7 @@ export default {
       return jsonResponse({
         protected: Boolean(env.AUTH_HASH),
         editable: true,
+        adminConfigured: Boolean(env.ADMIN_HASH),
         salt: env.AUTH_SALT || undefined,
         iterations: Number(env.AUTH_ITERATIONS || 100_000),
         title: env.SITE_TITLE || 'Family Tree',
@@ -941,14 +1240,17 @@ export default {
       if (!ok) {
         return jsonResponse({ error: 'Incorrect password' }, 401);
       }
+      const isAdmin = await verifyAdminToken(token, env);
       const secureFlag = url.protocol === 'https:' ? '; Secure' : '';
-      return jsonResponse(
-        { ok: true },
-        200,
-        {
-          'Set-Cookie': `${mount.cookieName}=${token}; Path=${mount.cookiePath}; HttpOnly${secureFlag}; SameSite=Lax; Max-Age=2592000`,
-        },
-      );
+      const cookies = [
+        `${mount.cookieName}=${token}; Path=${mount.cookiePath}; HttpOnly${secureFlag}; SameSite=Lax; Max-Age=2592000`,
+      ];
+      if (isAdmin) {
+        cookies.push(
+          `${mount.adminCookieName}=${token}; Path=${mount.cookiePath}; HttpOnly${secureFlag}; SameSite=Lax; Max-Age=2592000`,
+        );
+      }
+      return jsonResponse({ ok: true, isAdmin }, 200, {}, cookies);
     }
 
     if (pathname === '/api/auth/logout' && request.method === 'POST') {
@@ -956,15 +1258,18 @@ export default {
       return jsonResponse(
         { ok: true },
         200,
-        {
-          'Set-Cookie': `${mount.cookieName}=; Path=${mount.cookiePath}; HttpOnly${secureFlag}; SameSite=Lax; Max-Age=0`,
-        },
+        {},
+        [
+          `${mount.cookieName}=; Path=${mount.cookiePath}; HttpOnly${secureFlag}; SameSite=Lax; Max-Age=0`,
+          `${mount.adminCookieName}=; Path=${mount.cookiePath}; HttpOnly${secureFlag}; SameSite=Lax; Max-Age=0`,
+        ],
       );
     }
 
     if (pathname === '/api/auth/check' && request.method === 'GET') {
       const ok = await verifyToken(extractRequestToken(request, mount.cookieName), env);
-      return jsonResponse({ authenticated: ok });
+      const isAdmin = ok ? await isAdminRequest(request, env, mount) : false;
+      return jsonResponse({ authenticated: ok, isAdmin });
     }
 
     // 3. Public SPA static shell (index.html, JS/CSS assets, favicon)
@@ -988,6 +1293,116 @@ export default {
     // 4. Everything below requires valid password authentication
     const authErr = await requireAuth(request, env, pathname, mount);
     if (authErr) return authErr;
+
+    // POST /api/visit (record page visit / session update in R2)
+    if (pathname === '/api/visit' && request.method === 'POST') {
+      let body = {};
+      try {
+        body = await request.json();
+      } catch {
+        body = {};
+      }
+      const cf = request.cf || {};
+      const contributor = readContributorName(request, body?.name || '');
+      const admin = await isAdminRequest(request, env, mount);
+      try {
+        await recordVisitInR2(bucket, prefix, {
+          visitorId: body?.visitorId,
+          sessionId: body?.sessionId,
+          name: contributor,
+          isAdmin: admin,
+          page: body?.page,
+          path: body?.path,
+          referrer: body?.referrer,
+          ip: request.headers.get('CF-Connecting-IP') || '',
+          city: typeof cf.city === 'string' ? cf.city : '',
+          region: typeof cf.region === 'string' ? cf.region : '',
+          country: typeof cf.country === 'string' ? cf.country : '',
+          timezone: typeof cf.timezone === 'string' ? cf.timezone : '',
+          userAgent: request.headers.get('User-Agent') || '',
+        });
+      } catch {
+        // Visitor logging is best-effort and must not fail the client session
+      }
+      return jsonResponse({ ok: true });
+    }
+
+    // Admin authentication & visitor analytics endpoints
+    if (pathname === '/api/admin/status' && request.method === 'GET') {
+      return jsonResponse({
+        configured: Boolean(env.ADMIN_HASH),
+        isAdmin: await isAdminRequest(request, env, mount),
+      });
+    }
+
+    if (pathname === '/api/admin/login' && request.method === 'POST') {
+      if (!env.ADMIN_HASH) {
+        return jsonResponse({ error: 'Admin password is not configured on this site.' }, 403);
+      }
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse({ error: 'Invalid JSON' }, 400);
+      }
+      const token = typeof body?.token === 'string' ? body.token.trim() : '';
+      const ok = await verifyAdminToken(token, env);
+      if (!ok) {
+        return jsonResponse({ error: 'Incorrect admin password' }, 401);
+      }
+      const secureFlag = url.protocol === 'https:' ? '; Secure' : '';
+      return jsonResponse(
+        { ok: true, isAdmin: true },
+        200,
+        {},
+        [
+          `${mount.adminCookieName}=${token}; Path=${mount.cookiePath}; HttpOnly${secureFlag}; SameSite=Lax; Max-Age=2592000`,
+        ],
+      );
+    }
+
+    if (pathname === '/api/admin/logout' && request.method === 'POST') {
+      const secureFlag = url.protocol === 'https:' ? '; Secure' : '';
+      return jsonResponse(
+        { ok: true },
+        200,
+        {},
+        [
+          `${mount.adminCookieName}=; Path=${mount.cookiePath}; HttpOnly${secureFlag}; SameSite=Lax; Max-Age=0`,
+        ],
+      );
+    }
+
+    if (pathname === '/api/admin/visitors' && request.method === 'GET') {
+      if (!env.ADMIN_HASH) {
+        return jsonResponse({ error: 'Admin password is not configured on this site.' }, 403);
+      }
+      if (!(await isAdminRequest(request, env, mount))) {
+        return jsonResponse({ error: 'Admin authentication required' }, 401);
+      }
+      const payload = await readVisitorsFromR2(bucket, prefix);
+      return jsonResponse(payload);
+    }
+
+    if (pathname === '/api/admin/visitors' && request.method === 'DELETE') {
+      if (!env.ADMIN_HASH) {
+        return jsonResponse({ error: 'Admin password is not configured on this site.' }, 403);
+      }
+      if (!(await isAdminRequest(request, env, mount))) {
+        return jsonResponse({ error: 'Admin authentication required' }, 401);
+      }
+      await bucket.put(
+        `${prefix}_visitors/log.json`,
+        JSON.stringify({
+          updatedAt: new Date().toISOString(),
+          totalVisits: 0,
+          visits: [],
+          visitors: {},
+        }),
+        { httpMetadata: { contentType: 'application/json; charset=utf-8' } },
+      );
+      return jsonResponse({ ok: true });
+    }
 
     // GET /api/tree
     if (pathname === '/api/tree' && request.method === 'GET') {
@@ -1049,6 +1464,7 @@ export default {
         );
       }
 
+      const contributor = readContributorName(request);
       const updated = {
         ...incoming,
         meta: computeMetaStats(incoming),
@@ -1056,6 +1472,7 @@ export default {
 
       const putOptions = {
         httpMetadata: { contentType: 'application/json; charset=utf-8' },
+        ...(contributor ? { customMetadata: { author: contributor } } : {}),
         ...(ifMatch && currentObj ? { onlyIf: { etagMatches: currentObj.etag } } : {}),
       };
       const putRes = await bucket.put(treeKey, JSON.stringify(updated), putOptions);
@@ -1074,7 +1491,7 @@ export default {
       }
 
       if (currentText) {
-        await backupHistorySnapshot(bucket, prefix, currentText);
+        await backupHistorySnapshot(bucket, prefix, currentText, contributor);
       }
 
       const nextEtag = putRes.httpEtag || `"${putRes.etag}"`;
@@ -1103,12 +1520,14 @@ export default {
         return jsonResponse({ error: 'Failed to store uploaded file' }, 500);
       }
 
+      const uploadedBy = readContributorName(request, url.searchParams.get('author') || '');
       const registered = await registerUploadedMediaInTree(
         bucket,
         prefix,
         filename,
         rawTitle,
         putRes.size,
+        uploadedBy,
       );
       return jsonResponse(registered, 201, {
         ETag: registered.etag,
@@ -1156,7 +1575,7 @@ export default {
       } catch {
         return jsonResponse({ error: 'Invalid JSON' }, 400);
       }
-      const { uploadId, key, filename, title, parts } = body || {};
+      const { uploadId, key, filename, title, parts, uploadedBy: bodyAuthor } = body || {};
       if (!uploadId || !key || !key.startsWith(`${prefix}media/`) || !filename || !Array.isArray(parts)) {
         return jsonResponse({ error: 'Invalid multipart completion payload' }, 400);
       }
@@ -1164,12 +1583,14 @@ export default {
       const completed = await upload.complete(parts);
       const head = await bucket.head(key);
       const sizeBytes = head ? head.size : completed.size || 0;
+      const uploadedBy = readContributorName(request, bodyAuthor || '');
       const registered = await registerUploadedMediaInTree(
         bucket,
         prefix,
         filename,
         title || '',
         sizeBytes,
+        uploadedBy,
       );
       return jsonResponse(registered, 201, {
         ETag: registered.etag,

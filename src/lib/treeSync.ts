@@ -1,4 +1,5 @@
 import type {
+  ChangeLogEntry,
   Citation,
   EventDetail,
   Family,
@@ -248,6 +249,22 @@ function applyRemapToTree(tree: FamilyTreeData, maps: IdMaps): FamilyTreeData {
     };
   }
 
+  const remappedChangeLog = tree.changeLog?.map((entry) => {
+    const nextEntityId =
+      entry.entityKind === 'person'
+        ? maps.people.get(entry.entityId) ?? entry.entityId
+        : entry.entityKind === 'family'
+          ? maps.families.get(entry.entityId) ?? entry.entityId
+          : entry.entityKind === 'media'
+            ? maps.media.get(entry.entityId) ?? entry.entityId
+            : maps.sources.get(entry.entityId) ?? entry.entityId;
+    return {
+      ...entry,
+      entityId: nextEntityId,
+      ...(entry.personId ? { personId: maps.people.get(entry.personId) ?? entry.personId } : {}),
+    };
+  });
+
   return {
     ...tree,
     meta: {
@@ -259,6 +276,7 @@ function applyRemapToTree(tree: FamilyTreeData, maps: IdMaps): FamilyTreeData {
     sources,
     repositories,
     media,
+    ...(remappedChangeLog ? { changeLog: remappedChangeLog } : {}),
   };
 }
 
@@ -491,7 +509,13 @@ function mergeRecord(
     const lv = localRec[field];
     const rv = remoteRec[field];
 
-    if (field === 'changedDate') {
+    if (
+      field === 'changedDate' ||
+      field === 'changedBy' ||
+      field === 'addedBy' ||
+      field === 'uploadedBy' ||
+      field === 'uploadedAt'
+    ) {
       const chosen = rv ?? lv;
       if (chosen !== undefined) out[field] = clone(chosen);
       continue;
@@ -846,6 +870,26 @@ export function mergeTrees(
     remoteChanged = true;
   }
 
+  // Merge change logs chronologically as a deduplicated union by entry ID
+  const localLog = local.changeLog ?? [];
+  const remoteLog = remote.changeLog ?? [];
+  let mergedChangeLog: ChangeLogEntry[] | undefined;
+  if (localLog.length > 0 || remoteLog.length > 0) {
+    const byId = new Map<string, ChangeLogEntry>();
+    for (const entry of localLog) {
+      byId.set(entry.id, clone(entry));
+    }
+    for (const entry of remoteLog) {
+      if (!byId.has(entry.id)) {
+        byId.set(entry.id, clone(entry));
+        remoteChanged = true;
+      }
+    }
+    mergedChangeLog = [...byId.values()].sort(
+      (a, b) => a.timestamp.localeCompare(b.timestamp) || a.id.localeCompare(b.id),
+    );
+  }
+
   const merged: FamilyTreeData = {
     meta: {
       ...local.meta,
@@ -865,6 +909,7 @@ export function mergeTrees(
     sources: mergedSources,
     repositories: mergedRepositories,
     media: mergedMedia,
+    ...(mergedChangeLog ? { changeLog: mergedChangeLog } : {}),
   };
 
   // If there was no base snapshot, mark remoteChanged based on whether anything differed

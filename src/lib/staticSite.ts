@@ -1,13 +1,16 @@
 export interface StaticSiteConfig {
   protected: boolean;
   editable?: boolean;
+  adminConfigured?: boolean;
   salt?: string;
   iterations?: number;
   title?: string;
 }
 
 const STORAGE_PREFIX = 'family-tree-unlock:';
+const ADMIN_STORAGE_PREFIX = 'family-tree-admin:';
 let activeSecret = '';
+let activeAdminToken = '';
 let editableRemote = false;
 
 export function isStaticMode(): boolean {
@@ -33,6 +36,43 @@ export function setStaticSecret(secret: string): void {
 
 export function getRemoteAuthHeaders(): Record<string, string> {
   return activeSecret ? { Authorization: `Bearer ${activeSecret}` } : {};
+}
+
+export function setAdminToken(token: string): void {
+  activeAdminToken = token.trim();
+}
+
+export function getAdminAuthHeaders(): Record<string, string> {
+  return activeAdminToken ? { 'X-Admin-Token': activeAdminToken } : {};
+}
+
+export function clearAdminToken(salt?: string): void {
+  activeAdminToken = '';
+  if (salt && typeof localStorage !== 'undefined') {
+    try {
+      localStorage.removeItem(`${ADMIN_STORAGE_PREFIX}${salt}`);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+}
+
+export function readStoredAdminToken(salt: string): string | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    return localStorage.getItem(`${ADMIN_STORAGE_PREFIX}${salt}`);
+  } catch {
+    return null;
+  }
+}
+
+export function storeAdminToken(salt: string, token: string): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(`${ADMIN_STORAGE_PREFIX}${salt}`, token);
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 export function getStaticDataPrefix(): string {

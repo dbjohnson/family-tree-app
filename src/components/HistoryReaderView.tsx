@@ -34,6 +34,7 @@ interface HistoryReaderViewProps {
   personId: string;
   readOnly?: boolean;
   hasOverlayOpen?: boolean;
+  onRequireContributor?: (action: (author: string) => void) => void;
   onClose: () => void;
   onSelectPerson: (personId: string) => void;
   onFocusPerson: (personId: string) => void;
@@ -46,6 +47,7 @@ export const HistoryReaderView: React.FC<HistoryReaderViewProps> = ({
   personId,
   readOnly = false,
   hasOverlayOpen = false,
+  onRequireContributor,
   onClose,
   onSelectPerson,
   onFocusPerson,
@@ -207,6 +209,15 @@ export const HistoryReaderView: React.FC<HistoryReaderViewProps> = ({
     if (item) onOpenMedia(item);
   };
 
+  const guardEdit = (action: () => void) => {
+    if (readOnly) return;
+    if (onRequireContributor) {
+      onRequireContributor(() => action());
+    } else {
+      action();
+    }
+  };
+
   const handleSaveGeneratedHistory = (markdownToSave: string) => {
     if (readOnly) return;
     const trimmed = markdownToSave.trim();
@@ -288,7 +299,9 @@ export const HistoryReaderView: React.FC<HistoryReaderViewProps> = ({
                 {!hasSavedHistory && !sharedHistoryFrom ? (
                   <button
                     type="button"
-                    onClick={() => handleSaveGeneratedHistory(activeHistoryMarkdown)}
+                    onClick={() =>
+                      guardEdit(() => handleSaveGeneratedHistory(activeHistoryMarkdown))
+                    }
                     className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#2C5B46] px-3 text-xs font-semibold text-white transition hover:bg-[#224837]"
                   >
                     <Save className="h-3.5 w-3.5" />
@@ -298,10 +311,12 @@ export const HistoryReaderView: React.FC<HistoryReaderViewProps> = ({
                   <>
                     <button
                       type="button"
-                      onClick={() => {
-                        setHistoryDraft(activeHistoryMarkdown);
-                        setEditingHistory(true);
-                      }}
+                      onClick={() =>
+                        guardEdit(() => {
+                          setHistoryDraft(activeHistoryMarkdown);
+                          setEditingHistory(true);
+                        })
+                      }
                       className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#D8D0C2] bg-white px-3 text-xs font-medium text-[#2D3530] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
                     >
                       <Edit3 className="h-3.5 w-3.5" />
@@ -309,13 +324,15 @@ export const HistoryReaderView: React.FC<HistoryReaderViewProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        const fresh = generateAncestorHistory(data, person.id, {
-                          branchFilter: historyTrack,
-                        });
-                        setHistoryDraft(fresh);
-                        setEditingHistory(true);
-                      }}
+                      onClick={() =>
+                        guardEdit(() => {
+                          const fresh = generateAncestorHistory(data, person.id, {
+                            branchFilter: historyTrack,
+                          });
+                          setHistoryDraft(fresh);
+                          setEditingHistory(true);
+                        })
+                      }
                       title="Regenerate draft from current tree data"
                       className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#D8D0C2] bg-white px-3 text-xs font-medium text-[#2D3530] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
                     >

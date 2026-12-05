@@ -50,6 +50,8 @@ interface MediaLightboxProps {
   activePersonId?: string | null;
   contextNote?: string;
   positionLabel?: string;
+  hasOverlayOpen?: boolean;
+  onRequireContributor?: (action: (author: string) => void) => void;
   onPrev?: () => void;
   onNext?: () => void;
   onClose: () => void;
@@ -66,6 +68,8 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
   activePersonId,
   contextNote,
   positionLabel,
+  hasOverlayOpen = false,
+  onRequireContributor,
   onPrev,
   onNext,
   onClose,
@@ -305,6 +309,7 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (hasOverlayOpen) return;
       if (e.key === 'Escape') {
         if (pendingTag) {
           setPendingTag(null);
@@ -332,7 +337,7 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, onPrev, onNext, markingRow, taggingPerson, pendingTag, isVideo]);
+  }, [hasOverlayOpen, onClose, onPrev, onNext, markingRow, taggingPerson, pendingTag, isVideo]);
 
   // Auto-start videos when the lightbox opens (falls back to muted autoplay if blocked by browser policy)
   useEffect(() => {
@@ -795,12 +800,19 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setTaggingPerson((v) => !v);
-                      setPendingTag(null);
-                      setTagQuery('');
-                      setMarkingRow(false);
-                      setMarkDraft(null);
-                      setShowTags(true);
+                      const toggle = () => {
+                        setTaggingPerson((v) => !v);
+                        setPendingTag(null);
+                        setTagQuery('');
+                        setMarkingRow(false);
+                        setMarkDraft(null);
+                        setShowTags(true);
+                      };
+                      if (!taggingPerson && onRequireContributor) {
+                        onRequireContributor(() => toggle());
+                      } else {
+                        toggle();
+                      }
                     }}
                     title={
                       taggingPerson
@@ -822,10 +834,17 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setMarkingRow((v) => !v);
-                      setMarkDraft(null);
-                      setTaggingPerson(false);
-                      setPendingTag(null);
+                      const toggle = () => {
+                        setMarkingRow((v) => !v);
+                        setMarkDraft(null);
+                        setTaggingPerson(false);
+                        setPendingTag(null);
+                      };
+                      if (!markingRow && onRequireContributor) {
+                        onRequireContributor(() => toggle());
+                      } else {
+                        toggle();
+                      }
                     }}
                     title="Drag across image to highlight a row"
                     className={`inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-lg px-2 text-xs font-medium whitespace-nowrap transition ${
@@ -1196,7 +1215,11 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
                                 onPointerDown={(e) => e.stopPropagation()}
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  onRemoveTag(item.id, tag.id);
+                                  if (onRequireContributor) {
+                                    onRequireContributor(() => onRemoveTag(item.id, tag.id));
+                                  } else {
+                                    onRemoveTag(item.id, tag.id);
+                                  }
                                 }}
                                 title={`Remove tag for ${displayLabel}`}
                                 aria-label={`Remove tag for ${displayLabel}`}
@@ -1405,7 +1428,7 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
         </div>
 
         {/* Footer Notes, Highlights List, Tags & Linked People */}
-        {(item.note || linkedPeople.length > 0 || highlights.length > 0 || tags.length > 0) && (
+        {(item.note || item.uploadedBy || linkedPeople.length > 0 || highlights.length > 0 || tags.length > 0) && (
           <div className="border-t border-[#E7E0D3] bg-[#FAF6EE] px-5 py-2.5 text-xs">
             {item.note && (
               <div className="mb-1.5">
@@ -1476,13 +1499,30 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
                 </div>
               )}
 
+              {item.uploadedBy && (
+                <div className="inline-flex items-center gap-1 text-[11px] text-[#6B736D]">
+                  <User className="h-3 w-3 shrink-0" />
+                  <span>
+                    Uploaded by <span className="font-medium text-[#37403A]">{item.uploadedBy}</span>
+                  </span>
+                </div>
+              )}
+
               {isImage && highlights.length > 0 && onUpdateHighlights && (
                 <div className="flex items-center gap-1.5">
                   {highlights.map((h, i) => (
                     <button
                       key={i}
                       type="button"
-                      onClick={() => onUpdateHighlights(item.id, highlights.filter((_, idx) => idx !== i))}
+                      onClick={() => {
+                        const remove = () =>
+                          onUpdateHighlights(item.id, highlights.filter((_, idx) => idx !== i));
+                        if (onRequireContributor) {
+                          onRequireContributor(() => remove());
+                        } else {
+                          remove();
+                        }
+                      }}
                       title={`Remove highlight for ${h.label}`}
                       className="inline-flex items-center gap-1 rounded border border-[#DDD5C7] bg-white px-1.5 py-0.5 text-[10px] text-[#7D847E] hover:border-red-300 hover:text-red-600"
                     >

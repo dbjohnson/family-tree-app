@@ -554,6 +554,8 @@ export function unpackGedcom(gedcomText: string, options: UnpackOptions = {}): F
         .filter(Boolean);
       const marrNode = getChild(rec, 'MARR');
       const marriage = marrNode ? parseEventDetail(marrNode) : undefined;
+      const divNode = getChild(rec, 'DIV');
+      const divorce = divNode ? parseEventDetail(divNode) : undefined;
 
       families[rec.xref] = {
         id: rec.xref,
@@ -561,6 +563,7 @@ export function unpackGedcom(gedcomText: string, options: UnpackOptions = {}): F
         ...(wifeId ? { wifeId } : {}),
         childIds,
         ...(marriage ? { marriage } : {}),
+        ...(divorce ? { divorce } : {}),
       };
     }
   }
@@ -823,6 +826,9 @@ export function packGedcom(data: FamilyTreeData, options: PackGedcomOptions = {}
     }
     if (f.marriage) {
       pushEvent(lines, 'MARR', f.marriage, data.media, false, mediaPathPrefix);
+    }
+    if (f.divorce) {
+      pushEvent(lines, 'DIV', f.divorce, data.media, false, mediaPathPrefix);
     }
   }
 

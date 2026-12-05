@@ -1,4 +1,4 @@
-import type { FamilyTreeData } from '../types/familyTree.ts';
+import type { FamilyTreeData, Person } from '../types/familyTree.ts';
 import { extractYear } from './dates.ts';
 
 export type TreeViewMode = 'vertical' | 'horizontal' | 'icicle' | 'outline';
@@ -155,6 +155,203 @@ export function getSpouseFamilies(data: FamilyTreeData, personId: string): Spous
       };
     })
     .filter((x): x is NonNullable<typeof x> => x !== null);
+}
+
+export interface ClassifiedSpouse {
+  familyId: string;
+  person: Person;
+  marriageYear?: number;
+  divorceYear?: number;
+}
+
+export interface ClassifiedSpouses {
+  currentSpouse: ClassifiedSpouse | null;
+  previousSpouses: ClassifiedSpouse[];
+}
+
+interface SpouseCandidate extends ClassifiedSpouse {
+  divorced: boolean;
+  earliestChildYear?: number;
+  latestChildYear?: number;
+  activityYear?: number;
+  spouseBirthYear?: number;
+  spouseDeathYear?: number;
+  spouseDeceased: boolean;
+  orderIndex: number;
+}
+
+function buildSpouseCandidates(data: FamilyTreeData, personId: string): SpouseCandidate[] {
+  const spFams = getSpouseFamilies(data, personId);
+  const seen = new Set<string>();
+  const out: SpouseCandidate[] = [];
+  for (let idx = 0; idx < spFams.length; idx++) {
+    const f = spFams[idx];
+    if (!f.spouseId || seen.has(f.spouseId)) continue;
+    const spouse = data.people[f.spouseId];
+    if (!spouse) continue;
+    seen.add(f.spouseId);
+
+    const fam = data.families[f.familyId];
+    const childYears = f.children
+      .map((cid) => extractYear(data.people[cid]?.birth?.date))
+      .filter((y): y is number => y !== undefined);
+    const earliestChildYear = childYears.length > 0 ? Math.min(...childYears) : undefined;
+    const latestChildYear = childYears.length > 0 ? Math.max(...childYears) : undefined;
+    const activityYear =
+      f.marriageYear !== undefined || latestChildYear !== undefined
+        ? Math.max(f.marriageYear ?? -Infinity, latestChildYear ?? -Infinity)
+        : undefined;
+
+    out.push({
+      familyId: f.familyId,
+      person: spouse,
+      marriageYear: f.marriageYear,
+      divorceYear: extractYear(fam?.divorce?.date),
+      divorced: Boolean(fam?.divorce),
+      earliestChildYear,
+      latestChildYear,
+      activityYear,
+      spouseBirthYear: extractYear(spouse.birth?.date),
+      spouseDeathYear: extractYear(spouse.death?.date),
+      spouseDeceased: Boolean(spouse.death?.deceased),
+      orderIndex: idx,
+    });
+  }
+  return out;
+}
+
+function compareSpouseRecency(
+  a: SpouseCandidate,
+  b: SpouseCandidate,
+  focus: Person,
+  focusDeathYear: number | undefined,
+): number {
+  const aStart = a.marriageYear ?? a.earliestChildYear;
+  const bStart = b.marriageYear ?? b.earliestChildYear;
+
+  if (a.spouseDeathYear !== undefined && bStart !== undefined && a.spouseDeathYear <= bStart) return -1;
+  if (b.spouseDeathYear !== undefined && aStart !== undefined && b.spouseDeathYear <= aStart) return 1;
+  if (a.spouseDeathYear !== undefined && b.latestChildYear !== undefined && a.spouseDeathYear < b.latestChildYear) {
+    return -1;
+  }
+  if (b.spouseDeathYear !== undefined && a.latestChildYear !== undefined && b.spouseDeathYear < a.latestChildYear) {
+    return 1;
+  }
+
+  if (a.spouseBirthYear !== undefined && b.marriageYear !== undefined && a.spouseBirthYear >= b.marriageYear) {
+    return 1;
+  }
+  if (b.spouseBirthYear !== undefined && a.marriageYear !== undefined && b.spouseBirthYear >= a.marriageYear) {
+    return -1;
+  }
+
+  if (a.marriageYear !== undefined && b.marriageYear !== undefined && a.marriageYear !== b.marriageYear) {
+    return a.marriageYear - b.marriageYear;
+  }
+
+  if (a.activityYear !== undefined && b.activityYear !== undefined && a.activityYear !== b.activityYear) {
+    return a.activityYear - b.activityYear;
+  }
+
+  if (focusDeathYear !== undefined) {
+    const aOutlived = a.spouseDeathYear !== undefined && a.spouseDeathYear >= focusDeathYear;
+    const bOutlived = b.spouseDeathYear !== undefined && b.spouseDeathYear >= focusDeathYear;
+    if (aOutlived !== bOutlived) return aOutlived ? 1 : -1;
+  }
+
+  if (a.spouseDeathYear !== undefined && b.spouseDeathYear !== undefined && a.spouseDeathYear !== b.spouseDeathYear) {
+    return a.spouseDeathYear - b.spouseDeathYear;
+  }
+
+  if (!focus.death?.deceased && a.spouseDeceased !== b.spouseDeceased) {
+    return a.spouseDeceased ? -1 : 1;
+  }
+
+  return a.orderIndex - b.orderIndex;
+}
+
+function pickLatestSpouse(focus: Person, candidates: SpouseCandidate[]): SpouseCandidate | null {
+  const eligible = candidates.filter((c) => !c.divorced);
+  if (eligible.length === 0) return null;
+  if (eligible.length === 1) return eligible[0];
+
+  const focusDeathYear = extractYear(focus.death?.date);
+  let best = eligible[0];
+  for (let i = 1; i < eligible.length; i++) {
+    if (compareSpouseRecency(eligible[i], best, focus, focusDeathYear) > 0) {
+      best = eligible[i];
+    }
+  }
+  return best;
+}
+
+function isLikelyLivingForRemarriageCheck(
+  focus: Person,
+  candidate: SpouseCandidate,
+  spouseLatest: SpouseCandidate,
+): boolean {
+  if (focus.death?.deceased || focus.death?.date) return false;
+  const cutoffYear = new Date().getFullYear() - 115;
+  const focusBirthYear = extractYear(focus.birth?.date);
+  if (focusBirthYear !== undefined) return focusBirthYear >= cutoffYear;
+
+  const contextYears = [
+    candidate.marriageYear,
+    candidate.earliestChildYear,
+    candidate.latestChildYear,
+    candidate.spouseBirthYear,
+    candidate.spouseDeathYear,
+    spouseLatest.marriageYear,
+    spouseLatest.earliestChildYear,
+    spouseLatest.latestChildYear,
+    spouseLatest.spouseBirthYear,
+    spouseLatest.spouseDeathYear,
+  ].filter((y): y is number => y !== undefined);
+
+  if (contextYears.length === 0) return false;
+  return Math.min(...contextYears) >= cutoffYear;
+}
+
+/**
+ * Splits a person's spouses into their single current (or final) spouse and
+ * any previous spouses (earlier marriages, divorced unions, or marriages where
+ * the spouse remarried while this person was still alive).
+ */
+export function classifySpouses(data: FamilyTreeData, personId: string): ClassifiedSpouses {
+  const focus = data.people[personId];
+  if (!focus) return { currentSpouse: null, previousSpouses: [] };
+
+  const candidates = buildSpouseCandidates(data, personId);
+  if (candidates.length === 0) return { currentSpouse: null, previousSpouses: [] };
+
+  let current = pickLatestSpouse(focus, candidates);
+
+  if (current) {
+    const spouseCandidates = buildSpouseCandidates(data, current.person.id);
+    const spouseLatest = pickLatestSpouse(current.person, spouseCandidates);
+    if (spouseLatest && spouseLatest.familyId !== current.familyId) {
+      const focusDeathYear = extractYear(focus.death?.date);
+      const remarriedBeforeFocusDeath =
+        focusDeathYear !== undefined &&
+        spouseLatest.marriageYear !== undefined &&
+        spouseLatest.marriageYear < focusDeathYear;
+      if (remarriedBeforeFocusDeath || isLikelyLivingForRemarriageCheck(focus, current, spouseLatest)) {
+        current = null;
+      }
+    }
+  }
+
+  const toEntry = (c: SpouseCandidate): ClassifiedSpouse => ({
+    familyId: c.familyId,
+    person: c.person,
+    marriageYear: c.marriageYear,
+    divorceYear: c.divorceYear,
+  });
+
+  return {
+    currentSpouse: current ? toEntry(current) : null,
+    previousSpouses: candidates.filter((c) => c !== current).map(toEntry),
+  };
 }
 
 export interface GroupedSiblings {

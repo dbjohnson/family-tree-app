@@ -3,6 +3,7 @@ import { User } from 'lucide-react';
 import type { FamilyTreeData, Person } from '../types/familyTree.ts';
 import { formatLifespan, formatShortPlace } from '../lib/dates.ts';
 import {
+  classifySpouses,
   formatAncestorRelation,
   formatDescendantRelation,
   getAncestorLineSlot,
@@ -11,6 +12,7 @@ import {
   getParents,
   getSpouseFamilies,
   type AncestorLineSlot,
+  type ClassifiedSpouse,
 } from '../lib/treeLayout.ts';
 import { getPrimaryPortrait, type PrimaryPortrait } from '../lib/treeOps.ts';
 import { PersonAvatar } from './PersonAvatar.tsx';
@@ -321,23 +323,19 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
     return set;
   }, [hoveredDescPath]);
 
-  const { spouses, fullSiblings, halfSiblings } = useMemo(() => {
+  const { currentSpouse, previousSpouses, fullSiblings, halfSiblings } = useMemo(() => {
     if (!focusPerson) {
       return {
-        spouses: [] as { person: Person; marriageYear?: number }[],
+        currentSpouse: null as ClassifiedSpouse | null,
+        previousSpouses: [] as ClassifiedSpouse[],
         fullSiblings: [] as Person[],
         halfSiblings: [] as Person[],
       };
     }
-    const spFams = getSpouseFamilies(data, focusPersonId);
+    const { currentSpouse: curSp, previousSpouses: prevSp } = classifySpouses(data, focusPersonId);
     const spouseIds = new Set<string>();
-    const spList: { person: Person; marriageYear?: number }[] = [];
-    for (const f of spFams) {
-      if (f.spouseId && data.people[f.spouseId] && !spouseIds.has(f.spouseId)) {
-        spouseIds.add(f.spouseId);
-        spList.push({ person: data.people[f.spouseId], marriageYear: f.marriageYear });
-      }
-    }
+    if (curSp) spouseIds.add(curSp.person.id);
+    for (const sp of prevSp) spouseIds.add(sp.person.id);
     const fullList: Person[] = [];
     const halfList: Person[] = [];
     const grouped = getGroupedSiblings(data, focusPersonId, spouseIds);
@@ -347,7 +345,12 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
     for (const sid of [...grouped.paternalHalf, ...grouped.maternalHalf]) {
       if (data.people[sid]) halfList.push(data.people[sid]);
     }
-    return { spouses: spList, fullSiblings: fullList, halfSiblings: halfList };
+    return {
+      currentSpouse: curSp,
+      previousSpouses: prevSp,
+      fullSiblings: fullList,
+      halfSiblings: halfList,
+    };
   }, [data, focusPerson, focusPersonId]);
 
   const portraitMap = useMemo(() => {
@@ -359,7 +362,8 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
     for (const cells of descByGen.values()) {
       for (const c of cells) ids.add(c.personId);
     }
-    for (const sp of spouses) ids.add(sp.person.id);
+    if (currentSpouse) ids.add(currentSpouse.person.id);
+    for (const sp of previousSpouses) ids.add(sp.person.id);
     for (const sib of fullSiblings) ids.add(sib.id);
     for (const sib of halfSiblings) ids.add(sib.id);
 
@@ -368,9 +372,8 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
       if (p) map.set(id, p);
     }
     return map;
-  }, [data, focusPersonId, ancByGen, descByGen, spouses, fullSiblings, halfSiblings]);
+  }, [data, focusPersonId, ancByGen, descByGen, currentSpouse, previousSpouses, fullSiblings, halfSiblings]);
 
-  const focusPortrait = portraitMap.get(focusPersonId);
   const lineLegend = useMemo(() => getGrandparentLegend(data, focusPersonId), [data, focusPersonId]);
 
   if (!focusPerson) return null;
@@ -506,6 +509,100 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
     );
   };
 
+  const renderFocusCard = (
+    person: Person,
+    options: {
+      isFocus: boolean;
+      eyebrow: string;
+      hoverRelation: string;
+    },
+  ) => {
+    const portrait = portraitMap.get(person.id);
+    const lifespan = formatLifespan(person.birth?.date, person.death?.date, person.death?.deceased);
+    const shortPlace = formatShortPlace(person.birth?.place);
+    const isSelected = selectedPersonId === person.id;
+
+    return (
+      <div
+        key={options.isFocus ? `focus-${person.id}` : `spouse-${person.id}`}
+        role={options.isFocus ? undefined : 'button'}
+        tabIndex={options.isFocus ? undefined : 0}
+        onMouseEnter={(e) => showHoverCard(person.id, e.currentTarget, options.hoverRelation)}
+        onMouseLeave={scheduleHideHoverCard}
+        onClick={
+          options.isFocus
+            ? undefined
+            : () => {
+                hideHoverCardNow();
+                onFocusPerson(person.id);
+              }
+        }
+        onKeyDown={
+          options.isFocus
+            ? undefined
+            : (e) => {
+                if (e.target !== e.currentTarget) return;
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  hideHoverCardNow();
+                  onFocusPerson(person.id);
+                }
+              }
+        }
+        className={`group relative flex flex-[1_0_0%] flex-col justify-center rounded-xl border bg-[#FFFDF9] p-3 text-left shadow-xs transition ${
+          options.isFocus ? '' : 'cursor-pointer'
+        } ${
+          isSelected
+            ? 'border-[#2C5B46] ring-2 ring-[#2C5B46]/25 ring-inset'
+            : options.isFocus
+              ? 'border-[#2C5B46]/55'
+              : 'border-[#2C5B46]/55 hover:border-[#2C5B46]'
+        }`}
+      >
+        <div
+          className={`mb-1.5 text-[10px] font-semibold tracking-wider uppercase ${
+            options.isFocus ? 'text-[#2C5B46]' : 'text-[#8E4A28]'
+          }`}
+        >
+          {options.eyebrow}
+        </div>
+        <div className="flex items-center gap-2.5">
+          {portrait ? (
+            <PersonAvatar
+              photo={portrait.photo}
+              crop={portrait.crop}
+              alt={person.fullName}
+              className="h-11 w-11 shrink-0 border border-[#DED6C8]"
+            />
+          ) : (
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#EAF2ED] font-display text-sm font-bold text-[#2C5B46]">
+              {initials(person)}
+            </div>
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="text-sm font-semibold leading-tight text-[#1E2420]">
+              {person.fullName}
+            </div>
+            {lifespan && <div className="mt-0.5 text-[11px] text-[#5B645E]">{lifespan}</div>}
+          </div>
+        </div>
+        {shortPlace && <div className="mt-2 text-[11px] text-[#7D847E]">b. {shortPlace}</div>}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            hideHoverCardNow();
+            onSelectPerson(person.id);
+          }}
+          className="mt-2.5 flex w-full items-center justify-center gap-1 rounded-lg border border-[#DDD5C7] bg-[#F5F0E6] py-1 text-[11px] font-medium text-[#1E2420] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
+        >
+          <User className="h-3 w-3" />
+          Open profile
+        </button>
+      </div>
+    );
+  };
+
   return (
     <div className="relative flex h-full w-full flex-col overflow-hidden pt-14 pb-12">
       {/* Column Headers */}
@@ -569,69 +666,35 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
         })}
 
         {/* Center Focus Column */}
-        <div
-          className={`flex w-52 shrink-0 flex-col justify-between rounded-xl border bg-[#FFFDF9] p-3 shadow-xs transition ${
-            selectedPersonId === focusPerson.id
-              ? 'border-[#2C5B46] ring-2 ring-[#2C5B46]/25'
-              : 'border-[#2C5B46]/55'
-          }`}
-        >
-          <div
-            onMouseEnter={(e) => showHoverCard(focusPerson.id, e.currentTarget, 'Focus')}
-            onMouseLeave={scheduleHideHoverCard}
-            className="group relative"
-          >
-            <div className="flex items-center gap-2.5">
-              {focusPortrait ? (
-                <PersonAvatar
-                  photo={focusPortrait.photo}
-                  crop={focusPortrait.crop}
-                  alt={focusPerson.fullName}
-                  className="h-11 w-11 shrink-0 border border-[#DED6C8]"
-                />
-              ) : (
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#EAF2ED] font-display text-sm font-bold text-[#2C5B46]">
-                  {initials(focusPerson)}
-                </div>
-              )}
-              <div className="min-w-0 flex-1">
-                <div className="text-sm font-semibold leading-tight text-[#1E2420]">
-                  {focusPerson.fullName}
-                </div>
-                <div className="mt-0.5 text-[11px] text-[#5B645E]">
-                  {formatLifespan(focusPerson.birth?.date, focusPerson.death?.date, focusPerson.death?.deceased)}
-                </div>
-              </div>
-            </div>
-            {formatShortPlace(focusPerson.birth?.place) && (
-              <div className="mt-2 text-[11px] text-[#7D847E]">
-                b. {formatShortPlace(focusPerson.birth?.place)}
-              </div>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                hideHoverCardNow();
-                onSelectPerson(focusPerson.id);
-              }}
-              className="mt-2.5 flex w-full items-center justify-center gap-1 rounded-lg border border-[#DDD5C7] bg-[#F5F0E6] py-1 text-[11px] font-medium text-[#1E2420] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
-            >
-              <User className="h-3 w-3" />
-              Open profile
-            </button>
-          </div>
+        <div className="flex w-52 shrink-0 flex-col gap-2 overflow-y-auto">
+          {renderFocusCard(focusPerson, {
+            isFocus: true,
+            eyebrow: 'Focus',
+            hoverRelation: 'Focus',
+          })}
 
-          {/* Spouses, Siblings & Half-Siblings in the Focus Generation */}
-          {(spouses.length > 0 || fullSiblings.length > 0 || halfSiblings.length > 0) && (
-            <div className="mt-3 space-y-2.5 overflow-y-auto border-t border-[#EAE3D5] pt-2.5 text-[11px]">
-              {spouses.length > 0 && (
+          {currentSpouse &&
+            renderFocusCard(currentSpouse.person, {
+              isFocus: false,
+              eyebrow: currentSpouse.marriageYear ? `Spouse · m. ${currentSpouse.marriageYear}` : 'Spouse',
+              hoverRelation: currentSpouse.marriageYear ? `Spouse (m. ${currentSpouse.marriageYear})` : 'Spouse',
+            })}
+
+          {/* Previous Spouses, Siblings & Half-Siblings in the Focus Generation */}
+          {(previousSpouses.length > 0 || fullSiblings.length > 0 || halfSiblings.length > 0) && (
+            <div className="max-h-[40%] shrink-0 space-y-2.5 overflow-y-auto rounded-xl border border-[#DDD5C7] bg-[#FFFDF9] p-3 text-[11px] shadow-xs">
+              {previousSpouses.length > 0 && (
                 <div>
                   <div className="mb-1 text-[10px] font-semibold tracking-wider text-[#8E4A28] uppercase">
-                    Spouse{spouses.length > 1 ? 's' : ''}
+                    Previous Spouse{previousSpouses.length > 1 ? 's' : ''}
                   </div>
                   <div className="flex flex-col gap-1">
-                    {spouses.map(({ person, marriageYear }) => {
+                    {previousSpouses.map(({ person, marriageYear, divorceYear }) => {
                       const spPortrait = portraitMap.get(person.id);
+                      const detailParts = [
+                        marriageYear ? `m. ${marriageYear}` : null,
+                        divorceYear ? `div. ${divorceYear}` : null,
+                      ].filter(Boolean);
                       return (
                         <button
                           key={person.id}
@@ -640,7 +703,9 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
                             showHoverCard(
                               person.id,
                               e.currentTarget,
-                              marriageYear ? `Spouse (m. ${marriageYear})` : 'Spouse',
+                              detailParts.length > 0
+                                ? `Previous spouse (${detailParts.join(', ')})`
+                                : 'Previous spouse',
                             )
                           }
                           onMouseLeave={scheduleHideHoverCard}

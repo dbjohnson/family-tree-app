@@ -11,9 +11,18 @@ description: >-
 
 # Publish and sync a Family Tree archive on Cloudflare
 
-This skill builds the active family archive (`VITE_STATIC_EXPORT=1`) using the shared `family-tree-app` engine and syncs it with Cloudflare R2 using a single `CLOUDFLARE_API_TOKEN`.
+This skill builds a family archive (`VITE_STATIC_EXPORT=1`) using the shared `family-tree-app` engine and syncs it with Cloudflare R2 using a single `CLOUDFLARE_API_TOKEN`.
 
-Run commands from the target family archive directory (for example `johnson-family-tree` or `orlandi-family-tree`), or set `FAMILY_DIR=/path/to/<family-repo>`.
+## Publish all known deployments
+
+Unless the user explicitly limits a publish to one archive, publish every known family archive deployment each time so all live sites stay on the same `family-tree-app` version.
+
+Discover sibling archive repositories next to `family-tree-app` (any sibling `*-family-tree` directory with `family.config.json`). Current known deployments:
+
+- `../johnson-family-tree` (`johnson.bryanjohnson.dev` and `familytree.bryanjohnson.dev/`)
+- `../orlandi-family-tree` (`orlandi.bryanjohnson.dev` and `familytree.bryanjohnson.dev/orlandi/`)
+
+For each deployment, run commands from that archive directory (or set `FAMILY_DIR=/path/to/<family-repo>`), check `--status` and `--pull` any unsynced remote edits first, and then publish sequentially so builds do not contend.
 
 ## Modes
 
@@ -33,6 +42,7 @@ Collect credentials securely before running a live publish or pull. If `CLOUDFLA
 | `R2_SLUG` | No | Optional folder prefix inside a shared bucket |
 | `R2_PUBLIC_URL` | No | Custom domain URL (defaults to `workers.dev` in editable mode or `r2.dev` in read-only mode) |
 | `PUBLISH_PASSWORD` | No | Shared family password (or pass `--password`) |
+| `ADMIN_PASSWORD` | No | Admin-only password for viewing visitor logs in the web UI (or pass `--admin-password`) |
 
 ## Workflow
 
@@ -61,4 +71,5 @@ Useful flags:
 - `--prefer=remote` or `--prefer=local`: Resolve field-level conflicts during `--pull`.
 - `--force`: Intentionally overwrite remote edits without pulling first.
 - `--clear-password`: Remove password protection on next publish.
+- `--admin-password <pw>` / `--clear-admin-password`: Configure or remove the admin password for viewing visitor logs (`--visitors` also prints them from the CLI).
 - `--unpublish`: Delete published objects from R2 (and Worker in editable mode) and clear `.cache/r2-publish.json` and `.cache/r2-base-tree.json`.

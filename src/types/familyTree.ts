@@ -81,6 +81,8 @@ export interface Person {
   uid?: string;
   amtid?: string;
   changedDate?: string;
+  addedBy?: string;
+  changedBy?: string;
 }
 
 export interface Family {
@@ -89,6 +91,9 @@ export interface Family {
   wifeId?: string;
   childIds: string[];
   marriage?: EventDetail;
+  divorce?: EventDetail;
+  changedDate?: string;
+  changedBy?: string;
 }
 
 export interface SourceTemplateField {
@@ -107,6 +112,7 @@ export interface SourceRecord {
   repositoryId?: string;
   templateId?: string;
   templateFields?: SourceTemplateField[];
+  changedBy?: string;
 }
 
 export interface RepositoryRecord {
@@ -171,6 +177,33 @@ export interface MediaItem {
   textFile?: string; // Optional extracted plain-text/HTML sidecar path (e.g. ./media/extracted/M50.txt) for PDF/DOC files
   highlights?: MediaHighlight[];
   tags?: MediaPersonTag[];
+  uploadedBy?: string;
+  uploadedAt?: string;
+  changedBy?: string;
+}
+
+export type ChangeEntityKind = 'person' | 'family' | 'media' | 'source';
+
+export type ChangeActionKind = 'added' | 'edited' | 'removed' | 'uploaded';
+
+export interface ChangeLogDetail {
+  field: string;
+  kind: 'added' | 'changed' | 'removed';
+  before?: string;
+  after?: string;
+}
+
+export interface ChangeLogEntry {
+  id: string;
+  timestamp: string;
+  author: string;
+  action: ChangeActionKind;
+  entityKind: ChangeEntityKind;
+  entityId: string;
+  personId?: string;
+  title: string;
+  summary: string;
+  changes?: ChangeLogDetail[];
 }
 
 export interface TreeMeta {
@@ -200,4 +233,5 @@ export interface FamilyTreeData {
   sources: Record<string, SourceRecord>;
   repositories: Record<string, RepositoryRecord>;
   media: Record<string, MediaItem>;
+  changeLog?: ChangeLogEntry[];
 }

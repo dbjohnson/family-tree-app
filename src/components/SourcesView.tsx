@@ -22,6 +22,7 @@ interface SourcesViewProps {
   data: FamilyTreeData;
   onSelectPerson: (personId: string) => void;
   onOpenMedia: (item: MediaItem, gallery?: LightboxMediaEntry[]) => void;
+  onRequireContributor?: (action: (author: string) => void) => void;
   onUpdateSource?: (sourceId: string, patch: Partial<SourceRecord>) => void;
   onCreateSource?: (draft: { abbr: string; title: string; text?: string }) => void;
 }
@@ -67,6 +68,7 @@ export const SourcesView: React.FC<SourcesViewProps> = ({
   data,
   onSelectPerson,
   onOpenMedia,
+  onRequireContributor,
   onUpdateSource,
   onCreateSource,
 }) => {
@@ -257,14 +259,24 @@ export const SourcesView: React.FC<SourcesViewProps> = ({
       }));
   }, [activeUsage]);
 
+  const guardEdit = (action: () => void) => {
+    if (onRequireContributor) {
+      onRequireContributor(() => action());
+    } else {
+      action();
+    }
+  };
+
   const startEdit = (s: SourceRecord) => {
-    setDraft({
-      abbr: s.abbr,
-      title: stripSimpleHtml(s.title),
-      text: s.text || '',
+    guardEdit(() => {
+      setDraft({
+        abbr: s.abbr,
+        title: stripSimpleHtml(s.title),
+        text: s.text || '',
+      });
+      setEditing(true);
+      setCreating(false);
     });
-    setEditing(true);
-    setCreating(false);
   };
 
   const visibleLinks = activeUsage
@@ -283,11 +295,13 @@ export const SourcesView: React.FC<SourcesViewProps> = ({
             {onCreateSource && (
               <button
                 type="button"
-                onClick={() => {
-                  setCreating(true);
-                  setEditing(false);
-                  setDraft({ abbr: '', title: '', text: '' });
-                }}
+                onClick={() =>
+                  guardEdit(() => {
+                    setCreating(true);
+                    setEditing(false);
+                    setDraft({ abbr: '', title: '', text: '' });
+                  })
+                }
                 className="inline-flex items-center gap-1 rounded-lg bg-[#2C5B46] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#224837]"
               >
                 <Plus className="h-3.5 w-3.5" /> New

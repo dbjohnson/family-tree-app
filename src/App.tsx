@@ -8,6 +8,7 @@ import {
   Search,
   Sun,
   Trees,
+  User,
   Users,
 } from 'lucide-react';
 import type { FamilyTreeData, MediaItem, Person } from './types/familyTree.ts';
@@ -53,21 +54,38 @@ import {
   type DrawerTab,
 } from './lib/urlState.ts';
 import {
+  clearAdminToken,
   clearStaticSecret,
   deriveFolderSecret,
+  getAdminAuthHeaders,
   getRemoteAuthHeaders,
   getStaticSeedUrl,
   getStaticTreeUrl,
   isStaticMode,
+  readStoredAdminToken,
   readStoredSecret,
+  setAdminToken,
   setEditableRemoteMode,
   setStaticSecret,
+  storeAdminToken,
   storeSecret,
   type StaticSiteConfig,
 } from './lib/staticSite.ts';
 import type { SeedBaseline } from './lib/seedDiff.ts';
+import type { AdminStatusResponse, VisitorAdminResponse } from './types/visitors.ts';
+import {
+  getOrCreateVisitSessionId,
+  getOrCreateVisitorId,
+} from './lib/visitors.ts';
 import { SearchCommandModal } from './components/SearchCommandModal.tsx';
+import { ContributorNameModal } from './components/ContributorNameModal.tsx';
 import { getActiveFamilyContent } from './lib/familyContent.ts';
+import { recordTreeChanges } from './lib/changeLog.ts';
+import {
+  getContributorHeaders,
+  readStoredContributorName,
+  storeContributorName,
+} from './lib/contributor.ts';
 import {
   runMediaUploadBatch,
   type MediaUploadBatchResult,
@@ -106,6 +124,11 @@ export function App() {
   const [seedBaseline, setSeedBaseline] = useState<SeedBaseline | null>(null);
   const [seedBaselineLoaded, setSeedBaselineLoaded] = useState(false);
   const readOnly = isHostedBuild && !siteConfig?.editable;
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [adminConfigured, setAdminConfigured] = useState(false);
+  const [adminLocalMode, setAdminLocalMode] = useState(false);
+  const [adminChecked, setAdminChecked] = useState(false);
+  const lastReportedVisitKeyRef = useRef<string>('');
   const [needsPassword, setNeedsPassword] = useState(false);
   const [passwordInput, setPasswordInput] = useState('');
   const [passwordError, setPasswordError] = useState<string | null>(null);
@@ -161,6 +184,14 @@ export function App() {
 
   // Modals & Menus
   const [searchOpen, setSearchOpen] = useState(false);
+  const [contributorName, setContributorName] = useState<string>(() => readStoredContributorName());
+  const contributorNameRef = useRef<string>(contributorName);
+  contributorNameRef.current = contributorName;
+  const [contributorPromptMode, setContributorPromptMode] = useState<'first-edit' | 'change' | null>(
+    null,
+  );
+  const pendingEditActionRef = useRef<((author: string) => void) | null>(null);
+  const pendingEditCancelRef = useRef<(() => void) | null>(null);
   const [lightboxState, setLightboxState] = useState<{
     item: MediaItem;
     contextNote?: string;
@@ -171,6 +202,54 @@ export function App() {
     kind: RelativeKind;
     preferredFamilyId?: string;
   } | null>(null);
+
+  const requireContributor = useCallback(
+    (action: (author: string) => void) => {
+      if (readOnly) return;
+      const existing = contributorNameRef.current;
+      if (existing) {
+        action(existing);
+        return;
+      }
+      pendingEditCancelRef.current?.();
+      pendingEditCancelRef.current = null;
+      pendingEditActionRef.current = action;
+      setContributorPromptMode('first-edit');
+    },
+    [readOnly],
+  );
+
+  const ensureContributorAsync = useCallback((): Promise<string | null> => {
+    if (readOnly) return Promise.resolve(null);
+    const existing = contributorNameRef.current;
+    if (existing) return Promise.resolve(existing);
+    return new Promise((resolve) => {
+      pendingEditCancelRef.current?.();
+      pendingEditActionRef.current = (author) => resolve(author);
+      pendingEditCancelRef.current = () => resolve(null);
+      setContributorPromptMode('first-edit');
+    });
+  }, [readOnly]);
+
+  const handleContributorSubmit = useCallback((rawName: string) => {
+    const saved = storeContributorName(rawName);
+    if (!saved) return;
+    contributorNameRef.current = saved;
+    setContributorName(saved);
+    setContributorPromptMode(null);
+    const nextAction = pendingEditActionRef.current;
+    pendingEditActionRef.current = null;
+    pendingEditCancelRef.current = null;
+    nextAction?.(saved);
+  }, []);
+
+  const handleContributorCancel = useCallback(() => {
+    setContributorPromptMode(null);
+    pendingEditActionRef.current = null;
+    const cancelCb = pendingEditCancelRef.current;
+    pendingEditCancelRef.current = null;
+    cancelCb?.();
+  }, []);
 
   const applyParsedUrlState = useCallback((loaded: FamilyTreeData, search: string, isInitial: boolean) => {
     if (isInitial) {
@@ -341,6 +420,10 @@ export function App() {
         setEditableRemoteMode(Boolean(cfg.editable));
 
         if (cfg.editable) {
+          if (cfg.salt) {
+            const savedAdmin = readStoredAdminToken(cfg.salt);
+            if (savedAdmin) setAdminToken(savedAdmin);
+          }
           // Editable Cloudflare Worker mode: verify existing HttpOnly session cookie or saved token
           if (cfg.protected && cfg.salt) {
             const saved = readStoredSecret(cfg.salt);
@@ -356,6 +439,16 @@ export function App() {
                 clearStaticSecret(cfg.salt);
                 if (!cancelled) setNeedsPassword(true);
                 return;
+              }
+              try {
+                const loginJson = (await loginRes.json()) as { isAdmin?: boolean };
+                if (loginJson.isAdmin && !cancelled) {
+                  setAdminToken(saved);
+                  storeAdminToken(cfg.salt, saved);
+                  setIsAdmin(true);
+                }
+              } catch {
+                // Ignore non-JSON login response
               }
             }
           }
@@ -406,6 +499,206 @@ export function App() {
       cancelled = true;
     };
   }, [isHostedBuild, initializeLoadedTree]);
+
+  // Check admin status once the tree is loaded (local server or editable Cloudflare Worker)
+  useEffect(() => {
+    if (!data || readOnly) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('./api/admin/status', {
+          cache: 'no-cache',
+          headers: { ...getRemoteAuthHeaders(), ...getAdminAuthHeaders() },
+          credentials: 'same-origin',
+        });
+        if (!res.ok) return;
+        const status = (await res.json()) as AdminStatusResponse;
+        if (!cancelled) {
+          setAdminConfigured(Boolean(status.configured));
+          setIsAdmin(Boolean(status.isAdmin));
+          setAdminLocalMode(Boolean(status.localMode));
+          if (!status.isAdmin && siteConfig?.salt) {
+            clearAdminToken(siteConfig.salt);
+          }
+        }
+      } catch {
+        // Ignore admin status failures
+      } finally {
+        if (!cancelled) setAdminChecked(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [data !== null, readOnly, siteConfig?.salt]);
+
+  // Record visitor session and lightweight page updates (local server or editable Cloudflare Worker)
+  const currentVisitPage = useMemo(() => {
+    if (!data) return '';
+    if (historyPersonId && data.people[historyPersonId]) {
+      return `History: ${data.people[historyPersonId].fullName}`;
+    }
+    if (selectedPersonId && data.people[selectedPersonId]) {
+      return `Person: ${data.people[selectedPersonId].fullName}`;
+    }
+    if (section === 'people') return 'People Directory';
+    if (section === 'data') {
+      if (dataTab === 'visitors') return '';
+      const labels: Record<Exclude<DataSubTab, 'visitors'>, string> = {
+        overview: 'Data: Overview',
+        media: 'Data: Media',
+        sources: 'Data: Sources',
+        edits: 'Data: Edits',
+        gedcom: 'Data: GEDCOM',
+      };
+      return labels[dataTab];
+    }
+    return 'Tree';
+  }, [data, historyPersonId, selectedPersonId, section, dataTab]);
+
+  useEffect(() => {
+    if (!data || readOnly || !adminChecked || !currentVisitPage) return;
+    const visitorId = getOrCreateVisitorId();
+    const sessionId = getOrCreateVisitSessionId();
+    const reportKey = `${sessionId}|${contributorName}|${currentVisitPage}|${isAdmin ? '1' : '0'}`;
+    if (lastReportedVisitKeyRef.current === reportKey) return;
+    lastReportedVisitKeyRef.current = reportKey;
+
+    let referrer: string | undefined;
+    if (typeof document !== 'undefined' && document.referrer) {
+      try {
+        const refUrl = new URL(document.referrer);
+        if (typeof window === 'undefined' || refUrl.origin !== window.location.origin) {
+          referrer = document.referrer;
+        }
+      } catch {
+        // Ignore invalid referrer URLs
+      }
+    }
+
+    const visitPath =
+      typeof window !== 'undefined'
+        ? `${window.location.pathname}${window.location.search}`
+        : undefined;
+
+    void fetch('./api/visit', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getRemoteAuthHeaders(),
+        ...getAdminAuthHeaders(),
+        ...getContributorHeaders(contributorName),
+      },
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        visitorId,
+        sessionId,
+        ...(contributorName ? { name: contributorName } : {}),
+        page: currentVisitPage,
+        ...(visitPath ? { path: visitPath } : {}),
+        ...(referrer ? { referrer } : {}),
+      }),
+    }).catch(() => {
+      // Visit logging is best-effort
+    });
+  }, [data !== null, readOnly, adminChecked, currentVisitPage, contributorName, isAdmin]);
+
+  const handleAdminLogin = useCallback(
+    async (password: string): Promise<string | null> => {
+      try {
+        if (isHostedBuild && siteConfig?.editable) {
+          if (!siteConfig.salt) return 'Site salt is missing; cannot verify admin password.';
+          const token = await deriveFolderSecret(
+            password,
+            siteConfig.salt,
+            siteConfig.iterations || 100_000,
+          );
+          const res = await fetch('./api/admin/login', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...getRemoteAuthHeaders(),
+            },
+            credentials: 'same-origin',
+            body: JSON.stringify({ token }),
+          });
+          if (!res.ok) {
+            const json = (await res.json().catch(() => ({}))) as { error?: string };
+            return json.error || 'Incorrect admin password.';
+          }
+          setAdminToken(token);
+          storeAdminToken(siteConfig.salt, token);
+          setIsAdmin(true);
+          return null;
+        }
+
+        const res = await fetch('./api/admin/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ password }),
+        });
+        if (!res.ok) {
+          const json = (await res.json().catch(() => ({}))) as { error?: string };
+          return json.error || 'Incorrect admin password.';
+        }
+        setIsAdmin(true);
+        return null;
+      } catch {
+        return 'Unable to verify admin password.';
+      }
+    },
+    [isHostedBuild, siteConfig?.editable, siteConfig?.salt, siteConfig?.iterations],
+  );
+
+  const handleAdminLogout = useCallback(async () => {
+    try {
+      await fetch('./api/admin/logout', {
+        method: 'POST',
+        headers: { ...getRemoteAuthHeaders(), ...getAdminAuthHeaders() },
+        credentials: 'same-origin',
+      });
+    } catch {
+      // Ignore logout network errors
+    }
+    if (siteConfig?.salt) clearAdminToken(siteConfig.salt);
+    else clearAdminToken();
+    setIsAdmin(false);
+    setDataTab((cur) => (cur === 'visitors' ? 'overview' : cur));
+  }, [siteConfig?.salt]);
+
+  const handleFetchVisitors = useCallback(async (): Promise<VisitorAdminResponse> => {
+    const res = await fetch('./api/admin/visitors', {
+      cache: 'no-cache',
+      headers: { ...getRemoteAuthHeaders(), ...getAdminAuthHeaders() },
+      credentials: 'same-origin',
+    });
+    if (res.status === 401) {
+      setIsAdmin(false);
+      throw new Error('Admin authentication required');
+    }
+    if (!res.ok) {
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(json.error || `Failed to load visitor log (HTTP ${res.status})`);
+    }
+    return (await res.json()) as VisitorAdminResponse;
+  }, []);
+
+  const handleClearVisitors = useCallback(async (): Promise<void> => {
+    const res = await fetch('./api/admin/visitors', {
+      method: 'DELETE',
+      headers: { ...getRemoteAuthHeaders(), ...getAdminAuthHeaders() },
+      credentials: 'same-origin',
+    });
+    if (res.status === 401) {
+      setIsAdmin(false);
+      throw new Error('Admin authentication required');
+    }
+    if (!res.ok) {
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(json.error || `Failed to clear visitor log (HTTP ${res.status})`);
+    }
+  }, []);
 
   // Lazily fetch the compact factual seed baseline when the user opens Data -> Edits
   useEffect(() => {
@@ -460,6 +753,16 @@ export function App() {
           setPasswordError('Incorrect password. Please try again.');
           return;
         }
+        try {
+          const loginJson = (await loginRes.json()) as { isAdmin?: boolean };
+          if (loginJson.isAdmin) {
+            setAdminToken(secret);
+            storeAdminToken(siteConfig.salt, secret);
+            setIsAdmin(true);
+          }
+        } catch {
+          // Ignore non-JSON login response
+        }
         const treeRes = await fetch('./api/tree', {
           cache: 'no-cache',
           headers: getRemoteAuthHeaders(),
@@ -511,13 +814,14 @@ export function App() {
   };
 
   // Persist to ./data/*.json on local dev server or R2 via Cloudflare Worker
-  const persistToDisk = useCallback(async (nextData: FamilyTreeData) => {
+  const persistToDisk = useCallback(async (nextData: FamilyTreeData, authorOverride?: string) => {
     if (readOnly) return;
     setSaveState('saving');
     try {
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
         ...getRemoteAuthHeaders(),
+        ...getContributorHeaders(authorOverride ?? contributorNameRef.current),
       };
       if (treeEtagRef.current) {
         headers['If-Match'] = treeEtagRef.current;
@@ -556,19 +860,43 @@ export function App() {
     }
   }, [readOnly, siteConfig?.protected]);
 
-  const commitChange = useCallback(
-    (nextData: FamilyTreeData) => {
-      dataRef.current = nextData;
+  const applyAndPersistChange = useCallback(
+    (nextData: FamilyTreeData, author?: string, trackChange = true) => {
+      const prevSnapshot = dataRef.current;
+      const recorded =
+        trackChange && prevSnapshot && author
+          ? recordTreeChanges(prevSnapshot, nextData, author)
+          : nextData;
+      dataRef.current = recorded;
       setData((prev) => {
         if (prev) {
           setPast((p) => [...p.slice(-29), prev]);
           setFuture([]);
         }
-        return nextData;
+        return recorded;
       });
-      return persistToDisk(nextData);
+      return persistToDisk(recorded, author);
     },
     [persistToDisk],
+  );
+
+  const commitChange = useCallback(
+    (nextData: FamilyTreeData, options?: { trackChange?: boolean }) => {
+      const trackChange = options?.trackChange ?? true;
+      if (!trackChange) {
+        return applyAndPersistChange(nextData, contributorNameRef.current || undefined, false);
+      }
+      if (readOnly) return;
+      const existingAuthor = contributorNameRef.current;
+      if (existingAuthor) {
+        return applyAndPersistChange(nextData, existingAuthor, true);
+      }
+      requireContributor((author) => {
+        void applyAndPersistChange(nextData, author, true);
+      });
+      return undefined;
+    },
+    [applyAndPersistChange, readOnly, requireContributor],
   );
 
   const handleUndo = useCallback(() => {
@@ -668,9 +996,15 @@ export function App() {
     [data],
   );
 
-  const uploadSingleMediaFile = async (file: File): Promise<MediaUploadSingleResult> => {
+  const uploadSingleMediaFile = async (
+    file: File,
+    author: string,
+  ): Promise<MediaUploadSingleResult> => {
     const title = file.name.replace(/\.[^.]+$/, '');
-    const authHeaders = getRemoteAuthHeaders();
+    const authHeaders = {
+      ...getRemoteAuthHeaders(),
+      ...getContributorHeaders(author),
+    };
 
     if (siteConfig?.editable && file.size > MULTIPART_UPLOAD_THRESHOLD) {
       // Chunked R2 multipart upload via Worker so large videos bypass the 100 MB single-request limit
@@ -722,7 +1056,7 @@ export function App() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...authHeaders },
           credentials: 'same-origin',
-          body: JSON.stringify({ ...init, parts }),
+          body: JSON.stringify({ ...init, parts, ...(author ? { uploadedBy: author } : {}) }),
         });
         if (completeRes.status === 401 && siteConfig?.protected) throw new UploadUnauthorizedError();
         if (!completeRes.ok) {
@@ -740,7 +1074,11 @@ export function App() {
       }
     }
 
-    const params = new URLSearchParams({ filename: file.name, title });
+    const params = new URLSearchParams({
+      filename: file.name,
+      title,
+      ...(author ? { author } : {}),
+    });
     const res = await fetch(`./api/media/upload?${params.toString()}`, {
       method: 'POST',
       headers: { 'Content-Type': file.type || 'application/octet-stream', ...authHeaders },
@@ -763,7 +1101,12 @@ export function App() {
       return { uploaded: [], failed: [] };
     }
 
-    const result = await runMediaUploadBatch(files, uploadSingleMediaFile, {
+    const author = await ensureContributorAsync();
+    if (!author) {
+      return { uploaded: [], failed: [] };
+    }
+
+    const result = await runMediaUploadBatch(files, (file) => uploadSingleMediaFile(file, author), {
       onProgress,
       onFileUploaded: (uploaded) => {
         if (uploaded.etag) treeEtagRef.current = uploaded.etag;
@@ -773,6 +1116,9 @@ export function App() {
             ...cur,
             meta: uploaded.meta,
             media: { ...cur.media, [uploaded.item.id]: uploaded.item },
+            ...(uploaded.changeLogEntry
+              ? { changeLog: [...(cur.changeLog || []), uploaded.changeLogEntry] }
+              : {}),
           };
           dataRef.current = next;
           return next;
@@ -1010,6 +1356,19 @@ export function App() {
             </div>
           )}
 
+          {/* Active Contributor Pill (shown after user enters their name) */}
+          {!readOnly && contributorName && (
+            <button
+              type="button"
+              onClick={() => setContributorPromptMode('change')}
+              title={`Editing as ${contributorName} (click to change)`}
+              className="flex h-8 max-w-[140px] items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-2.5 text-xs font-medium text-white transition hover:border-white/35 hover:bg-white/20"
+            >
+              <User className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden truncate sm:inline">{contributorName}</span>
+            </button>
+          )}
+
           {/* Theme Toggle */}
           <button
             type="button"
@@ -1074,7 +1433,7 @@ export function App() {
               onChangeDescendantDepth={setDescendantDepth}
               onToggleShowSiblings={setShowSiblings}
               onAddMissingParent={(childId, role) =>
-                setAddRelativeState({ anchorPersonId: childId, kind: role })
+                requireContributor(() => setAddRelativeState({ anchorPersonId: childId, kind: role }))
               }
             />
           </div>
@@ -1085,7 +1444,9 @@ export function App() {
               selectedPersonId={selectedPersonId}
               onSelectPerson={(id) => setSelectedPersonId(id)}
               onFocusInTree={handleFocusInTree}
-              onAddNewPerson={() => setAddRelativeState({ kind: 'standalone' })}
+              onAddNewPerson={() =>
+                requireContributor(() => setAddRelativeState({ kind: 'standalone' }))
+              }
             />
           )}
 
@@ -1101,6 +1462,7 @@ export function App() {
               onSelectPerson={(id) => setSelectedPersonId(id)}
               onFocusInTree={handleFocusInTree}
               onOpenMedia={(item, gallery) => setLightboxState({ item, gallery })}
+              onRequireContributor={readOnly ? undefined : requireContributor}
               onUploadStandaloneMedia={
                 readOnly ? undefined : (files, onProgress) => handleUploadMedia(files, undefined, onProgress)
               }
@@ -1119,6 +1481,13 @@ export function App() {
               }
               onClientGedcomDownload={handleClientGedcomDownload}
               onImportGedcom={!readOnly && !isHostedBuild ? handleImportGedcom : undefined}
+              isAdmin={isAdmin}
+              adminConfigured={adminConfigured}
+              adminLocalMode={adminLocalMode}
+              onAdminLogin={readOnly ? undefined : handleAdminLogin}
+              onAdminLogout={readOnly ? undefined : handleAdminLogout}
+              onFetchVisitors={readOnly ? undefined : handleFetchVisitors}
+              onClearVisitors={readOnly ? undefined : handleClearVisitors}
             />
           )}
         </main>
@@ -1130,7 +1499,10 @@ export function App() {
           data={data}
           personId={historyPersonId}
           readOnly={readOnly}
-          hasOverlayOpen={Boolean(selectedPersonId || addRelativeState || searchOpen || lightboxState)}
+          hasOverlayOpen={Boolean(
+            selectedPersonId || addRelativeState || searchOpen || lightboxState || contributorPromptMode,
+          )}
+          onRequireContributor={readOnly ? undefined : requireContributor}
           onClose={() => setHistoryPersonId(null)}
           onSelectPerson={(id) => setSelectedPersonId(id)}
           onFocusPerson={handleFocusInTree}
@@ -1147,9 +1519,12 @@ export function App() {
           data={data}
           personId={selectedPersonId}
           readOnly={readOnly}
-          hasOverlayOpen={Boolean(addRelativeState || searchOpen || lightboxState)}
+          hasOverlayOpen={Boolean(
+            addRelativeState || searchOpen || lightboxState || contributorPromptMode,
+          )}
           activeTab={drawerTab}
           onChangeTab={setDrawerTab}
+          onRequireContributor={readOnly ? undefined : requireContributor}
           onClose={() => setSelectedPersonId(null)}
           onSelectPerson={(id) => setSelectedPersonId(id)}
           onOpenHistory={(id) => {
@@ -1165,7 +1540,7 @@ export function App() {
             if (readOnly) {
               setData(next);
             } else {
-              commitChange(next);
+              commitChange(next, { trackChange: false });
             }
             if (typeof window !== 'undefined') {
               const nextUrl = buildUiStateUrl(
@@ -1207,7 +1582,9 @@ export function App() {
             commitChange(unlinkChildFromFamily(data, familyId, childId))
           }
           onOpenAddRelative={(anchorPersonId, kind, preferredFamilyId) =>
-            setAddRelativeState({ anchorPersonId, kind, preferredFamilyId })
+            requireContributor(() =>
+              setAddRelativeState({ anchorPersonId, kind, preferredFamilyId }),
+            )
           }
           onOpenMedia={(item, contextNote, gallery) =>
             setLightboxState({ item, contextNote, gallery })
@@ -1331,6 +1708,8 @@ export function App() {
             activePersonId={selectedPersonId}
             contextNote={lightboxState.contextNote}
             positionLabel={canStep && gallery ? `${currentIdx + 1} / ${gallery.length}` : undefined}
+            hasOverlayOpen={Boolean(contributorPromptMode)}
+            onRequireContributor={readOnly ? undefined : requireContributor}
             onPrev={canStep ? () => stepLightbox(-1) : undefined}
             onNext={canStep ? () => stepLightbox(1) : undefined}
             linkedPeople={mediaBacklinks.get(lightboxState.item.id) || []}
@@ -1377,6 +1756,15 @@ export function App() {
           />
         );
       })()}
+      {/* Contributor Name Prompt */}
+      {contributorPromptMode && (
+        <ContributorNameModal
+          initialName={contributorPromptMode === 'change' ? contributorName : ''}
+          mode={contributorPromptMode}
+          onSubmit={handleContributorSubmit}
+          onCancel={handleContributorCancel}
+        />
+      )}
     </div>
   );
 }

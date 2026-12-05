@@ -1,4 +1,4 @@
-import type { FamilyTreeData, MediaItem } from '../types/familyTree.ts';
+import type { ChangeLogEntry, FamilyTreeData, MediaItem } from '../types/familyTree.ts';
 
 export interface MediaUploadProgress {
   completed: number;
@@ -15,6 +15,7 @@ export interface MediaUploadSingleResult {
   item: MediaItem;
   meta: FamilyTreeData['meta'];
   etag?: string;
+  changeLogEntry?: ChangeLogEntry;
 }
 
 export interface MediaUploadBatchResult {

@@ -3,12 +3,15 @@ import {
   BarChart3,
   BookOpen,
   Download,
+  Eye,
   FileCode2,
   History,
   Image as ImageIcon,
+  Shield,
   Upload,
 } from 'lucide-react';
 import type { FamilyTreeData, MediaItem, SourceRecord } from '../types/familyTree.ts';
+import type { VisitorAdminResponse } from '../types/visitors.ts';
 import type { SeedBaseline } from '../lib/seedDiff.ts';
 import type { DataSubTab } from '../lib/urlState.ts';
 import type { MediaUploadBatchResult, MediaUploadProgress } from '../lib/mediaUpload.ts';
@@ -17,6 +20,7 @@ import { StatsView } from './StatsView.tsx';
 import { MediaGallery } from './MediaGallery.tsx';
 import { SourcesView } from './SourcesView.tsx';
 import { EditHistoryView } from './EditHistoryView.tsx';
+import { VisitorsView } from './VisitorsView.tsx';
 
 interface DataViewProps {
   data: FamilyTreeData;
@@ -29,6 +33,7 @@ interface DataViewProps {
   onSelectPerson: (personId: string) => void;
   onFocusInTree: (personId: string) => void;
   onOpenMedia: (item: MediaItem, gallery?: LightboxMediaEntry[]) => void;
+  onRequireContributor?: (action: (author: string) => void) => void;
   onUploadStandaloneMedia?: (
     files: File[],
     onProgress?: (progress: MediaUploadProgress) => void,
@@ -37,6 +42,13 @@ interface DataViewProps {
   onCreateSource?: (draft: { abbr: string; title: string; bibliography?: string; text?: string }) => void;
   onClientGedcomDownload: () => void;
   onImportGedcom?: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  isAdmin?: boolean;
+  adminConfigured?: boolean;
+  adminLocalMode?: boolean;
+  onAdminLogin?: (password: string) => Promise<string | null>;
+  onAdminLogout?: () => Promise<void>;
+  onFetchVisitors?: () => Promise<VisitorAdminResponse>;
+  onClearVisitors?: () => Promise<void>;
 }
 
 export const DataView: React.FC<DataViewProps> = ({
@@ -50,19 +62,30 @@ export const DataView: React.FC<DataViewProps> = ({
   onSelectPerson,
   onFocusInTree,
   onOpenMedia,
+  onRequireContributor,
   onUploadStandaloneMedia,
   onUpdateSource,
   onCreateSource,
   onClientGedcomDownload,
   onImportGedcom,
+  isAdmin = false,
+  adminConfigured = false,
+  adminLocalMode = false,
+  onAdminLogin,
+  onAdminLogout,
+  onFetchVisitors,
+  onClearVisitors,
 }) => {
   const importInputRef = useRef<HTMLInputElement>(null);
+  const canShowVisitorsFeature = !readOnly && Boolean(onFetchVisitors);
+  const showVisitorsTab = canShowVisitorsFeature && isAdmin;
 
   const tabs: Array<{ id: DataSubTab; label: string; icon: React.FC<{ className?: string }>; count?: number }> = [
     { id: 'overview', label: 'Overview', icon: BarChart3 },
     { id: 'media', label: 'Media', icon: ImageIcon, count: data.meta.stats.mediaCount },
     { id: 'sources', label: 'Sources', icon: BookOpen, count: data.meta.stats.sourcesCount },
-    { id: 'edits', label: 'Edits', icon: History },
+    { id: 'edits', label: 'Edits', icon: History, count: data.changeLog?.length || undefined },
+    ...(showVisitorsTab ? [{ id: 'visitors' as const, label: 'Visitors', icon: Eye }] : []),
     { id: 'gedcom', label: 'GEDCOM', icon: FileCode2 },
   ];
 
@@ -104,6 +127,22 @@ export const DataView: React.FC<DataViewProps> = ({
               </button>
             );
           })}
+
+          {canShowVisitorsFeature && !isAdmin && adminConfigured && (
+            <button
+              type="button"
+              onClick={() => onChangeTab('visitors')}
+              title="Admin sign-in"
+              aria-label="Admin sign-in"
+              className={`ml-auto inline-flex h-7 w-7 items-center justify-center rounded-lg transition ${
+                activeTab === 'visitors'
+                  ? 'bg-[#2C5B46] text-white shadow-2xs'
+                  : 'text-[#999F9A] hover:bg-[#EFE9DC] hover:text-[#2C5B46]'
+              }`}
+            >
+              <Shield className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -121,6 +160,7 @@ export const DataView: React.FC<DataViewProps> = ({
           <MediaGallery
             data={data}
             onOpenMedia={onOpenMedia}
+            onRequireContributor={onRequireContributor}
             onUploadStandaloneMedia={onUploadStandaloneMedia}
           />
         )}
@@ -130,6 +170,7 @@ export const DataView: React.FC<DataViewProps> = ({
             data={data}
             onSelectPerson={onSelectPerson}
             onOpenMedia={onOpenMedia}
+            onRequireContributor={onRequireContributor}
             onUpdateSource={onUpdateSource}
             onCreateSource={onCreateSource}
           />
@@ -142,6 +183,18 @@ export const DataView: React.FC<DataViewProps> = ({
             seedBaselineLoading={seedBaselineLoading}
             onSelectPerson={onSelectPerson}
             onFocusInTree={onFocusInTree}
+          />
+        )}
+
+        {activeTab === 'visitors' && canShowVisitorsFeature && onAdminLogin && onAdminLogout && onFetchVisitors && onClearVisitors && (
+          <VisitorsView
+            isAdmin={isAdmin}
+            adminConfigured={adminConfigured}
+            localMode={adminLocalMode}
+            onAdminLogin={onAdminLogin}
+            onAdminLogout={onAdminLogout}
+            onFetchVisitors={onFetchVisitors}
+            onClearVisitors={onClearVisitors}
           />
         )}
 
