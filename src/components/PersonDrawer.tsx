@@ -22,6 +22,7 @@ import {
   ScrollText,
   Star,
   Trash2,
+  Unlink,
   Upload,
   UserPlus,
   Users,
@@ -65,6 +66,7 @@ import {
   getAllMediaForPerson,
   getPersonResearchLinks,
   getPrimaryPortrait,
+  type DivorceUpdate,
   type PersonMediaEntry,
   type PersonResearchLink,
 } from '../lib/treeOps.ts';
@@ -94,7 +96,12 @@ interface PersonDrawerProps {
   onSetRootPerson: (personId: string) => void;
   onUpdatePerson: (personId: string, updater: (p: Person) => Person) => void;
   onDeletePerson: (personId: string) => void;
-  onUpdateMarriage: (familyId: string, date: string, place: string) => void;
+  onUpdateMarriage: (
+    familyId: string,
+    date: string,
+    place: string,
+    divorce?: DivorceUpdate,
+  ) => void;
   onUnlinkChild: (familyId: string, childId: string) => void;
   onOpenAddRelative: (anchorPersonId: string, kind: RelativeKind, preferredFamilyId?: string) => void;
   onOpenMedia: (item: MediaItem, contextNote?: string, gallery?: LightboxMediaEntry[]) => void;
@@ -108,7 +115,7 @@ interface PersonDrawerProps {
 
 interface TimelineItem {
   id: string;
-  kind: 'birth' | 'marriage' | 'residence' | 'event' | 'death' | 'burial';
+  kind: 'birth' | 'marriage' | 'divorce' | 'residence' | 'event' | 'death' | 'burial';
   label: string;
   date?: string;
   place?: string;
@@ -158,7 +165,13 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
   };
   const [expandedCitations, setExpandedCitations] = useState<Record<string, boolean>>({});
   const [editingMarriageFamId, setEditingMarriageFamId] = useState<string | null>(null);
-  const [marriageDraft, setMarriageDraft] = useState({ date: '', place: '' });
+  const [marriageDraft, setMarriageDraft] = useState({
+    date: '',
+    place: '',
+    divorced: false,
+    divorceDate: '',
+    divorcePlace: '',
+  });
   const [showAttachExisting, setShowAttachExisting] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<MediaUploadProgress | null>(null);
@@ -230,6 +243,8 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
   }, [person]);
 
   useEffect(() => {
+    setInternalTab('overview');
+    setExpandedCitations({});
     setUploadError(null);
     setIsDragOverMedia(false);
     mediaDragDepthRef.current = 0;
@@ -343,6 +358,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
 
     relatives.spouses.forEach((sp, idx) => {
       const fam = data.families[sp.familyId];
+      const marriageSortKey = parseGenealogyDate(fam?.marriage?.date)?.sortKey ?? 55000000 + idx * 2;
       if (fam?.marriage || sp.person) {
         items.push({
           id: `marr-${sp.familyId}`,
@@ -350,8 +366,19 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
           label: sp.person ? `Marriage to ${sp.person.fullName}` : 'Marriage',
           date: fam?.marriage?.date,
           place: fam?.marriage?.place,
-          sortKey: parseGenealogyDate(fam?.marriage?.date)?.sortKey ?? 55000000 + idx,
+          sortKey: marriageSortKey,
           citations: fam?.marriage?.citations,
+        });
+      }
+      if (fam?.divorce) {
+        items.push({
+          id: `div-${sp.familyId}`,
+          kind: 'divorce',
+          label: sp.person ? `Divorce from ${sp.person.fullName}` : 'Divorce',
+          date: fam.divorce.date,
+          place: fam.divorce.place,
+          sortKey: parseGenealogyDate(fam.divorce.date)?.sortKey ?? marriageSortKey + 1,
+          citations: fam.divorce.citations,
         });
       }
     });
@@ -1125,14 +1152,14 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                       {sp.person ? (
                         <RelativeChip
                           person={sp.person}
-                          role="Spouse"
+                          role={sp.divorced ? 'Former Spouse' : 'Spouse'}
                           onClick={() => onSelectPerson(sp.person!.id)}
                         />
                       ) : (
                         <div className="text-xs font-medium text-[#7A827C]">Unknown spouse</div>
                       )}
 
-                      {/* Marriage details + inline editor */}
+                      {/* Marriage & divorce details + inline editor */}
                       {editingMarriageFamId === sp.familyId ? (
                         <div className="mt-2 space-y-2 rounded-lg border border-[#DDD5C7] bg-white p-2.5">
                           <div className="grid grid-cols-2 gap-2">
@@ -1153,6 +1180,40 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                               className="h-fit rounded-lg border border-[#D8D0C2] px-2 py-1 text-xs outline-none focus:border-[#2C5B46]"
                             />
                           </div>
+                          <label className="flex items-center gap-2 text-xs font-medium text-[#4E5751]">
+                            <input
+                              type="checkbox"
+                              checked={marriageDraft.divorced}
+                              onChange={(e) =>
+                                setMarriageDraft((m) => ({
+                                  ...m,
+                                  divorced: e.target.checked,
+                                }))
+                              }
+                              className="rounded border-[#D8D0C2] accent-[#2C5B46]"
+                            />
+                            Divorced
+                          </label>
+                          {marriageDraft.divorced && (
+                            <div className="grid grid-cols-2 gap-2">
+                              <DateInput
+                                compact
+                                value={marriageDraft.divorceDate}
+                                onChange={(val) =>
+                                  setMarriageDraft((m) => ({ ...m, divorceDate: val }))
+                                }
+                                placeholder="Divorce date"
+                              />
+                              <input
+                                value={marriageDraft.divorcePlace}
+                                onChange={(e) =>
+                                  setMarriageDraft((m) => ({ ...m, divorcePlace: e.target.value }))
+                                }
+                                placeholder="Divorce place"
+                                className="h-fit rounded-lg border border-[#D8D0C2] px-2 py-1 text-xs outline-none focus:border-[#2C5B46]"
+                              />
+                            </div>
+                          )}
                           <div className="flex justify-end gap-1.5">
                             <button
                               type="button"
@@ -1163,10 +1224,20 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                             </button>
                             <button
                               type="button"
-                              disabled={!isDateFieldValid(marriageDraft.date)}
+                              disabled={
+                                !isDateFieldValid(marriageDraft.date) ||
+                                (marriageDraft.divorced && !isDateFieldValid(marriageDraft.divorceDate))
+                              }
                               onClick={() => {
                                 if (!isDateFieldValid(marriageDraft.date)) return;
-                                onUpdateMarriage(sp.familyId, marriageDraft.date, marriageDraft.place);
+                                if (marriageDraft.divorced && !isDateFieldValid(marriageDraft.divorceDate)) {
+                                  return;
+                                }
+                                onUpdateMarriage(sp.familyId, marriageDraft.date, marriageDraft.place, {
+                                  divorced: marriageDraft.divorced,
+                                  date: marriageDraft.divorceDate,
+                                  place: marriageDraft.divorcePlace,
+                                });
                                 setEditingMarriageFamId(null);
                               }}
                               className="inline-flex items-center gap-1 rounded bg-[#2C5B46] px-2.5 py-0.5 text-[11px] font-medium text-white disabled:opacity-40"
@@ -1176,30 +1247,47 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                           </div>
                         </div>
                       ) : (
-                        <div className="mt-2 flex items-center justify-between gap-2 px-1 text-[11px] text-[#7A543E]">
-                          <div className="flex items-center gap-1.5">
-                            <Heart className="h-3 w-3 shrink-0" />
-                            <span>
-                              {sp.marriageDate || sp.marriagePlace
-                                ? `Married ${[sp.marriageDate, sp.marriagePlace].filter(Boolean).join(' · ')}`
-                                : 'Marriage details not recorded'}
-                            </span>
+                        <div className="mt-2 space-y-1 px-1 text-[11px] text-[#7A543E]">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5">
+                              <Heart className="h-3 w-3 shrink-0" />
+                              <span>
+                                {sp.marriageDate || sp.marriagePlace
+                                  ? `Married ${[sp.marriageDate, sp.marriagePlace].filter(Boolean).join(' · ')}`
+                                  : 'Marriage details not recorded'}
+                              </span>
+                            </div>
+                            {!readOnly && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  guardEdit(() => {
+                                    setEditingMarriageFamId(sp.familyId);
+                                    setMarriageDraft({
+                                      date: sp.marriageDate || '',
+                                      place: sp.marriagePlace || '',
+                                      divorced: sp.divorced,
+                                      divorceDate: sp.divorceDate || '',
+                                      divorcePlace: sp.divorcePlace || '',
+                                    });
+                                  })
+                                }
+                                className="text-[11px] font-medium text-[#2C5B46] hover:underline"
+                              >
+                                Edit
+                              </button>
+                            )}
                           </div>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              guardEdit(() => {
-                                setEditingMarriageFamId(sp.familyId);
-                                setMarriageDraft({
-                                  date: sp.marriageDate || '',
-                                  place: sp.marriagePlace || '',
-                                });
-                              })
-                            }
-                            className="text-[11px] font-medium text-[#2C5B46] hover:underline"
-                          >
-                            Edit
-                          </button>
+                          {sp.divorced && (
+                            <div className="flex items-center gap-1.5 text-[#8E4A28]">
+                              <Unlink className="h-3 w-3 shrink-0" />
+                              <span>
+                                {sp.divorceDate || sp.divorcePlace
+                                  ? `Divorced ${[sp.divorceDate, sp.divorcePlace].filter(Boolean).join(' · ')}`
+                                  : 'Divorced'}
+                              </span>
+                            </div>
+                          )}
                         </div>
                       )}
 
@@ -1318,7 +1406,9 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                               ? 'bg-[#9B4D38]'
                               : ev.kind === 'marriage'
                                 ? 'bg-[#C06B3E]'
-                                : 'bg-[#6F8593]'
+                                : ev.kind === 'divorce'
+                                  ? 'bg-[#8E4A28]'
+                                  : 'bg-[#6F8593]'
                         }`}
                       />
                       <div className="flex items-start justify-between gap-2">

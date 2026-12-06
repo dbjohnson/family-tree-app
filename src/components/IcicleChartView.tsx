@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'lucide-react';
 import type { FamilyTreeData, Person } from '../types/familyTree.ts';
 import { formatLifespan, formatShortPlace } from '../lib/dates.ts';
+import { formatDisplayName } from '../lib/gedcom.ts';
 import {
   classifySpouses,
   formatAncestorRelation,
@@ -395,6 +396,7 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
     const pxH = (cell.heightPct / 100) * gridHeight;
     const isSelected = selectedPersonId === person.id;
     const isDimmed = hasHoverHighlight && !isInPath;
+    const displayName = formatDisplayName(person);
     const lifespan = formatLifespan(person.birth?.date, person.death?.date, person.death?.deceased);
     const shortPlace = formatShortPlace(person.birth?.place);
     const portrait = portraitMap.get(person.id);
@@ -428,7 +430,7 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
           <PersonAvatar
             photo={portrait.photo}
             crop={portrait.crop}
-            alt={person.fullName}
+            alt={displayName}
             className={`shrink-0 border border-[#DED6C8]/90 shadow-2xs ${
               stackPortrait
                 ? 'h-14 w-14'
@@ -448,7 +450,7 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
                 pxH >= 110 ? 'line-clamp-4' : pxH >= 74 ? 'line-clamp-3' : 'line-clamp-2'
               }`}
             >
-              {person.fullName}
+              {displayName}
             </div>
             {lifespan && (
               <div className="mt-0.5 whitespace-normal break-normal text-[10.5px] font-medium leading-snug text-[#5B645E]">
@@ -472,7 +474,7 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
                 lifespan ? 'truncate' : 'whitespace-normal break-normal line-clamp-2'
               }`}
             >
-              {person.fullName}
+              {displayName}
             </div>
             {lifespan && (
               <div className="truncate text-[9.5px] font-medium leading-tight text-[#5B645E]">{lifespan}</div>
@@ -480,19 +482,19 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
           </div>
         ) : pxH >= 24 ? (
           <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
-            <span className="truncate text-[11px] font-semibold text-[#1E2420]">{person.fullName}</span>
+            <span className="truncate text-[11px] font-semibold text-[#1E2420]">{displayName}</span>
             {lifespan && <span className="shrink-0 text-[10px] text-[#5B645E]">{lifespan}</span>}
           </div>
         ) : pxH >= 13 ? (
           <span className="truncate text-[9.5px] font-medium leading-none text-[#1E2420]">
-            {person.fullName}
+            {displayName}
           </span>
         ) : null}
 
         {pxH >= 26 && (
           <button
             type="button"
-            title={`Open profile for ${person.fullName} (${relation})`}
+            title={`Open profile for ${displayName} (${relation})`}
             onClick={(e) => {
               e.stopPropagation();
               hideHoverCardNow();
@@ -518,6 +520,7 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
     },
   ) => {
     const portrait = portraitMap.get(person.id);
+    const displayName = formatDisplayName(person);
     const lifespan = formatLifespan(person.birth?.date, person.death?.date, person.death?.deceased);
     const shortPlace = formatShortPlace(person.birth?.place);
     const isSelected = selectedPersonId === person.id;
@@ -571,7 +574,7 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
             <PersonAvatar
               photo={portrait.photo}
               crop={portrait.crop}
-              alt={person.fullName}
+              alt={displayName}
               className="h-11 w-11 shrink-0 border border-[#DED6C8]"
             />
           ) : (
@@ -581,7 +584,7 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
           )}
           <div className="min-w-0 flex-1">
             <div className="text-sm font-semibold leading-tight text-[#1E2420]">
-              {person.fullName}
+              {displayName}
             </div>
             {lifespan && <div className="mt-0.5 text-[11px] text-[#5B645E]">{lifespan}</div>}
           </div>
@@ -691,6 +694,7 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
                   <div className="flex flex-col gap-1">
                     {previousSpouses.map(({ person, marriageYear, divorceYear }) => {
                       const spPortrait = portraitMap.get(person.id);
+                      const displayName = formatDisplayName(person);
                       const detailParts = [
                         marriageYear ? `m. ${marriageYear}` : null,
                         divorceYear ? `div. ${divorceYear}` : null,
@@ -719,11 +723,11 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
                             <PersonAvatar
                               photo={spPortrait.photo}
                               crop={spPortrait.crop}
-                              alt={person.fullName}
+                              alt={displayName}
                               className="h-5 w-5 shrink-0 border border-[#DED6C8]"
                             />
                           )}
-                          <span className="truncate">{person.fullName}</span>
+                          <span className="truncate">{displayName}</span>
                         </button>
                       );
                     })}
@@ -739,6 +743,7 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
                   <div className="flex flex-col gap-1">
                     {fullSiblings.map((p) => {
                       const sibPortrait = portraitMap.get(p.id);
+                      const displayName = formatDisplayName(p);
                       return (
                         <button
                           key={p.id}
@@ -755,11 +760,11 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
                             <PersonAvatar
                               photo={sibPortrait.photo}
                               crop={sibPortrait.crop}
-                              alt={p.fullName}
+                              alt={displayName}
                               className="h-5 w-5 shrink-0 border border-[#DED6C8]"
                             />
                           )}
-                          <span className="truncate">{p.fullName}</span>
+                          <span className="truncate">{displayName}</span>
                         </button>
                       );
                     })}
@@ -775,6 +780,7 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
                   <div className="flex flex-col gap-1">
                     {halfSiblings.map((p) => {
                       const sibPortrait = portraitMap.get(p.id);
+                      const displayName = formatDisplayName(p);
                       return (
                         <button
                           key={p.id}
@@ -791,11 +797,11 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
                             <PersonAvatar
                               photo={sibPortrait.photo}
                               crop={sibPortrait.crop}
-                              alt={p.fullName}
+                              alt={displayName}
                               className="h-5 w-5 shrink-0 border border-[#DED6C8]"
                             />
                           )}
-                          <span className="truncate">{p.fullName}</span>
+                          <span className="truncate">{displayName}</span>
                         </button>
                       );
                     })}

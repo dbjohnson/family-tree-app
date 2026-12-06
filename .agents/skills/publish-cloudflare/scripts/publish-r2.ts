@@ -24,6 +24,8 @@
  *   --admin-password <pw> Admin password for viewing visitor logs (env: ADMIN_PASSWORD)
  *   --clear-admin-password Remove admin password on next publish
  *   --visitors            Print remote visitor log from Cloudflare R2
+ *   --label-visitor <id>=<name> Label a visitor (full ID or 6-char prefix) in R2 visitor log
+ *   --as-admin            With --label-visitor, also mark the visitor and their visits as admin
  *   --exclude-videos      Skip uploading large video files (.mp4/.mov/.webm)
  *   --build-only          Build static bundle and print summary without calling Cloudflare
  *   --dry-run             Preview sync/pull/unpublish plan without modifying files
@@ -156,6 +158,8 @@ interface CliOptions {
   adminPassword?: string;
   clearAdminPassword: boolean;
   visitors: boolean;
+  labelVisitor?: { query: string; name: string };
+  asAdmin: boolean;
   editable: boolean;
   workerName?: string;
   excludeVideos: boolean;
@@ -178,6 +182,7 @@ function parseArgs(argv: string[], prevState: PublishState | null): CliOptions {
     adminPassword: process.env.ADMIN_PASSWORD || undefined,
     clearAdminPassword: false,
     visitors: false,
+    asAdmin: false,
     editable: process.env.R2_EDITABLE === '1' || Boolean(prevState?.editable),
     workerName: process.env.R2_WORKER || prevState?.workerName || undefined,
     excludeVideos: false,
@@ -200,6 +205,17 @@ function parseArgs(argv: string[], prevState: PublishState | null): CliOptions {
     else if (arg === '--admin-password' && argv[i + 1] !== undefined) opts.adminPassword = argv[++i];
     else if (arg === '--clear-admin-password') opts.clearAdminPassword = true;
     else if (arg === '--visitors') opts.visitors = true;
+    else if (arg === '--label-visitor' && argv[i + 1]) {
+      const raw = argv[++i];
+      const eq = raw.indexOf('=');
+      if (eq <= 0 || eq === raw.length - 1) {
+        throw new Error('Use --label-visitor <visitorId-or-prefix>=<Name>');
+      }
+      opts.labelVisitor = {
+        query: raw.slice(0, eq).trim(),
+        name: raw.slice(eq + 1).trim(),
+      };
+    } else if (arg === '--as-admin') opts.asAdmin = true;
     else if (arg === '--editable') opts.editable = true;
     else if (arg === '--read-only') opts.editable = false;
     else if (arg === '--worker' && argv[i + 1]) {
@@ -647,6 +663,17 @@ class R2Client {
       size: Number(res.headers.get('content-length') || 0),
       etag: normalizeEtag(res.headers.get('etag')),
     };
+  }
+
+  async putText(key: string, text: string, contentType = 'application/json; charset=utf-8'): Promise<string> {
+    const res = await this.request(
+      'PUT',
+      key,
+      {},
+      { 'content-type': contentType },
+      Buffer.from(text, 'utf8'),
+    );
+    return normalizeEtag(res.headers.get('etag'));
   }
 
   async getObjectText(key: string): Promise<{ text: string; etag: string } | null> {
@@ -1186,6 +1213,72 @@ async function runStatusOrPull(
 async function main() {
   const prevState = loadState();
   const opts = parseArgs(process.argv.slice(2), prevState);
+
+  if (opts.labelVisitor) {
+    const token = process.env.CLOUDFLARE_API_TOKEN;
+    if (!token) throw new Error('Set CLOUDFLARE_API_TOKEN to update Cloudflare visitor logs.');
+    const accountId = await resolveAccountId(token, prevState);
+    const tokenId = await resolveTokenId(token, accountId);
+    const r2 = new R2Client(accountId, opts.bucket, tokenId, token);
+    const { dataPrefix } = resolveRemoteTreeKey(opts, prevState);
+    const key = `${dataPrefix}_visitors/log.json`;
+    const logObj = await r2.getObjectText(key);
+    if (!logObj) {
+      throw new Error(`Visitor log not found at ${key}`);
+    }
+    const parsed = JSON.parse(logObj.text) as {
+      updatedAt?: string;
+      totalVisits?: number;
+      visits?: Array<Record<string, unknown>>;
+      visitors?: Record<string, Record<string, unknown>>;
+    };
+    const visitorsMap = parsed.visitors || {};
+    const q = opts.labelVisitor.query.toLowerCase();
+    const matches = Object.keys(visitorsMap).filter((id) => {
+      const lower = id.toLowerCase();
+      const short = lower.replace(/^v_/, '');
+      return lower === q || lower.startsWith(q) || short.startsWith(q);
+    });
+    if (matches.length === 0) {
+      throw new Error(`No visitor matching "${opts.labelVisitor.query}" found in ${key}`);
+    }
+    if (matches.length > 1) {
+      throw new Error(
+        `Ambiguous visitor prefix "${opts.labelVisitor.query}" matched multiple visitors: ${matches.join(', ')}`,
+      );
+    }
+    const targetId = matches[0];
+    const profile = visitorsMap[targetId];
+    profile.name = opts.labelVisitor.name;
+    if (opts.asAdmin) profile.isAdmin = true;
+    const effectiveAdmin = Boolean(profile.isAdmin);
+    let updatedVisits = 0;
+    for (const visit of parsed.visits || []) {
+      if (visit.visitorId === targetId) {
+        visit.name = opts.labelVisitor.name;
+        if (effectiveAdmin) visit.isAdmin = true;
+        updatedVisits += 1;
+      }
+    }
+    parsed.updatedAt = new Date().toISOString();
+    await r2.putText(key, JSON.stringify(parsed));
+    console.log(
+      JSON.stringify(
+        {
+          ok: true,
+          bucket: opts.bucket,
+          key,
+          visitorId: targetId,
+          name: profile.name,
+          isAdmin: effectiveAdmin,
+          updatedVisits,
+        },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
 
   if (opts.visitors) {
     const token = process.env.CLOUDFLARE_API_TOKEN;

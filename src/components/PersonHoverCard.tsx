@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { FileText, Focus, Image as ImageIcon, User } from 'lucide-react';
 import type { FamilyTreeData, Person } from '../types/familyTree.ts';
 import { formatLifespan, formatShortPlace } from '../lib/dates.ts';
+import { formatDisplayName } from '../lib/gedcom.ts';
 import { getParents, getSpouseFamilies } from '../lib/treeLayout.ts';
 import { getAllMediaForPerson, getPrimaryPortrait } from '../lib/treeOps.ts';
 import { PersonAvatar } from './PersonAvatar.tsx';
@@ -147,8 +148,8 @@ export const PersonHoverCard: React.FC<PersonHoverCardProps> = ({
     }
     const { fatherId, motherId } = getParents(data, person.id);
     const parentNames = [
-      fatherId ? data.people[fatherId]?.fullName : undefined,
-      motherId ? data.people[motherId]?.fullName : undefined,
+      fatherId && data.people[fatherId] ? formatDisplayName(data.people[fatherId]) : undefined,
+      motherId && data.people[motherId] ? formatDisplayName(data.people[motherId]) : undefined,
     ].filter((x): x is string => Boolean(x));
 
     const spFams = getSpouseFamilies(data, person.id);
@@ -156,7 +157,7 @@ export const PersonHoverCard: React.FC<PersonHoverCardProps> = ({
     let childCount = 0;
     for (const f of spFams) {
       if (f.spouseId && data.people[f.spouseId]) {
-        spouseNames.push(data.people[f.spouseId].fullName);
+        spouseNames.push(formatDisplayName(data.people[f.spouseId]));
       }
       childCount += f.children.length;
     }
@@ -212,6 +213,7 @@ export const PersonHoverCard: React.FC<PersonHoverCardProps> = ({
   const birthPlace = formatShortPlace(person.birth?.place);
   const deathPlace = formatShortPlace(person.death?.place);
 
+  const displayName = formatDisplayName(person);
   const avatarBg =
     person.sex === 'M'
       ? 'bg-[#E8F0F4] text-[#35566B]'
@@ -238,7 +240,7 @@ export const PersonHoverCard: React.FC<PersonHoverCardProps> = ({
           <PersonAvatar
             photo={details.portrait.photo}
             crop={details.portrait.crop}
-            alt={person.fullName}
+            alt={displayName}
             className="h-11 w-11 shrink-0 border border-[#DED6C8]"
           />
         ) : (
@@ -249,12 +251,7 @@ export const PersonHoverCard: React.FC<PersonHoverCardProps> = ({
           </div>
         )}
         <div className="min-w-0 flex-1">
-          <div className="text-[13.5px] font-semibold leading-snug text-[#1E2420]">{person.fullName}</div>
-          {person.nickname && (
-            <div className="truncate text-[10.5px] font-medium text-[#2C5B46]">
-              Known as "{person.nickname}"
-            </div>
-          )}
+          <div className="text-[13.5px] font-semibold leading-snug text-[#1E2420]">{displayName}</div>
           <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]">
             {target.relation && (
               <span className="font-medium text-[#2C5B46]">{target.relation}</span>

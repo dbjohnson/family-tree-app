@@ -559,6 +559,10 @@ function applyVisitToStore(prev, input) {
   const parsedUa = parseUserAgent(userAgent);
   const location = [city, region, country].filter(Boolean).join(', ') || undefined;
 
+  const prevProfile = store.visitors[visitorId];
+  const effectiveName = name || prevProfile?.name || undefined;
+  const effectiveIsAdmin = Boolean(input.isAdmin || prevProfile?.isAdmin);
+
   const existingIdx = store.visits.findIndex((v) => v.sessionId === sessionId);
   let isNewSession = false;
   let incrementedPageView = false;
@@ -578,8 +582,8 @@ function applyVisitToStore(prev, input) {
       lastSeenAt: timestamp,
       pageViews: (cur.pageViews || 1) + (incrementedPageView ? 1 : 0),
       pages: nextPages,
-      ...(name ? { name } : {}),
-      ...(input.isAdmin ? { isAdmin: true } : {}),
+      ...(effectiveName ? { name: effectiveName } : {}),
+      ...(effectiveIsAdmin ? { isAdmin: true } : {}),
       ...(visitPath ? { path: visitPath } : {}),
       ...(ip ? { ip } : {}),
       ...(city ? { city } : {}),
@@ -596,8 +600,8 @@ function applyVisitToStore(prev, input) {
     store.visits.unshift({
       sessionId,
       visitorId,
-      ...(name ? { name } : {}),
-      ...(input.isAdmin ? { isAdmin: true } : {}),
+      ...(effectiveName ? { name: effectiveName } : {}),
+      ...(effectiveIsAdmin ? { isAdmin: true } : {}),
       startedAt: timestamp,
       lastSeenAt: timestamp,
       pageViews: 1,
@@ -617,12 +621,27 @@ function applyVisitToStore(prev, input) {
     }
   }
 
-  const prevProfile = store.visitors[visitorId];
+  if (effectiveName || effectiveIsAdmin) {
+    for (let i = 0; i < store.visits.length; i++) {
+      const v = store.visits[i];
+      if (v.visitorId !== visitorId) continue;
+      const needsName = Boolean(effectiveName && !v.name);
+      const needsAdmin = Boolean(effectiveIsAdmin && !v.isAdmin);
+      if (needsName || needsAdmin) {
+        store.visits[i] = {
+          ...v,
+          ...(needsName ? { name: effectiveName } : {}),
+          ...(needsAdmin ? { isAdmin: true } : {}),
+        };
+      }
+    }
+  }
+
   store.visitors[visitorId] = prevProfile
     ? {
         ...prevProfile,
-        ...(name ? { name } : {}),
-        ...(input.isAdmin ? { isAdmin: true } : {}),
+        ...(effectiveName ? { name: effectiveName } : {}),
+        ...(effectiveIsAdmin ? { isAdmin: true } : {}),
         lastSeenAt: timestamp,
         visitCount: (prevProfile.visitCount || 0) + (isNewSession ? 1 : 0),
         totalPageViews: (prevProfile.totalPageViews || 0) + (incrementedPageView ? 1 : 0),
@@ -634,8 +653,8 @@ function applyVisitToStore(prev, input) {
       }
     : {
         visitorId,
-        ...(name ? { name } : {}),
-        ...(input.isAdmin ? { isAdmin: true } : {}),
+        ...(effectiveName ? { name: effectiveName } : {}),
+        ...(effectiveIsAdmin ? { isAdmin: true } : {}),
         firstSeenAt: timestamp,
         lastSeenAt: timestamp,
         visitCount: 1,

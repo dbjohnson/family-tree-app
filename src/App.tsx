@@ -80,6 +80,7 @@ import {
 import { SearchCommandModal } from './components/SearchCommandModal.tsx';
 import { ContributorNameModal } from './components/ContributorNameModal.tsx';
 import { getActiveFamilyContent } from './lib/familyContent.ts';
+import { SHAMROCK_LEAF_PATH, SHAMROCK_STEM_PATH } from './lib/favicon.ts';
 import { recordTreeChanges } from './lib/changeLog.ts';
 import {
   getContributorHeaders,
@@ -168,6 +169,10 @@ export function App() {
   const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
   const [historyPersonId, setHistoryPersonId] = useState<string | null>(null);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('overview');
+  const selectPerson = useCallback((id: string | null) => {
+    setSelectedPersonId(id);
+    setDrawerTab('overview');
+  }, []);
   const [focusHistory, setFocusHistory] = useState<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
 
@@ -959,7 +964,7 @@ export function App() {
     setHistoryIndex(idx);
     const id = focusHistory[idx];
     setFocusPersonId(id);
-    setSelectedPersonId(null);
+    selectPerson(null);
   };
 
   const goForward = () => {
@@ -968,27 +973,27 @@ export function App() {
     setHistoryIndex(idx);
     const id = focusHistory[idx];
     setFocusPersonId(id);
-    setSelectedPersonId(null);
+    selectPerson(null);
   };
 
   const handleNavigateSection = useCallback((nextSection: ActiveSection) => {
     setSection(nextSection);
-    setSelectedPersonId(null);
-  }, []);
+    selectPerson(null);
+  }, [selectPerson]);
 
   const handleNavigateDataTab = useCallback((nextTab: DataSubTab) => {
     setDataTab(nextTab);
-    setSelectedPersonId(null);
-  }, []);
+    selectPerson(null);
+  }, [selectPerson]);
 
   const handleFocusInTree = useCallback(
     (id: string) => {
       navigateFocus(id);
       setSection('tree');
-      setSelectedPersonId(null);
+      selectPerson(null);
       setHistoryPersonId(null);
     },
-    [navigateFocus],
+    [navigateFocus, selectPerson],
   );
 
   const mediaBacklinks = useMemo(
@@ -1178,7 +1183,7 @@ export function App() {
       setData(effectiveImported);
       defaultRootPersonIdRef.current = root;
       setFocusPersonId(root);
-      setSelectedPersonId(root);
+      selectPerson(root);
       setHistoryPersonId(null);
       setPast([]);
       setFuture([]);
@@ -1264,7 +1269,28 @@ export function App() {
         {/* Brand */}
         <div className="flex min-w-0 items-center gap-2.5 justify-self-start">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/20 bg-white/15 text-white shadow-2xs">
-            <Trees className="h-4 w-4" />
+            {getActiveFamilyContent().config.faviconIcon === 'shamrock' ? (
+              <svg
+                viewBox="0 0 64 64"
+                className="h-5 w-5"
+                aria-hidden="true"
+              >
+                <path
+                  d={SHAMROCK_STEM_PATH}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="5.2"
+                  strokeLinecap="round"
+                />
+                <g fill="currentColor">
+                  <path d={SHAMROCK_LEAF_PATH} />
+                  <path d={SHAMROCK_LEAF_PATH} transform="rotate(-114 32 34)" />
+                  <path d={SHAMROCK_LEAF_PATH} transform="rotate(114 32 34)" />
+                </g>
+              </svg>
+            ) : (
+              <Trees className="h-4 w-4" />
+            )}
           </div>
           <div className="hidden min-w-0 sm:block">
             <div className="flex items-center gap-1.5">
@@ -1421,10 +1447,10 @@ export function App() {
               viewportCommand={viewportCommand}
               onViewportChange={handleViewportChange}
               onCopyViewLink={handleCopyViewLink}
-              onSelectPerson={(id) => setSelectedPersonId(id)}
+              onSelectPerson={selectPerson}
               onFocusPerson={(id) => {
                 navigateFocus(id);
-                setSelectedPersonId(null);
+                selectPerson(null);
               }}
               onGoBack={goBack}
               onGoForward={goForward}
@@ -1442,7 +1468,7 @@ export function App() {
             <PeopleDirectory
               data={data}
               selectedPersonId={selectedPersonId}
-              onSelectPerson={(id) => setSelectedPersonId(id)}
+              onSelectPerson={selectPerson}
               onFocusInTree={handleFocusInTree}
               onAddNewPerson={() =>
                 requireContributor(() => setAddRelativeState({ kind: 'standalone' }))
@@ -1459,7 +1485,7 @@ export function App() {
               isHostedBuild={isHostedBuild}
               seedBaseline={seedBaseline}
               seedBaselineLoading={!seedBaselineLoaded}
-              onSelectPerson={(id) => setSelectedPersonId(id)}
+              onSelectPerson={selectPerson}
               onFocusInTree={handleFocusInTree}
               onOpenMedia={(item, gallery) => setLightboxState({ item, gallery })}
               onRequireContributor={readOnly ? undefined : requireContributor}
@@ -1504,7 +1530,7 @@ export function App() {
           )}
           onRequireContributor={readOnly ? undefined : requireContributor}
           onClose={() => setHistoryPersonId(null)}
-          onSelectPerson={(id) => setSelectedPersonId(id)}
+          onSelectPerson={selectPerson}
           onFocusPerson={handleFocusInTree}
           onUpdatePerson={(id, updater) => commitChange(updatePerson(data, id, updater))}
           onOpenMedia={(item, contextNote, gallery) =>
@@ -1516,6 +1542,7 @@ export function App() {
       {/* Person Profile & Editor Modal */}
       {selectedPersonId && data.people[selectedPersonId] && (
         <PersonDrawer
+          key={selectedPersonId}
           data={data}
           personId={selectedPersonId}
           readOnly={readOnly}
@@ -1525,11 +1552,11 @@ export function App() {
           activeTab={drawerTab}
           onChangeTab={setDrawerTab}
           onRequireContributor={readOnly ? undefined : requireContributor}
-          onClose={() => setSelectedPersonId(null)}
-          onSelectPerson={(id) => setSelectedPersonId(id)}
+          onClose={() => selectPerson(null)}
+          onSelectPerson={selectPerson}
           onOpenHistory={(id) => {
             setHistoryPersonId(id);
-            setSelectedPersonId(null);
+            selectPerson(null);
           }}
           onFocusPerson={handleFocusInTree}
           onSetRootPerson={(id) => {
@@ -1567,7 +1594,7 @@ export function App() {
           onDeletePerson={(id) => {
             const next = deletePerson(data, id);
             commitChange(next);
-            setSelectedPersonId(null);
+            selectPerson(null);
             if (historyPersonId === id) {
               setHistoryPersonId(null);
             }
@@ -1575,8 +1602,8 @@ export function App() {
               navigateFocus(next.meta.rootPersonId);
             }
           }}
-          onUpdateMarriage={(familyId, date, place) =>
-            commitChange(updateFamilyMarriage(data, familyId, date, place))
+          onUpdateMarriage={(familyId, date, place, divorce) =>
+            commitChange(updateFamilyMarriage(data, familyId, date, place, divorce))
           }
           onUnlinkChild={(familyId, childId) =>
             commitChange(unlinkChildFromFamily(data, familyId, childId))
@@ -1623,6 +1650,9 @@ export function App() {
                   personId,
                   extra.marriageDate,
                   extra.marriagePlace,
+                  extra.divorced
+                    ? { divorced: true, date: extra.divorceDate, place: extra.divorcePlace }
+                    : undefined,
                 ).data;
               } else if (addRelativeState.kind === 'child') {
                 next = addChildToPerson(next, anchorId, personId, extra.familyId);
@@ -1640,11 +1670,14 @@ export function App() {
                   personId,
                   extra.marriageDate,
                   extra.marriagePlace,
+                  extra.divorced
+                    ? { divorced: true, date: extra.divorceDate, place: extra.divorcePlace }
+                    : undefined,
                 ).data;
               }
             }
             commitChange(next);
-            setSelectedPersonId(personId);
+            selectPerson(personId);
           }}
           onLinkExisting={(existingId, extra) => {
             const anchorId = addRelativeState.anchorPersonId;
@@ -1659,6 +1692,9 @@ export function App() {
                 existingId,
                 extra.marriageDate,
                 extra.marriagePlace,
+                extra.divorced
+                  ? { divorced: true, date: extra.divorceDate, place: extra.divorcePlace }
+                  : undefined,
               ).data;
             } else if (addRelativeState.kind === 'child') {
               next = addChildToPerson(next, anchorId, existingId, extra.familyId);
@@ -1674,7 +1710,7 @@ export function App() {
           data={data}
           onClose={() => setSearchOpen(false)}
           onSelectPerson={(id, centerTree) => {
-            setSelectedPersonId(id);
+            selectPerson(id);
             if (centerTree) {
               navigateFocus(id);
               setSection('tree');
@@ -1716,7 +1752,7 @@ export function App() {
             allPeople={Object.values(data.people)}
             onClose={() => setLightboxState(null)}
             onSelectPerson={(id) => {
-              setSelectedPersonId(id);
+              selectPerson(id);
               navigateFocus(id);
               setSection('tree');
             }}

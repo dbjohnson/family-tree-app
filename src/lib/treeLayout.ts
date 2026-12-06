@@ -267,19 +267,22 @@ function compareSpouseRecency(
     return a.spouseDeceased ? -1 : 1;
   }
 
+  if (a.divorced !== b.divorced) {
+    return a.divorced ? -1 : 1;
+  }
+
   return a.orderIndex - b.orderIndex;
 }
 
 function pickLatestSpouse(focus: Person, candidates: SpouseCandidate[]): SpouseCandidate | null {
-  const eligible = candidates.filter((c) => !c.divorced);
-  if (eligible.length === 0) return null;
-  if (eligible.length === 1) return eligible[0];
+  if (candidates.length === 0) return null;
+  if (candidates.length === 1) return candidates[0];
 
   const focusDeathYear = extractYear(focus.death?.date);
-  let best = eligible[0];
-  for (let i = 1; i < eligible.length; i++) {
-    if (compareSpouseRecency(eligible[i], best, focus, focusDeathYear) > 0) {
-      best = eligible[i];
+  let best = candidates[0];
+  for (let i = 1; i < candidates.length; i++) {
+    if (compareSpouseRecency(candidates[i], best, focus, focusDeathYear) > 0) {
+      best = candidates[i];
     }
   }
   return best;
@@ -324,7 +327,8 @@ export function classifySpouses(data: FamilyTreeData, personId: string): Classif
   const candidates = buildSpouseCandidates(data, personId);
   if (candidates.length === 0) return { currentSpouse: null, previousSpouses: [] };
 
-  let current = pickLatestSpouse(focus, candidates);
+  const latest = pickLatestSpouse(focus, candidates);
+  let current = latest && !latest.divorced ? latest : null;
 
   if (current) {
     const spouseCandidates = buildSpouseCandidates(data, current.person.id);

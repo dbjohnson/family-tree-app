@@ -154,6 +154,10 @@ export function recordVisitInStore(
   const parsedUa = parseUserAgent(userAgent);
   const location = formatVisitorLocation({ city, region, country }) || undefined;
 
+  const prevProfile = store.visitors[visitorId];
+  const effectiveName = name || prevProfile?.name || undefined;
+  const effectiveIsAdmin = Boolean(input.isAdmin || prevProfile?.isAdmin);
+
   const existingIdx = store.visits.findIndex((v) => v.sessionId === sessionId);
   let isNewSession = false;
   let incrementedPageView = false;
@@ -173,8 +177,8 @@ export function recordVisitInStore(
       lastSeenAt: timestamp,
       pageViews: cur.pageViews + (incrementedPageView ? 1 : 0),
       pages: nextPages,
-      ...(name ? { name } : {}),
-      ...(input.isAdmin ? { isAdmin: true } : {}),
+      ...(effectiveName ? { name: effectiveName } : {}),
+      ...(effectiveIsAdmin ? { isAdmin: true } : {}),
       ...(visitPath ? { path: visitPath } : {}),
       ...(ip ? { ip } : {}),
       ...(city ? { city } : {}),
@@ -191,8 +195,8 @@ export function recordVisitInStore(
     const newVisit: VisitorSessionRecord = {
       sessionId,
       visitorId,
-      ...(name ? { name } : {}),
-      ...(input.isAdmin ? { isAdmin: true } : {}),
+      ...(effectiveName ? { name: effectiveName } : {}),
+      ...(effectiveIsAdmin ? { isAdmin: true } : {}),
       startedAt: timestamp,
       lastSeenAt: timestamp,
       pageViews: 1,
@@ -213,12 +217,27 @@ export function recordVisitInStore(
     }
   }
 
-  const prevProfile = store.visitors[visitorId];
+  if (effectiveName || effectiveIsAdmin) {
+    for (let i = 0; i < store.visits.length; i++) {
+      const v = store.visits[i];
+      if (v.visitorId !== visitorId) continue;
+      const needsName = Boolean(effectiveName && !v.name);
+      const needsAdmin = Boolean(effectiveIsAdmin && !v.isAdmin);
+      if (needsName || needsAdmin) {
+        store.visits[i] = {
+          ...v,
+          ...(needsName ? { name: effectiveName } : {}),
+          ...(needsAdmin ? { isAdmin: true } : {}),
+        };
+      }
+    }
+  }
+
   const nextProfile: VisitorProfileSummary = prevProfile
     ? {
         ...prevProfile,
-        ...(name ? { name } : {}),
-        ...(input.isAdmin ? { isAdmin: true } : {}),
+        ...(effectiveName ? { name: effectiveName } : {}),
+        ...(effectiveIsAdmin ? { isAdmin: true } : {}),
         lastSeenAt: timestamp,
         visitCount: prevProfile.visitCount + (isNewSession ? 1 : 0),
         totalPageViews: prevProfile.totalPageViews + (incrementedPageView ? 1 : 0),
@@ -234,8 +253,8 @@ export function recordVisitInStore(
       }
     : {
         visitorId,
-        ...(name ? { name } : {}),
-        ...(input.isAdmin ? { isAdmin: true } : {}),
+        ...(effectiveName ? { name: effectiveName } : {}),
+        ...(effectiveIsAdmin ? { isAdmin: true } : {}),
         firstSeenAt: timestamp,
         lastSeenAt: timestamp,
         visitCount: 1,

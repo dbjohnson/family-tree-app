@@ -202,6 +202,7 @@ function applyRemapToTree(tree: FamilyTreeData, maps: IdMaps): FamilyTreeData {
       ...(f.wifeId ? { wifeId: mapId(maps.people, f.wifeId) } : {}),
       childIds: f.childIds.map((cid) => maps.people.get(cid) ?? cid),
       marriage: remapEvent(f.marriage, maps),
+      ...(f.divorce ? { divorce: remapEvent(f.divorce, maps) } : {}),
     };
   }
 

@@ -793,13 +793,14 @@ export const NoteContent: React.FC<NoteContentProps> = ({
         }
         if (eligible.length === 0) return;
 
-        // Place right after the last non-hr block of this heading's section
+        // Place right after the last content block of this heading's section (stopping before hr dividers)
         let endIdx = idx;
         for (let j = idx + 1; j < blocks.length; j++) {
           const next = blocks[j];
+          if (next.kind === 'hr') break;
           if (next.kind === 'heading' && next.level <= targetLevel) break;
           if (next.kind === 'heading' && targetLevel === 2) break;
-          if (next.kind !== 'hr') endIdx = j;
+          endIdx = j;
         }
         const existing = platesMap.get(endIdx) || [];
         platesMap.set(endIdx, [...existing, ...eligible]);

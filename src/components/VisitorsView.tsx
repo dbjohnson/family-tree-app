@@ -17,7 +17,7 @@ import {
   User,
   Users,
 } from 'lucide-react';
-import type { VisitorAdminResponse } from '../types/visitors.ts';
+import type { VisitorAdminResponse, VisitorProfileSummary } from '../types/visitors.ts';
 
 interface VisitorsViewProps {
   isAdmin: boolean;
@@ -141,16 +141,19 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({
     }
   };
 
-  const visitorCountsById = useMemo(() => {
-    const map = new Map<string, number>();
+  const visitorById = useMemo(() => {
+    const map = new Map<string, VisitorProfileSummary>();
     for (const v of report?.visitors || []) {
-      map.set(v.visitorId, v.visitCount);
+      map.set(v.visitorId, v);
     }
     return map;
   }, [report]);
 
   const stats = useMemo(() => {
-    const visits = (report?.visits || []).filter((v) => (!hideAdmin || !v.isAdmin));
+    const visits = (report?.visits || []).filter((v) => {
+      const isAdminVisit = Boolean(v.isAdmin || visitorById.get(v.visitorId)?.isAdmin);
+      return !hideAdmin || !isAdminVisit;
+    });
     const visitors = (report?.visitors || []).filter((v) => (!hideAdmin || !v.isAdmin));
     const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
     const recent7d = visits.filter((v) => new Date(v.lastSeenAt).getTime() >= sevenDaysAgo).length;
@@ -161,16 +164,19 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({
       recent7d,
       namedCount,
     };
-  }, [report, hideAdmin]);
+  }, [report, hideAdmin, visitorById]);
 
   const filteredVisits = useMemo(() => {
     const q = query.trim().toLowerCase();
     return (report?.visits || []).filter((v) => {
-      if (hideAdmin && v.isAdmin) return false;
-      if (namedOnly && !v.name) return false;
+      const profile = visitorById.get(v.visitorId);
+      const effectiveName = v.name || profile?.name;
+      const effectiveIsAdmin = Boolean(v.isAdmin || profile?.isAdmin);
+      if (hideAdmin && effectiveIsAdmin) return false;
+      if (namedOnly && !effectiveName) return false;
       if (!q) return true;
       const hay = [
-        v.name,
+        effectiveName,
         v.visitorId,
         v.ip,
         v.city,
@@ -187,7 +193,7 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({
         .toLowerCase();
       return hay.includes(q);
     });
-  }, [report, hideAdmin, namedOnly, query]);
+  }, [report, hideAdmin, namedOnly, query, visitorById]);
 
   const filteredVisitors = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -443,9 +449,12 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({
             ) : (
               <div className="mt-4 space-y-2">
                 {filteredVisits.map((visit) => {
+                  const profile = visitorById.get(visit.visitorId);
+                  const visitName = visit.name || profile?.name;
+                  const visitIsAdmin = Boolean(visit.isAdmin || profile?.isAdmin);
                   const location = [visit.city, visit.region, visit.country].filter(Boolean).join(', ');
                   const duration = formatDuration(visit.startedAt, visit.lastSeenAt);
-                  const totalForVisitor = visitorCountsById.get(visit.visitorId) || 1;
+                  const totalForVisitor = profile?.visitCount || 1;
                   const deviceSummary = [visit.device, visit.os, visit.browser]
                     .filter((s) => s && s !== 'Unknown')
                     .join(' · ');
@@ -456,10 +465,10 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
-                          {visit.name ? (
+                          {visitName ? (
                             <span className="inline-flex items-center gap-1 rounded-full bg-[#2C5B46] px-2.5 py-0.5 text-[11px] font-semibold text-white">
                               <User className="h-3 w-3 shrink-0" />
-                              {visit.name}
+                              {visitName}
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-1 rounded-full bg-[#EFE9DC] px-2.5 py-0.5 text-[11px] font-medium text-[#4A534D]">
@@ -467,7 +476,7 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({
                               Visitor #{shortVisitorId(visit.visitorId)}
                             </span>
                           )}
-                          {visit.isAdmin && (
+                          {visitIsAdmin && (
                             <span className="rounded bg-[#2C5B46]/12 px-1.5 py-0.5 text-[10px] font-semibold text-[#2C5B46] uppercase">
                               Admin
                             </span>

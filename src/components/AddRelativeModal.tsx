@@ -17,6 +17,9 @@ export interface StandaloneLinkSelection {
 export interface AddRelativeExtra {
   marriageDate?: string;
   marriagePlace?: string;
+  divorced?: boolean;
+  divorceDate?: string;
+  divorcePlace?: string;
   familyId?: string;
   standaloneLink?: StandaloneLinkSelection;
 }
@@ -86,6 +89,9 @@ export const AddRelativeModal: React.FC<AddRelativeModalProps> = ({
   const [deathPlace, setDeathPlace] = useState('');
   const [marriageDate, setMarriageDate] = useState('');
   const [marriagePlace, setMarriagePlace] = useState('');
+  const [divorced, setDivorced] = useState(false);
+  const [divorceDate, setDivorceDate] = useState('');
+  const [divorcePlace, setDivorcePlace] = useState('');
   const [familyId, setFamilyId] = useState(preferredFamilyId || anchor?.familyAsSpouseIds[0] || '');
 
   // Optional parent/family linking when using the top-bar "Add New Person"
@@ -167,7 +173,8 @@ export const AddRelativeModal: React.FC<AddRelativeModalProps> = ({
   const newFormDatesValid =
     isDateFieldValid(birthDate) &&
     (!deceased || isDateFieldValid(deathDate)) &&
-    isDateFieldValid(marriageDate);
+    isDateFieldValid(marriageDate) &&
+    (!divorced || isDateFieldValid(divorceDate));
 
   const handleSubmitNew = (e: React.FormEvent) => {
     e.preventDefault();
@@ -194,7 +201,15 @@ export const AddRelativeModal: React.FC<AddRelativeModalProps> = ({
         deathDate,
         deathPlace,
       },
-      { marriageDate, marriagePlace, familyId: familyId || undefined, standaloneLink },
+      {
+        marriageDate,
+        marriagePlace,
+        divorced: divorced || undefined,
+        divorceDate: divorced ? divorceDate : undefined,
+        divorcePlace: divorced ? divorcePlace : undefined,
+        familyId: familyId || undefined,
+        standaloneLink,
+      },
     );
     onClose();
   };
@@ -493,25 +508,60 @@ export const AddRelativeModal: React.FC<AddRelativeModalProps> = ({
               )}
 
               {(kind === 'spouse' || (kind === 'standalone' && linkMode === 'spouse_of')) && (
-                <div className="grid grid-cols-2 gap-3 border-t border-[#EFE8DC] pt-3">
-                  <div>
-                    <label className="block text-xs font-medium text-[#4E5751]">Marriage date</label>
-                    <DateInput
-                      value={marriageDate}
-                      onChange={setMarriageDate}
-                      placeholder="Optional"
-                      className="mt-1"
-                    />
+                <div className="space-y-3 border-t border-[#EFE8DC] pt-3">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-[#4E5751]">Marriage date</label>
+                      <DateInput
+                        value={marriageDate}
+                        onChange={setMarriageDate}
+                        placeholder="Optional"
+                        className="mt-1"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-[#4E5751]">Marriage place</label>
+                      <input
+                        value={marriagePlace}
+                        onChange={(e) => setMarriagePlace(e.target.value)}
+                        placeholder="Optional"
+                        className="mt-1 w-full rounded-lg border border-[#D8D0C2] bg-white px-3 py-1.5 text-xs outline-none focus:border-[#2C5B46]"
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-xs font-medium text-[#4E5751]">Marriage place</label>
+
+                  <label className="flex items-center gap-2 text-xs font-medium text-[#4E5751]">
                     <input
-                      value={marriagePlace}
-                      onChange={(e) => setMarriagePlace(e.target.value)}
-                      placeholder="Optional"
-                      className="mt-1 w-full rounded-lg border border-[#D8D0C2] bg-white px-3 py-1.5 text-xs outline-none focus:border-[#2C5B46]"
+                      type="checkbox"
+                      checked={divorced}
+                      onChange={(e) => setDivorced(e.target.checked)}
+                      className="rounded border-[#D8D0C2] accent-[#2C5B46]"
                     />
-                  </div>
+                    Divorced
+                  </label>
+
+                  {divorced && (
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-[#4E5751]">Divorce date</label>
+                        <DateInput
+                          value={divorceDate}
+                          onChange={setDivorceDate}
+                          placeholder="Optional"
+                          className="mt-1"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-[#4E5751]">Divorce place</label>
+                        <input
+                          value={divorcePlace}
+                          onChange={(e) => setDivorcePlace(e.target.value)}
+                          placeholder="Optional"
+                          className="mt-1 w-full rounded-lg border border-[#D8D0C2] bg-white px-3 py-1.5 text-xs outline-none focus:border-[#2C5B46]"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -535,18 +585,44 @@ export const AddRelativeModal: React.FC<AddRelativeModalProps> = ({
           ) : (
             <div className="p-5">
               {kind === 'spouse' && (
-                <div className="mb-3 grid grid-cols-2 gap-2.5">
-                  <DateInput
-                    value={marriageDate}
-                    onChange={setMarriageDate}
-                    placeholder="Marriage date (optional)"
-                  />
-                  <input
-                    value={marriagePlace}
-                    onChange={(e) => setMarriagePlace(e.target.value)}
-                    placeholder="Marriage place (optional)"
-                    className="h-fit rounded-lg border border-[#D8D0C2] bg-white px-2.5 py-1.5 text-xs outline-none focus:border-[#2C5B46]"
-                  />
+                <div className="mb-3 space-y-2.5">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <DateInput
+                      value={marriageDate}
+                      onChange={setMarriageDate}
+                      placeholder="Marriage date (optional)"
+                    />
+                    <input
+                      value={marriagePlace}
+                      onChange={(e) => setMarriagePlace(e.target.value)}
+                      placeholder="Marriage place (optional)"
+                      className="h-fit rounded-lg border border-[#D8D0C2] bg-white px-2.5 py-1.5 text-xs outline-none focus:border-[#2C5B46]"
+                    />
+                  </div>
+                  <label className="flex items-center gap-2 text-xs font-medium text-[#4E5751]">
+                    <input
+                      type="checkbox"
+                      checked={divorced}
+                      onChange={(e) => setDivorced(e.target.checked)}
+                      className="rounded border-[#D8D0C2] accent-[#2C5B46]"
+                    />
+                    Divorced
+                  </label>
+                  {divorced && (
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <DateInput
+                        value={divorceDate}
+                        onChange={setDivorceDate}
+                        placeholder="Divorce date (optional)"
+                      />
+                      <input
+                        value={divorcePlace}
+                        onChange={(e) => setDivorcePlace(e.target.value)}
+                        placeholder="Divorce place (optional)"
+                        className="h-fit rounded-lg border border-[#D8D0C2] bg-white px-2.5 py-1.5 text-xs outline-none focus:border-[#2C5B46]"
+                      />
+                    </div>
+                  )}
                 </div>
               )}
               <div className="flex items-center gap-2 rounded-lg border border-[#D8D0C2] bg-white px-3 py-1.5">
@@ -569,12 +645,25 @@ export const AddRelativeModal: React.FC<AddRelativeModalProps> = ({
                     <button
                       key={p.id}
                       type="button"
-                      disabled={kind === 'spouse' && !isDateFieldValid(marriageDate)}
+                      disabled={
+                        kind === 'spouse' &&
+                        (!isDateFieldValid(marriageDate) ||
+                          (divorced && !isDateFieldValid(divorceDate)))
+                      }
                       onClick={() => {
-                        if (kind === 'spouse' && !isDateFieldValid(marriageDate)) return;
+                        if (
+                          kind === 'spouse' &&
+                          (!isDateFieldValid(marriageDate) ||
+                            (divorced && !isDateFieldValid(divorceDate)))
+                        ) {
+                          return;
+                        }
                         onLinkExisting(p.id, {
                           marriageDate,
                           marriagePlace,
+                          divorced: divorced || undefined,
+                          divorceDate: divorced ? divorceDate : undefined,
+                          divorcePlace: divorced ? divorcePlace : undefined,
                           familyId: familyId || undefined,
                         });
                         onClose();

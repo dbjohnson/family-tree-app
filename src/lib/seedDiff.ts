@@ -49,6 +49,7 @@ export interface SeedFamilySnapshot {
   wifeId?: string;
   childIds: string[];
   marriage?: SeedFactEvent;
+  divorce?: SeedFactEvent;
 }
 
 export interface SeedBaseline {
@@ -187,12 +188,14 @@ export function buildSeedBaseline(seedData: FamilyTreeData): SeedBaseline {
   const families: Record<string, SeedFamilySnapshot> = {};
   for (const [id, f] of Object.entries(cleaned.families)) {
     const marriage = stripFactEvent(f.marriage);
+    const divorce = f.divorce ? stripFactEvent(f.divorce) || {} : undefined;
     families[id] = {
       id,
       ...(f.husbandId ? { husbandId: f.husbandId } : {}),
       ...(f.wifeId ? { wifeId: f.wifeId } : {}),
       childIds: [...f.childIds],
       ...(marriage ? { marriage } : {}),
+      ...(divorce ? { divorce } : {}),
     };
   }
 
@@ -779,6 +782,36 @@ export function computeSeedEdits(
         kind: !sMarPlace ? 'added' : !cMarPlace ? 'removed' : 'changed',
         before: sMarPlace,
         after: cMarPlace,
+      });
+    }
+
+    // Divorce status, date & place
+    if (Boolean(seedFam.divorce) !== Boolean(curFam.divorce)) {
+      changes.push({
+        field: 'Divorce status',
+        kind: curFam.divorce ? 'added' : 'removed',
+        before: seedFam.divorce ? 'Divorced' : undefined,
+        after: curFam.divorce ? 'Divorced' : undefined,
+      });
+    }
+    const sDivDate = trimOrUndef(seedFam.divorce?.date);
+    const cDivDate = trimOrUndef(curFam.divorce?.date);
+    if (canonicalDateKey(sDivDate) !== canonicalDateKey(cDivDate)) {
+      changes.push({
+        field: 'Divorce date',
+        kind: !sDivDate ? 'added' : !cDivDate ? 'removed' : 'changed',
+        before: sDivDate,
+        after: cDivDate,
+      });
+    }
+    const sDivPlace = trimOrUndef(seedFam.divorce?.place);
+    const cDivPlace = trimOrUndef(curFam.divorce?.place);
+    if (canonicalPlaceKey(sDivPlace) !== canonicalPlaceKey(cDivPlace)) {
+      changes.push({
+        field: 'Divorce place',
+        kind: !sDivPlace ? 'added' : !cDivPlace ? 'removed' : 'changed',
+        before: sDivPlace,
+        after: cDivPlace,
       });
     }
 

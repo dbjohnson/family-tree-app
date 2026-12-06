@@ -3,7 +3,16 @@ import { extractYear } from './dates.ts';
 
 export interface RelativeSummary {
   parents: { father?: Person; mother?: Person; familyId?: string };
-  spouses: { person?: Person; familyId: string; marriageDate?: string; marriagePlace?: string; children: Person[] }[];
+  spouses: {
+    person?: Person;
+    familyId: string;
+    marriageDate?: string;
+    marriagePlace?: string;
+    divorced: boolean;
+    divorceDate?: string;
+    divorcePlace?: string;
+    children: Person[];
+  }[];
   siblings: Person[];
   halfSiblings: Person[];
 }
@@ -65,6 +74,9 @@ export function getImmediateRelatives(data: FamilyTreeData, personId: string): R
         familyId: famId,
         marriageDate: fam.marriage?.date,
         marriagePlace: fam.marriage?.place,
+        divorced: Boolean(fam.divorce),
+        divorceDate: fam.divorce?.date,
+        divorcePlace: fam.divorce?.place,
         children,
       };
     })

@@ -235,6 +235,16 @@ function diffFamilyFields(
   const changes: ChangeLogDetail[] = [];
   diffScalar(changes, 'Marriage date', prev.marriage?.date, next.marriage?.date);
   diffScalar(changes, 'Marriage place', prev.marriage?.place, next.marriage?.place);
+  if (Boolean(prev.divorce) !== Boolean(next.divorce)) {
+    changes.push({
+      field: 'Divorce status',
+      kind: next.divorce ? 'added' : 'removed',
+      before: prev.divorce ? 'Divorced' : undefined,
+      after: next.divorce ? 'Divorced' : undefined,
+    });
+  }
+  diffScalar(changes, 'Divorce date', prev.divorce?.date, next.divorce?.date);
+  diffScalar(changes, 'Divorce place', prev.divorce?.place, next.divorce?.place);
 
   if ((prev.husbandId || '') !== (next.husbandId || '')) {
     changes.push({

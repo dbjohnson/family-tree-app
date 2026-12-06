@@ -18,18 +18,26 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
-function renderFamilyFavicon(familyDir: string): { svg: string; letter: string; palette: string; title: string } {
+function renderFamilyFavicon(familyDir: string): {
+  svg: string;
+  letter: string;
+  icon?: string;
+  palette: string;
+  title: string;
+} {
   const bundle = loadFamilyContentFromDisk(familyDir);
   const title = bundle.config.title || 'Family Tree';
   const palette = bundle.config.theme || 'forest';
-  const { svg, letter } = buildFaviconSvg({
+  const { svg, letter, icon } = buildFaviconSvg({
     title,
     slug: bundle.config.slug,
     faviconLetter: bundle.config.faviconLetter,
     envLetter: process.env.FAVICON_LETTER || process.env.VITE_FAVICON_LETTER,
+    faviconIcon: bundle.config.faviconIcon,
+    envIcon: process.env.FAVICON_ICON || process.env.VITE_FAVICON_ICON,
     palette,
   });
-  return { svg, letter, palette, title };
+  return { svg, letter, icon, palette, title };
 }
 
 function familyContentPlugin(familyDir: string): Plugin {
@@ -47,11 +55,12 @@ function familyContentPlugin(familyDir: string): Plugin {
       return null;
     },
     transformIndexHtml(html) {
-      const { letter, palette, title } = renderFamilyFavicon(familyDir);
+      const { letter, icon, palette, title } = renderFamilyFavicon(familyDir);
+      const token = icon ? icon : `${palette}-${letter}`;
       const faviconHref =
         process.env.VITE_STATIC_EXPORT === '1'
-          ? `./favicon.svg?p=${encodeURIComponent(`${palette}-${letter}`)}`
-          : `/favicon.svg?p=${encodeURIComponent(`${palette}-${letter}`)}`;
+          ? `./favicon.svg?p=${encodeURIComponent(token)}`
+          : `/favicon.svg?p=${encodeURIComponent(token)}`;
       return html
         .replace(/<html\b([^>]*)>/i, `<html$1 data-palette="${escapeHtml(palette)}">`)
         .replace(/href="\/favicon\.svg"/i, `href="${faviconHref}"`)

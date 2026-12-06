@@ -249,6 +249,7 @@ export function mergeDuplicateFamilies(data: FamilyTreeData): FamilyTreeData {
         ...keepFam,
         childIds: mergedChildren,
         marriage: keepFam.marriage || dupFam.marriage,
+        ...(keepFam.divorce || dupFam.divorce ? { divorce: keepFam.divorce || dupFam.divorce } : {}),
       };
       delete families[dupId];
 
@@ -351,12 +352,19 @@ export function addChildToFamily(
   return { ...data, people, families };
 }
 
+export interface DivorceUpdate {
+  divorced: boolean;
+  date?: string;
+  place?: string;
+}
+
 export function addSpouseToPerson(
   data: FamilyTreeData,
   personId: string,
   spouseId: string,
   marriageDate?: string,
   marriagePlace?: string,
+  divorce?: DivorceUpdate,
 ): { data: FamilyTreeData; familyId: string } {
   const person = data.people[personId];
   const spouse = data.people[spouseId];
@@ -372,12 +380,13 @@ export function addSpouseToPerson(
   );
   if (existingFam) {
     const next =
-      marriageDate?.trim() || marriagePlace?.trim()
+      marriageDate?.trim() || marriagePlace?.trim() || divorce !== undefined
         ? updateFamilyMarriage(
             data,
             existingFam.id,
             marriageDate?.trim() || existingFam.marriage?.date,
             marriagePlace?.trim() || existingFam.marriage?.place,
+            divorce,
           )
         : data;
     return { data: next, familyId: existingFam.id };
@@ -393,6 +402,8 @@ export function addSpouseToPerson(
 
   const normMarrDate = normalizeDate(marriageDate).value;
   const normMarrPlace = normalizePlace(marriagePlace);
+  const normDivDate = divorce?.divorced ? normalizeDate(divorce.date).value : '';
+  const normDivPlace = divorce?.divorced ? normalizePlace(divorce.place) : '';
 
   families[famId] = {
     id: famId,
@@ -404,6 +415,14 @@ export function addSpouseToPerson(
           marriage: {
             ...(normMarrDate ? { date: normMarrDate } : {}),
             ...(normMarrPlace ? { place: normMarrPlace } : {}),
+          },
+        }
+      : {}),
+    ...(divorce?.divorced
+      ? {
+          divorce: {
+            ...(normDivDate ? { date: normDivDate } : {}),
+            ...(normDivPlace ? { place: normDivPlace } : {}),
           },
         }
       : {}),
@@ -497,13 +516,33 @@ export function updateFamilyMarriage(
   familyId: string,
   date?: string,
   place?: string,
+  divorce?: DivorceUpdate,
 ): FamilyTreeData {
   const fam = data.families[familyId];
   if (!fam) return data;
   const cleanDate = normalizeDate(date).value || undefined;
   const cleanPlace = normalizePlace(place) || undefined;
   const existingCitations = fam.marriage?.citations;
-  const hasAny = Boolean(cleanDate || cleanPlace || existingCitations?.length);
+  const existingMediaRefs = fam.marriage?.mediaRefs;
+  const hasAny = Boolean(cleanDate || cleanPlace || existingCitations?.length || existingMediaRefs?.length);
+
+  let nextDivorce = fam.divorce;
+  if (divorce !== undefined) {
+    if (divorce.divorced) {
+      const cleanDivDate = normalizeDate(divorce.date).value || undefined;
+      const cleanDivPlace = normalizePlace(divorce.place) || undefined;
+      const existingDivCitations = fam.divorce?.citations;
+      const existingDivMediaRefs = fam.divorce?.mediaRefs;
+      nextDivorce = {
+        ...(cleanDivDate ? { date: cleanDivDate } : {}),
+        ...(cleanDivPlace ? { place: cleanDivPlace } : {}),
+        ...(existingDivCitations?.length ? { citations: existingDivCitations } : {}),
+        ...(existingDivMediaRefs?.length ? { mediaRefs: existingDivMediaRefs } : {}),
+      };
+    } else {
+      nextDivorce = undefined;
+    }
+  }
 
   return {
     ...data,
@@ -516,8 +555,10 @@ export function updateFamilyMarriage(
               ...(cleanDate ? { date: cleanDate } : {}),
               ...(cleanPlace ? { place: cleanPlace } : {}),
               ...(existingCitations ? { citations: existingCitations } : {}),
+              ...(existingMediaRefs ? { mediaRefs: existingMediaRefs } : {}),
             }
           : undefined,
+        divorce: nextDivorce,
       },
     },
   };
@@ -627,6 +668,9 @@ export function getAllMediaForPerson(data: FamilyTreeData, personId: string): Pe
     const fam = data.families[famId];
     if (fam?.marriage) {
       scanCitations(fam.marriage.citations, 'Marriage');
+    }
+    if (fam?.divorce) {
+      scanCitations(fam.divorce.citations, 'Divorce');
     }
   }
 
@@ -999,6 +1043,9 @@ export function getPersonResearchLinks(
     const fam = data.families[fid];
     if (fam?.marriage?.citations) {
       addFromCitations(fam.marriage.citations, 'Marriage');
+    }
+    if (fam?.divorce?.citations) {
+      addFromCitations(fam.divorce.citations, 'Divorce');
     }
   }
   for (const entry of getAllMediaForPerson(data, personId)) {

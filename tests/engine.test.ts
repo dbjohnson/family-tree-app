@@ -27,7 +27,7 @@ import {
   setActiveFamilyContent,
 } from '../src/lib/familyContent.ts';
 import { buildFaviconSvg, resolveFaviconLetter } from '../src/lib/favicon.ts';
-import { packGedcom, unpackGedcom } from '../src/lib/gedcom.ts';
+import { formatDisplayName, packGedcom, unpackGedcom } from '../src/lib/gedcom.ts';
 import {
   getHistoryDocumentPlates,
   matchHistoryDocumentPlateIds,
@@ -68,7 +68,7 @@ import {
   sanitizeBlocksForPrint,
   type InlineToken,
 } from '../src/lib/noteFormat.ts';
-import { resolvePersonFromParam } from '../src/lib/personLinks.ts';
+import { buildRootPersonUrl, resolvePersonFromParam } from '../src/lib/personLinks.ts';
 import {
   getLetterSheetMetrics,
   paginateFlowItems,
@@ -713,11 +713,26 @@ test('dynamic favicon resolves family initial, strips leading "The ", and honors
     assert.equal(oxbloodFav.letter, 'J');
     assert.match(oxbloodFav.svg, /fill="#842534"/);
 
+    const shamrockFav = buildFaviconSvg({
+      title: "O'Farrell Family Tree",
+      palette: 'forest',
+      faviconIcon: 'clover',
+    });
+    assert.equal(shamrockFav.icon, 'shamrock');
+    assert.match(shamrockFav.svg, /#1F9D52/);
+    assert.doesNotMatch(shamrockFav.svg, /<text/);
+
     fs.writeFileSync(
       path.join(tmpDir, 'family.config.json'),
-      JSON.stringify({ slug: 'orlandi-family-tree', title: 'Orlandi Family Tree', faviconLetter: 'r' }),
+      JSON.stringify({
+        slug: 'orlandi-family-tree',
+        title: 'Orlandi Family Tree',
+        faviconLetter: 'r',
+        faviconIcon: 'irish-clover',
+      }),
     );
     assert.equal(loadFamilyContentFromDisk(tmpDir).config.faviconLetter, 'R');
+    assert.equal(loadFamilyContentFromDisk(tmpDir).config.faviconIcon, 'shamrock');
 
     process.env.FAVICON_LETTER = 'd';
     assert.equal(loadFamilyContentFromDisk(tmpDir).config.faviconLetter, 'D');
@@ -2432,7 +2447,7 @@ test('visitor tracking parses user agents, deduplicates sessions, tracks returni
   assert.equal(store.visitors.v_alice.visitCount, 1);
   assert.equal(store.visitors.v_alice.totalPageViews, 2);
 
-  // Returning visit on a new session increments visitCount
+  // Returning visit on a new session increments visitCount and inherits known visitor identity
   store = recordVisitInStore(store, {
     visitorId: 'v_alice',
     sessionId: 's_2',
@@ -2443,6 +2458,26 @@ test('visitor tracking parses user agents, deduplicates sessions, tracks returni
   assert.equal(store.visits.length, 2);
   assert.equal(store.visitors.v_alice.visitCount, 2);
   assert.equal(store.visitors.v_alice.name, 'Alice Johnson');
+  assert.equal(store.visits[0].name, 'Alice Johnson');
+
+  // Later admin flag and name backfill earlier visits from the same visitorId
+  store = recordVisitInStore(store, {
+    visitorId: 'v_mobile',
+    sessionId: 's_m1',
+    page: 'Tree',
+    timestamp: '2026-12-05T22:00:00.000Z',
+  });
+  store = recordVisitInStore(store, {
+    visitorId: 'v_mobile',
+    sessionId: 's_m2',
+    name: 'Bryan Johnson',
+    isAdmin: true,
+    page: 'Tree',
+    timestamp: '2026-12-06T06:00:00.000Z',
+  });
+  const mobileVisits = store.visits.filter((v) => v.visitorId === 'v_mobile');
+  assert.equal(mobileVisits.length, 2);
+  assert.ok(mobileVisits.every((v) => v.name === 'Bryan Johnson' && v.isAdmin === true));
 
   // HTTP API test with adminPassword configured
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-visitors-'));
@@ -2673,4 +2708,141 @@ test('classifySpouses separates current spouse from previous spouses and round-t
   const earlyWife = classifySpouses(unpacked, 'I7');
   assert.equal(earlyWife.currentSpouse?.person.id, 'I6');
   assert.deepEqual(earlyWife.previousSpouses, []);
+
+  // Setting divorce without date/place marks the marriage divorced and exports 1 DIV Y
+  const markedDivorced = updateFamilyMarriage(unpacked, 'F2', '1995', undefined, {
+    divorced: true,
+  });
+  assert.ok(markedDivorced.families.F2?.divorce);
+  assert.equal(classifySpouses(markedDivorced, 'I1').currentSpouse, null);
+  assert.match(packGedcom(markedDivorced), /1 DIV Y/);
+
+  const diffAdded = recordTreeChanges(unpacked, markedDivorced, 'Editor');
+  assert.ok(
+    diffAdded.changeLog?.some((e) =>
+      e.changes?.some((c) => c.field === 'Divorce status' && c.after === 'Divorced'),
+    ),
+  );
+
+  // Clearing divorce restores current spouse status
+  const clearedDivorce = updateFamilyMarriage(markedDivorced, 'F2', '1995', undefined, {
+    divorced: false,
+  });
+  assert.equal(clearedDivorce.families.F2?.divorce, undefined);
+  assert.equal(classifySpouses(clearedDivorce, 'I1').currentSpouse?.person.id, 'I3');
+});
+
+test('formatDisplayName quotes matching middle/given names and inserts separate nicknames inline', () => {
+  assert.equal(
+    formatDisplayName({
+      givenName: 'David Bryan',
+      surname: 'Johnson',
+      fullName: 'David Bryan Johnson',
+      nickname: 'Bryan',
+    }),
+    'David "Bryan" Johnson',
+  );
+
+  // Separate nickname inserts between given name and surname
+  assert.equal(
+    formatDisplayName({
+      givenName: 'Floyd',
+      surname: 'Johnson',
+      fullName: 'Floyd Johnson',
+      nickname: 'Pap',
+    }),
+    'Floyd "Pap" Johnson',
+  );
+
+  // Substring inside another word must NOT quote inside the word
+  assert.equal(
+    formatDisplayName({
+      givenName: 'Rebecca Melinda',
+      surname: 'Hays',
+      fullName: 'Rebecca Melinda Hays',
+      nickname: 'Linda',
+    }),
+    'Rebecca Melinda "Linda" Hays',
+  );
+
+  assert.equal(
+    formatDisplayName({
+      givenName: 'Madison Franklin',
+      surname: 'Evans',
+      fullName: 'Madison Franklin Evans',
+      nickname: 'Frank',
+    }),
+    'Madison Franklin "Frank" Evans',
+  );
+
+  // First-name call name matches in place without duplicating
+  assert.equal(
+    formatDisplayName({
+      givenName: 'Wilbur Lyman',
+      surname: 'Goodwin',
+      fullName: 'Wilbur Lyman Goodwin',
+      nickname: 'Wilbur',
+    }),
+    '"Wilbur" Lyman Goodwin',
+  );
+
+  // Multi-word nicknames and missing surname
+  assert.equal(
+    formatDisplayName({
+      givenName: 'Samuel',
+      surname: 'Harwell',
+      fullName: 'Samuel Harwell',
+      nickname: 'Little Sam',
+    }),
+    'Samuel "Little Sam" Harwell',
+  );
+  assert.equal(
+    formatDisplayName({
+      givenName: 'Matilda',
+      surname: '',
+      fullName: 'Matilda',
+      nickname: 'Tilly',
+    }),
+    'Matilda "Tilly"',
+  );
+
+  // Already-quoted nickname or givenName does not double-quote
+  assert.equal(
+    formatDisplayName({
+      givenName: 'David "Bryan"',
+      surname: 'Johnson',
+      fullName: 'David "Bryan" Johnson',
+      nickname: '"Bryan"',
+    }),
+    'David "Bryan" Johnson',
+  );
+
+  // No nickname returns fullName unchanged
+  assert.equal(
+    formatDisplayName({
+      givenName: 'Jane',
+      surname: 'Doe',
+      fullName: 'Jane Doe',
+    }),
+    'Jane Doe',
+  );
+});
+
+test('person modal tab state does not leak through URL params without a selected person or root links', () => {
+  const tree = makeSyntheticTree();
+
+  // Stray ?tab= without ?selected= falls back to overview
+  assert.equal(parseUiStateFromSearch(tree, '?tab=media').drawerTab, 'overview');
+  assert.equal(parseUiStateFromSearch(tree, '?selected=none&tab=timeline').drawerTab, 'overview');
+
+  // Explicit ?selected=<person>&tab=<tab> still parses the requested tab
+  const deepLink = parseUiStateFromSearch(tree, '?selected=I1&tab=media');
+  assert.equal(deepLink.selectedPersonId, 'I1');
+  assert.equal(deepLink.drawerTab, 'media');
+
+  // buildRootPersonUrl strips selected and tab so copied links do not carry modal tab state
+  const rootUrl = buildRootPersonUrl(tree, 'I2', 'https://example.org/?selected=I1&tab=media');
+  const parsedRootUrl = new URL(rootUrl);
+  assert.equal(parsedRootUrl.searchParams.get('selected'), null);
+  assert.equal(parsedRootUrl.searchParams.get('tab'), null);
 });

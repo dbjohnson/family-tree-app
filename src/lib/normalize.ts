@@ -642,6 +642,7 @@ export function validateTreeDates(data: FamilyTreeData): ValidationIssue[] {
     const w = f.wifeId ? data.people[f.wifeId] : undefined;
     const label = [h?.fullName, w?.fullName].filter(Boolean).join(' & ') || f.id;
     checkDateField(f.marriage?.date, label, 'Marriage', h?.id || w?.id, f.id);
+    checkDateField(f.divorce?.date, label, 'Divorce', h?.id || w?.id, f.id);
 
     const my = yearOf(f.marriage?.date);
     if (my && h && yearOf(h.birth?.date) && my < yearOf(h.birth?.date)! + 12) {
@@ -762,6 +763,7 @@ export function cleanupTreeData(data: FamilyTreeData): {
     families[id] = {
       ...f,
       ...(f.marriage ? { marriage: cleanEvent(f.marriage) } : {}),
+      ...(f.divorce ? { divorce: cleanEvent(f.divorce) } : {}),
     };
   }
 

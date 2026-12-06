@@ -11,6 +11,7 @@ export interface FamilyConfig {
   title: string;
   theme?: string;
   faviconLetter?: string;
+  faviconIcon?: string;
   r2Bucket?: string;
   r2Worker?: string;
   defaultSeedFile?: string;

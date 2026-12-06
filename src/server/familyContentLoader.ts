@@ -5,6 +5,7 @@ import {
   buildDefaultMigrationConfig,
   normalizeThemePalette,
 } from '../lib/familyContent.ts';
+import { normalizeFaviconIcon } from '../lib/favicon.ts';
 import type {
   FamilyConfig,
   FamilyContentBundle,
@@ -71,6 +72,11 @@ export function loadFamilyConfigFromDisk(familyDir: string): FamilyConfig {
   const rawFavicon = rawEnvFavicon || fromConfig?.faviconLetter;
   const faviconMatch = rawFavicon?.match(/[A-Za-z0-9]/);
   const faviconLetter = faviconMatch ? faviconMatch[0].toUpperCase() : undefined;
+  const rawEnvFaviconIcon =
+    process.env.FAVICON_ICON ||
+    process.env.VITE_FAVICON_ICON ||
+    readDotEnvKey(familyDir, ['FAVICON_ICON', 'VITE_FAVICON_ICON']);
+  const faviconIcon = normalizeFaviconIcon(rawEnvFaviconIcon || fromConfig?.faviconIcon);
 
   const defaultRootPersonId = fromConfig?.defaultRootPersonId?.trim() || undefined;
   const rawDefaultDesc = fromConfig?.defaultDescendantDepth;
@@ -84,6 +90,7 @@ export function loadFamilyConfigFromDisk(familyDir: string): FamilyConfig {
     title,
     theme,
     ...(faviconLetter ? { faviconLetter } : {}),
+    ...(faviconIcon ? { faviconIcon } : {}),
     r2Bucket: fromConfig?.r2Bucket || slug,
     r2Worker: fromConfig?.r2Worker || fromConfig?.r2Bucket || slug,
     ...(fromConfig?.defaultSeedFile ? { defaultSeedFile: fromConfig.defaultSeedFile } : {}),

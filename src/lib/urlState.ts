@@ -178,8 +178,10 @@ export function parseUiStateFromSearch(data: FamilyTreeData, search: string): Pa
   const descendantDepth = parseClampedInt(params.get('desc'), 0, 7, getDefaultDescendantDepth());
   const showSiblings = parseBoolParam(params.get('sib') ?? params.get('siblings'), DEFAULT_SHOW_SIBLINGS);
 
+  const resolvedSelectedPersonId = hasExplicitSelected ? (selectedPersonId ?? null) : null;
   const rawTab = (params.get('tab') || '').trim().toLowerCase() as DrawerTab;
-  const drawerTab: DrawerTab = VALID_DRAWER_TABS.has(rawTab) ? rawTab : 'overview';
+  const drawerTab: DrawerTab =
+    resolvedSelectedPersonId !== null && VALID_DRAWER_TABS.has(rawTab) ? rawTab : 'overview';
 
   const zoom = parseZoom(params.get('zoom')) ?? DEFAULT_ZOOM;
   const center = zoom === 'fit' ? undefined : parseCenter(params.get('center'));
@@ -187,7 +189,7 @@ export function parseUiStateFromSearch(data: FamilyTreeData, search: string): Pa
   return {
     rootPersonId,
     focusPersonId,
-    selectedPersonId: hasExplicitSelected ? selectedPersonId : null,
+    selectedPersonId: resolvedSelectedPersonId,
     hasExplicitSelected,
     drawerTab,
     section,

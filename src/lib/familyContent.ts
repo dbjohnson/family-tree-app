@@ -7,6 +7,7 @@ import type {
   MigrationRegionSpec,
   WikiTopicFallback,
 } from '../types/familyContent.ts';
+import { normalizeFaviconIcon } from './favicon.ts';
 import { US_STATES_GEO } from './usStatesGeo.ts';
 
 export const DEFAULT_ERA_BUCKETS: MigrationEraBucket[] = [
@@ -251,6 +252,7 @@ export function setActiveFamilyContent(bundle: FamilyContentBundle): void {
 
   const faviconMatch = bundle.config?.faviconLetter?.match(/[A-Za-z0-9]/);
   const faviconLetter = faviconMatch ? faviconMatch[0].toUpperCase() : undefined;
+  const faviconIcon = normalizeFaviconIcon(bundle.config?.faviconIcon);
   const defaultRootPersonId = bundle.config?.defaultRootPersonId?.trim() || undefined;
   const rawDefaultDesc = bundle.config?.defaultDescendantDepth;
   const defaultDescendantDepth =
@@ -264,6 +266,7 @@ export function setActiveFamilyContent(bundle: FamilyContentBundle): void {
       title: bundle.config?.title || 'Family Tree',
       theme: normalizeThemePalette(bundle.config?.theme),
       ...(faviconLetter ? { faviconLetter } : {}),
+      ...(faviconIcon ? { faviconIcon } : {}),
       ...(bundle.config?.r2Bucket ? { r2Bucket: bundle.config.r2Bucket } : {}),
       ...(bundle.config?.r2Worker ? { r2Worker: bundle.config.r2Worker } : {}),
       ...(bundle.config?.defaultSeedFile ? { defaultSeedFile: bundle.config.defaultSeedFile } : {}),

@@ -194,6 +194,55 @@ export function formatFullName(givenName: string, surname: string): string {
   return parts.join(' ').replace(/\s+/g, ' ') || 'Unknown';
 }
 
+function quoteMatchingSpan(text: string, nick: string): string | null {
+  const tokens = text.split(/\s+/).filter(Boolean);
+  const nickTokens = nick.split(/\s+/).filter(Boolean);
+  if (tokens.length === 0 || nickTokens.length === 0 || nickTokens.length > tokens.length) {
+    return null;
+  }
+
+  const nickLower = nickTokens.join(' ').toLowerCase();
+  for (let i = 0; i <= tokens.length - nickTokens.length; i++) {
+    const sliceText = tokens.slice(i, i + nickTokens.length).join(' ');
+    const stripped = sliceText.replace(/^["“]+|["”]+$/g, '');
+    if (stripped.toLowerCase() === nickLower) {
+      const next = [...tokens];
+      next.splice(i, nickTokens.length, `"${stripped}"`);
+      return next.join(' ');
+    }
+  }
+  return null;
+}
+
+export function formatDisplayName(
+  person: Pick<Person, 'givenName' | 'surname' | 'fullName' | 'nickname'>,
+): string {
+  const rawNick = person.nickname?.replace(/\s+/g, ' ').trim();
+  if (!rawNick) return person.fullName;
+
+  const cleanNick = rawNick.replace(/^["“]+|["”]+$/g, '').trim();
+  if (!cleanNick) return person.fullName;
+
+  const given = person.givenName.trim();
+  const surname = person.surname.trim();
+
+  if (!given && !surname) {
+    const full = person.fullName.trim();
+    if (!full || full.toLowerCase() === 'unknown') return `"${cleanNick}"`;
+    const quotedFull = quoteMatchingSpan(full, cleanNick);
+    return quotedFull ?? `${full} "${cleanNick}"`;
+  }
+
+  if (given) {
+    const quotedGiven = quoteMatchingSpan(given, cleanNick);
+    if (quotedGiven !== null) {
+      return surname ? `${quotedGiven} ${surname}` : quotedGiven;
+    }
+  }
+
+  return [given, `"${cleanNick}"`, surname].filter(Boolean).join(' ');
+}
+
 function parseGedcomName(nameNode?: GedcomNode): {
   givenName: string;
   surname: string;
@@ -828,7 +877,7 @@ export function packGedcom(data: FamilyTreeData, options: PackGedcomOptions = {}
       pushEvent(lines, 'MARR', f.marriage, data.media, false, mediaPathPrefix);
     }
     if (f.divorce) {
-      pushEvent(lines, 'DIV', f.divorce, data.media, false, mediaPathPrefix);
+      pushEvent(lines, 'DIV', f.divorce, data.media, true, mediaPathPrefix);
     }
   }
 

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { FamilyTreeData, Person } from '../types/familyTree.ts';
 import { formatLifespan, formatShortPlace } from '../lib/dates.ts';
+import { formatDisplayName } from '../lib/gedcom.ts';
 import {
   formatAncestorRelation,
   formatDescendantRelation,
@@ -111,7 +112,16 @@ export const OutlineTreeView: React.FC<OutlineTreeViewProps> = ({
 
   const matchesPerson = (p: Person): boolean => {
     if (!normalizedQuery) return false;
-    const hay = [p.fullName, p.nickname, p.birth?.place, p.death?.place, p.birth?.date, p.death?.date]
+    const hay = [
+      p.fullName,
+      formatDisplayName(p),
+      p.nickname,
+      p.nickname ? `${p.nickname} ${p.surname}` : undefined,
+      p.birth?.place,
+      p.death?.place,
+      p.birth?.date,
+      p.death?.date,
+    ]
       .filter(Boolean)
       .join(' ')
       .toLowerCase();
@@ -202,7 +212,10 @@ export const OutlineTreeView: React.FC<OutlineTreeViewProps> = ({
       const rowKey = `desc-${pathKey}-${personId}`;
       const spFams = getSpouseFamilies(data, personId);
       const spouseNames = spFams
-        .map((f) => (f.spouseId ? data.people[f.spouseId]?.fullName : undefined))
+        .map((f) => {
+          const sp = f.spouseId ? data.people[f.spouseId] : undefined;
+          return sp ? formatDisplayName(sp) : undefined;
+        })
         .filter((n): n is string => Boolean(n));
 
       const allKids: string[] = [];
@@ -403,6 +416,7 @@ export const OutlineTreeView: React.FC<OutlineTreeViewProps> = ({
             if (!person) return null;
             const decor = decorMap.get(person.id);
             const isSelected = selectedPersonId === person.id;
+            const displayName = formatDisplayName(person);
             const lifespan = formatLifespan(person.birth?.date, person.death?.date, person.death?.deceased);
             const shortPlace = formatShortPlace(person.birth?.place || person.death?.place);
             const avatarBg =
@@ -492,7 +506,7 @@ export const OutlineTreeView: React.FC<OutlineTreeViewProps> = ({
                   <PersonAvatar
                     photo={decor.portrait.photo}
                     crop={decor.portrait.crop}
-                    alt={person.fullName}
+                    alt={displayName}
                     className="h-7 w-7 shrink-0 border border-[#DED6C8]"
                   />
                 ) : (
@@ -507,7 +521,7 @@ export const OutlineTreeView: React.FC<OutlineTreeViewProps> = ({
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                     <span className="truncate text-[13px] font-semibold text-[#1E2420]">
-                      {person.fullName}
+                      {displayName}
                     </span>
                     <span className="text-[11px] font-medium text-[#2C5B46]">{row.relation}</span>
                     {lifespan && <span className="text-[11px] text-[#5B645E]">{lifespan}</span>}
@@ -580,7 +594,7 @@ export const OutlineTreeView: React.FC<OutlineTreeViewProps> = ({
                 <div className="flex items-center gap-1 opacity-0 transition group-hover:opacity-100">
                   <button
                     type="button"
-                    title={`Open profile for ${person.fullName}`}
+                    title={`Open profile for ${displayName}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       hideHoverCardNow();
@@ -593,7 +607,7 @@ export const OutlineTreeView: React.FC<OutlineTreeViewProps> = ({
                   {person.id !== focusPersonId && (
                     <button
                       type="button"
-                      title={`Center tree on ${person.fullName}`}
+                      title={`Center tree on ${displayName}`}
                       onClick={(e) => {
                         e.stopPropagation();
                         hideHoverCardNow();

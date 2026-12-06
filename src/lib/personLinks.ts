@@ -114,6 +114,7 @@ export function buildRootPersonUrl(
   url.searchParams.delete('person');
   url.searchParams.delete('focus');
   url.searchParams.delete('selected');
+  url.searchParams.delete('tab');
   url.searchParams.delete('center');
   url.searchParams.set('root', getPersonSlug(data, personId));
   return url.toString();

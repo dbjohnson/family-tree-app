@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import type { FamilyTreeData, Person } from '../types/familyTree.ts';
 import { formatLifespan, formatShortPlace } from '../lib/dates.ts';
+import { formatDisplayName } from '../lib/gedcom.ts';
 import {
   collectFocusPath,
   computeTreeLayout,
@@ -632,12 +633,12 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
           <button
             type="button"
             onClick={() => focusPerson && onSelectPerson(focusPerson.id)}
-            title={focusPerson ? `Open profile for ${focusPerson.fullName}` : undefined}
+            title={focusPerson ? `Open profile for ${formatDisplayName(focusPerson)}` : undefined}
             className="flex h-7 items-center gap-1.5 rounded-lg px-1.5 transition hover:bg-[#EFE9DC]"
           >
             <Focus className="h-3.5 w-3.5 shrink-0 text-[#2C5B46]" />
             <span className="max-w-[165px] truncate text-xs font-semibold text-[#1E2420]">
-              {focusPerson?.fullName || 'None'}
+              {focusPerson ? formatDisplayName(focusPerson) : 'None'}
             </span>
           </button>
           {rootPerson && focusPersonId !== rootPerson.id && (
@@ -646,7 +647,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
               onClick={() => {
                 onFocusPerson(rootPerson.id);
               }}
-              title={`Return to root (${rootPerson.fullName})`}
+              title={`Return to root (${formatDisplayName(rootPerson)})`}
               className="flex h-7 items-center gap-1 rounded-lg bg-[#2C5B46]/10 px-2 text-xs font-medium whitespace-nowrap text-[#2C5B46] transition hover:bg-[#2C5B46]/20"
             >
               <Home className="h-3.5 w-3.5" />
@@ -1105,6 +1106,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
               const isInPath = hoverPath.nodeKeys.has(node.key);
               const isDimmed = hasHoverHighlight && !isInPath;
               const density = node.density ?? 'full';
+              const displayName = formatDisplayName(person);
               const lifespan = formatLifespan(person.birth?.date, person.death?.date, person.death?.deceased);
               const shortPlace = formatShortPlace(person.birth?.place || person.death?.place);
               const relationLabel = getNodeRelationLabel(node, person);
@@ -1150,7 +1152,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
                       ? 'gap-1 rounded-md px-2 py-0.5'
                       : density === 'compact'
                         ? 'gap-1.5 rounded-lg px-2 py-1'
-                        : `gap-2 rounded-xl px-2.5 ${person.nickname ? 'py-1.5' : 'py-2'}`
+                        : 'gap-2 rounded-xl px-2.5 py-1.5'
                   } ${
                     isSelected
                       ? 'z-10 border-[#2C5B46] ring-2 ring-[#2C5B46]/25 shadow-md'
@@ -1163,8 +1165,11 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
                 >
                   {density === 'micro' ? (
                     <div className="flex min-w-0 flex-1 items-baseline justify-between gap-1">
-                      <span className="truncate text-[10.5px] font-semibold leading-none text-[#1E2420]">
-                        {person.fullName}
+                      <span
+                        title={displayName}
+                        className="truncate text-[10.5px] font-semibold leading-none text-[#1E2420]"
+                      >
+                        {displayName}
                       </span>
                       {lifespan && (
                         <span className="shrink-0 text-[9px] text-[#6B736D]">{lifespan}</span>
@@ -1176,7 +1181,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
                         <PersonAvatar
                           photo={decor.primaryPortrait.photo}
                           crop={decor.primaryPortrait.crop}
-                          alt={person.fullName}
+                          alt={displayName}
                           className="h-5 w-5 shrink-0 border border-[#DED6C8]"
                         />
                       ) : (
@@ -1187,8 +1192,11 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
                         </div>
                       )}
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-[11.5px] font-semibold leading-tight text-[#1E2420]">
-                          {person.fullName}
+                        <div
+                          title={displayName}
+                          className="truncate text-[11.5px] font-semibold leading-tight text-[#1E2420]"
+                        >
+                          {displayName}
                         </div>
                         {lifespan && (
                           <div className="truncate text-[9.5px] leading-tight text-[#5B645E]">{lifespan}</div>
@@ -1201,7 +1209,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
                         <PersonAvatar
                           photo={decor.primaryPortrait.photo}
                           crop={decor.primaryPortrait.crop}
-                          alt={person.fullName}
+                          alt={displayName}
                           className="h-10 w-10 shrink-0 border border-[#DED6C8]"
                         />
                       ) : (
@@ -1214,18 +1222,13 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
 
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1">
-                          <div className="truncate text-[13px] font-semibold leading-tight text-[#1E2420]">
-                            {person.fullName}
+                          <div
+                            title={displayName}
+                            className="line-clamp-2 text-[13px] font-semibold leading-[1.18] text-[#1E2420]"
+                          >
+                            {displayName}
                           </div>
                         </div>
-                        {person.nickname && (
-                          <div
-                            title={`Known as "${person.nickname}"`}
-                            className="truncate text-[10px] font-medium leading-tight text-[#2C5B46]"
-                          >
-                            Known as "{person.nickname}"
-                          </div>
-                        )}
                         {lifespan && (
                           <div className="mt-0.5 truncate text-[11px] font-medium leading-tight text-[#5B645E]">
                             {lifespan}
@@ -1268,7 +1271,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
                   {/* Hover Open Profile Button (since clicking card centers tree) */}
                   <button
                     type="button"
-                    title={`Open profile for ${person.fullName}`}
+                    title={`Open profile for ${displayName}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       hideHoverCardNow();
@@ -1293,7 +1296,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
                       {node.missingFather && (
                         <button
                           type="button"
-                          title={`Add father of ${person.fullName}`}
+                          title={`Add father of ${displayName}`}
                           onClick={(e) => {
                             e.stopPropagation();
                             hideHoverCardNow();
@@ -1307,7 +1310,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
                       {node.missingMother && (
                         <button
                           type="button"
-                          title={`Add mother of ${person.fullName}`}
+                          title={`Add mother of ${displayName}`}
                           onClick={(e) => {
                             e.stopPropagation();
                             hideHoverCardNow();
@@ -1367,7 +1370,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
                       type="button"
                       title={
                         node.isSibling
-                          ? `Center on ${person.fullName} to view descendants`
+                          ? `Center on ${displayName} to view descendants`
                           : 'Expand this descendant branch in place'
                       }
                       onClick={(e) => {
