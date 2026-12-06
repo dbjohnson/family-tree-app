@@ -21,6 +21,7 @@ const LEGACY_REDIRECTS = {
 const ROUTES = {
   johnson: 'JOHNSON',
   orlandi: 'ORLANDI',
+  ofarrell: 'OFARRELL',
 };
 
 export default {

@@ -21,6 +21,7 @@ Discover sibling archive repositories next to `family-tree-app` (any sibling `*-
 
 - `../johnson-family-tree` (`johnson.bryanjohnson.dev` and `familytree.bryanjohnson.dev/`)
 - `../orlandi-family-tree` (`orlandi.bryanjohnson.dev` and `familytree.bryanjohnson.dev/orlandi/`)
+- `../ofarrell-family-tree` (`ofarrell.bryanjohnson.dev` and `familytree.bryanjohnson.dev/ofarrell/`)
 
 For each deployment, run commands from that archive directory (or set `FAMILY_DIR=/path/to/<family-repo>`), check `--status` and `--pull` any unsynced remote edits first, and then publish sequentially so builds do not contend.
 
