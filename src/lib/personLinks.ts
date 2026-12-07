@@ -111,11 +111,33 @@ export function buildRootPersonUrl(
   baseHref: string,
 ): string {
   const url = new URL(baseHref);
-  url.searchParams.delete('person');
-  url.searchParams.delete('focus');
-  url.searchParams.delete('selected');
-  url.searchParams.delete('tab');
-  url.searchParams.delete('center');
+  for (const key of [
+    'person',
+    'focus',
+    'selected',
+    'tab',
+    'section',
+    'dataTab',
+    'history',
+    'track',
+    'historyTrack',
+    'print',
+    'printView',
+    'printLayout',
+    'media',
+    'source',
+    'q',
+    'filter',
+    'surname',
+    'line',
+    'sort',
+    'dir',
+    'kind',
+    'center',
+  ]) {
+    url.searchParams.delete(key);
+  }
+  url.hash = '';
   url.searchParams.set('root', getPersonSlug(data, personId));
   return url.toString();
 }

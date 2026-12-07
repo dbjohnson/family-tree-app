@@ -11,10 +11,15 @@ import {
   type MediaUploadProgress,
 } from '../lib/mediaUpload.ts';
 import { getMediaBacklinks } from '../lib/treeOps.ts';
+import type { MediaFilterKind } from '../lib/urlState.ts';
 import type { LightboxMediaEntry } from './MediaLightbox.tsx';
 
 interface MediaGalleryProps {
   data: FamilyTreeData;
+  kind?: MediaFilterKind;
+  search?: string;
+  onChangeKind?: (kind: MediaFilterKind) => void;
+  onChangeSearch?: (search: string) => void;
   onOpenMedia: (item: MediaItem, gallery?: LightboxMediaEntry[]) => void;
   onRequireContributor?: (action: (author: string) => void) => void;
   onUploadStandaloneMedia?: (
@@ -25,12 +30,20 @@ interface MediaGalleryProps {
 
 export const MediaGallery: React.FC<MediaGalleryProps> = ({
   data,
+  kind: controlledKind,
+  search: controlledSearch,
+  onChangeKind,
+  onChangeSearch,
   onOpenMedia,
   onRequireContributor,
   onUploadStandaloneMedia,
 }) => {
-  const [search, setSearch] = useState('');
-  const [kind, setKind] = useState<'all' | 'photos' | 'videos' | 'documents'>('all');
+  const [localSearch, setLocalSearch] = useState('');
+  const [localKind, setLocalKind] = useState<MediaFilterKind>('all');
+  const search = controlledSearch ?? localSearch;
+  const setSearch = onChangeSearch ?? setLocalSearch;
+  const kind = controlledKind ?? localKind;
+  const setKind = onChangeKind ?? setLocalKind;
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<MediaUploadProgress | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);

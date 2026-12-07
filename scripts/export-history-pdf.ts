@@ -232,23 +232,12 @@ async function main() {
       const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
       const page = await context.newPage();
 
-      const url = `http://127.0.0.1:${port}/?root=${encodeURIComponent(rootId)}&selected=${encodeURIComponent(rootId)}&tab=history`;
+      const url = `http://127.0.0.1:${port}/?root=${encodeURIComponent(rootId)}&history=${encodeURIComponent(rootId)}&print=letter`;
       await page.goto(url, { waitUntil: 'networkidle' });
 
-      // Open Ancestor History reader
-      const readerBtn = page.locator('button[title*="in reader view"]').first();
-      await readerBtn.waitFor({ state: 'visible', timeout: 15_000 });
-      await readerBtn.click();
-
-      // Open Print View
-      const printViewBtn = page.locator('button', { hasText: 'Print View' }).first();
-      await printViewBtn.waitFor({ state: 'visible', timeout: 15_000 });
-      await printViewBtn.click();
-
-      // Switch to paginated 8.5 x 11 mode
+      // Wait until paginated Print View toolbar is ready
       const letterBtn = page.locator('button', { hasText: '8.5 × 11 Pages' }).first();
       await letterBtn.waitFor({ state: 'visible', timeout: 15_000 });
-      await letterBtn.click();
 
       // Configure checkboxes
       await setCheckboxByLabel(page, 'Include maps', opts.maps);

@@ -790,3 +790,36 @@ export function extractCoverIntro(blocks: NoteBlock[]): ExtractedCoverIntro {
 
   return { titleBlock, introParagraph, remainingBlocks };
 }
+
+/**
+ * Produce a URL-safe anchor slug from heading text, stripping any leading
+ * section number prefix so anchors stay stable across tracks.
+ */
+export function slugifyHeadingAnchor(raw: string): string {
+  return raw
+    .replace(LEADING_SECTION_NUMBER_RE, '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+/**
+ * Assign deterministic, unique anchor IDs to every H2 and H3 heading block.
+ */
+export function buildHeadingAnchorMap(blocks: NoteBlock[]): Map<number, string> {
+  const result = new Map<number, string>();
+  const used = new Map<string, number>();
+
+  blocks.forEach((block, idx) => {
+    if (block.kind !== 'heading' || block.level === 1) return;
+    const plain = block.tokens.map(tokenPlainText).join('').trim();
+    const base = slugifyHeadingAnchor(plain) || `section-${idx}`;
+    const count = (used.get(base) || 0) + 1;
+    used.set(base, count);
+    result.set(idx, count === 1 ? base : `${base}-${count}`);
+  });
+
+  return result;
+}

@@ -20,6 +20,10 @@ import type { LightboxMediaEntry } from './MediaLightbox.tsx';
 
 interface SourcesViewProps {
   data: FamilyTreeData;
+  selectedSourceId?: string | null;
+  search?: string;
+  onSelectSource?: (sourceId: string | null) => void;
+  onChangeSearch?: (search: string) => void;
   onSelectPerson: (personId: string) => void;
   onOpenMedia: (item: MediaItem, gallery?: LightboxMediaEntry[]) => void;
   onRequireContributor?: (action: (author: string) => void) => void;
@@ -66,16 +70,25 @@ function isPublicArchiveHost(host: string): boolean {
 
 export const SourcesView: React.FC<SourcesViewProps> = ({
   data,
+  selectedSourceId: controlledSourceId,
+  search: controlledSearch,
+  onSelectSource,
+  onChangeSearch,
   onSelectPerson,
   onOpenMedia,
   onRequireContributor,
   onUpdateSource,
   onCreateSource,
 }) => {
-  const [search, setSearch] = useState('');
-  const [selectedSourceId, setSelectedSourceId] = useState<string | null>(
+  const [localSearch, setLocalSearch] = useState('');
+  const [localSelectedSourceId, setLocalSelectedSourceId] = useState<string | null>(
     Object.keys(data.sources)[0] || null,
   );
+  const search = controlledSearch ?? localSearch;
+  const setSearch = onChangeSearch ?? setLocalSearch;
+  const selectedSourceId =
+    controlledSourceId !== undefined ? controlledSourceId : localSelectedSourceId;
+  const setSelectedSourceId = onSelectSource ?? setLocalSelectedSourceId;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ abbr: '', title: '', text: '' });
   const [creating, setCreating] = useState(false);
@@ -245,7 +258,11 @@ export const SourcesView: React.FC<SourcesViewProps> = ({
       .sort((a, b) => (usageBySource.get(b.id)?.count || 0) - (usageBySource.get(a.id)?.count || 0));
   }, [data.sources, search, usageBySource]);
 
-  const activeSource = selectedSourceId ? data.sources[selectedSourceId] : undefined;
+  const effectiveSourceId =
+    selectedSourceId && data.sources[selectedSourceId]
+      ? selectedSourceId
+      : sourcesList[0]?.id || Object.keys(data.sources)[0] || null;
+  const activeSource = effectiveSourceId ? data.sources[effectiveSourceId] : undefined;
   const activeUsage = activeSource ? usageBySource.get(activeSource.id) : undefined;
   const totalSources = Object.keys(data.sources).length;
 
@@ -322,7 +339,7 @@ export const SourcesView: React.FC<SourcesViewProps> = ({
         <div className="min-h-0 flex-1 overflow-y-auto p-2">
           {sourcesList.map((s) => {
             const usage = usageBySource.get(s.id);
-            const active = s.id === selectedSourceId && !creating;
+            const active = s.id === effectiveSourceId && !creating;
             const mediaCount = usage?.media.length || 0;
             const linkCount = usage?.links.length || 0;
             return (

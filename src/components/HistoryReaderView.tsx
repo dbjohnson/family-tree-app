@@ -1,8 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
+  Check,
   Edit3,
+  Link2,
   Printer,
   RefreshCw,
   Save,
@@ -10,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import type { FamilyTreeData, MediaItem, Person } from '../types/familyTree.ts';
+import { buildHistoryUrl, type HistoryPrintLayout } from '../lib/urlState.ts';
 import { resampleContainerImagesForPrint } from '../lib/printImageResample.ts';
 import {
   getGrandparentalLinesForPerson,
@@ -32,6 +35,11 @@ import { MigrationView, StaticMigrationMap } from './MigrationView.tsx';
 interface HistoryReaderViewProps {
   data: FamilyTreeData;
   personId: string;
+  defaultRootPersonId?: string;
+  track?: HistoryBranchFilter;
+  onChangeTrack?: (track: HistoryBranchFilter) => void;
+  printLayout?: HistoryPrintLayout | null;
+  onChangePrintLayout?: (layout: HistoryPrintLayout | null) => void;
   readOnly?: boolean;
   hasOverlayOpen?: boolean;
   onRequireContributor?: (action: (author: string) => void) => void;
@@ -45,6 +53,11 @@ interface HistoryReaderViewProps {
 export const HistoryReaderView: React.FC<HistoryReaderViewProps> = ({
   data,
   personId,
+  defaultRootPersonId,
+  track: controlledTrack,
+  onChangeTrack,
+  printLayout: controlledPrintLayout,
+  onChangePrintLayout,
   readOnly = false,
   hasOverlayOpen = false,
   onRequireContributor,
@@ -57,13 +70,14 @@ export const HistoryReaderView: React.FC<HistoryReaderViewProps> = ({
   const person = data.people[personId];
   const [editingHistory, setEditingHistory] = useState(false);
   const [historyDraft, setHistoryDraft] = useState('');
-  const [historyTrack, setHistoryTrack] = useState<HistoryBranchFilter>('all');
-  const [historyPrintView, setHistoryPrintView] = useState(false);
+  const [localTrack, setLocalTrack] = useState<HistoryBranchFilter>('all');
+  const [localPrintLayout, setLocalPrintLayout] = useState<HistoryPrintLayout | null>(null);
+  const lastPrintLayoutRef = useRef<HistoryPrintLayout>('continuous');
+  const [linkCopied, setLinkCopied] = useState(false);
   const [printIncludeMaps, setPrintIncludeMaps] = useState(true);
   const [printIncludeDocs, setPrintIncludeDocs] = useState(true);
   const [printIncludeStories, setPrintIncludeStories] = useState(true);
   const [printIncludeToc, setPrintIncludeToc] = useState(true);
-  const [printLayout, setPrintLayout] = useState<'continuous' | 'letter'>('continuous');
   const [printShowPageNumbers, setPrintShowPageNumbers] = useState(true);
   const [printBookBleed, setPrintBookBleed] = useState(false);
   const [printMirrorPages, setPrintMirrorPages] = useState(true);
@@ -72,16 +86,112 @@ export const HistoryReaderView: React.FC<HistoryReaderViewProps> = ({
   const printSheetWrapRef = useRef<HTMLDivElement>(null);
   const readerScrollRef = useRef<HTMLDivElement>(null);
 
+  const historyTrack = controlledTrack ?? localTrack;
+  const setHistoryTrack = useCallback(
+    (next: HistoryBranchFilter) => {
+      if (onChangeTrack) onChangeTrack(next);
+      else setLocalTrack(next);
+    },
+    [onChangeTrack],
+  );
+
+  const activePrintLayout =
+    controlledPrintLayout !== undefined ? controlledPrintLayout : localPrintLayout;
+  const historyPrintView = activePrintLayout !== null;
+  if (activePrintLayout) {
+    lastPrintLayoutRef.current = activePrintLayout;
+  }
+  const printLayout: HistoryPrintLayout = activePrintLayout ?? lastPrintLayoutRef.current;
+
+  const setActivePrintLayout = useCallback(
+    (next: HistoryPrintLayout | null) => {
+      if (next) lastPrintLayoutRef.current = next;
+      if (onChangePrintLayout) onChangePrintLayout(next);
+      else setLocalPrintLayout(next);
+    },
+    [onChangePrintLayout],
+  );
+
+  const scrollToHashAnchor = useCallback((behavior: ScrollBehavior): boolean => {
+    if (typeof window === 'undefined') return false;
+    const rawHash = window.location.hash.replace(/^#/, '');
+    if (!rawHash) return false;
+    let decoded = rawHash;
+    try {
+      decoded = decodeURIComponent(rawHash);
+    } catch {
+      // Keep raw hash if malformed percent-encoding
+    }
+    const container = readerScrollRef.current;
+    if (!container) return false;
+    const candidates = container.querySelectorAll<HTMLElement>('[id]');
+    for (const el of candidates) {
+      if (el.id === decoded) {
+        el.scrollIntoView({ behavior, block: 'start' });
+        return true;
+      }
+    }
+    return false;
+  }, []);
+
   useEffect(() => {
     setEditingHistory(false);
     setHistoryDraft('');
-    setHistoryTrack('all');
-    setHistoryPrintView(false);
     setPrintPageCount(null);
-    if (readerScrollRef.current) {
-      readerScrollRef.current.scrollTop = 0;
+    if (!onChangeTrack) setLocalTrack('all');
+    if (!onChangePrintLayout) setLocalPrintLayout(null);
+  }, [personId, onChangeTrack, onChangePrintLayout]);
+
+  useEffect(() => {
+    if (editingHistory) return;
+    const raf = window.requestAnimationFrame(() => {
+      const scrolled = scrollToHashAnchor('auto');
+      if (!scrolled && readerScrollRef.current) {
+        readerScrollRef.current.scrollTop = 0;
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [personId, historyTrack, editingHistory, scrollToHashAnchor]);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      scrollToHashAnchor('smooth');
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [scrollToHashAnchor]);
+
+  const handleNavigateAnchor = useCallback((anchorId: string) => {
+    if (typeof window === 'undefined' || !anchorId) return;
+    const url = new URL(window.location.href);
+    const nextHash = `#${anchorId}`;
+    if (url.hash !== nextHash) {
+      url.hash = nextHash;
+      window.history.pushState(null, '', url.toString());
     }
-  }, [personId]);
+  }, []);
+
+  const copyHistoryLink = useCallback(
+    (anchorOverride?: string) => {
+      if (!person || typeof window === 'undefined') return;
+      const hash =
+        anchorOverride !== undefined
+          ? anchorOverride
+          : window.location.hash.replace(/^#/, '');
+      const shareUrl = buildHistoryUrl(data, person.id, window.location.href, {
+        track: historyTrack,
+        printLayout: activePrintLayout,
+        hash: hash || undefined,
+        rootPersonId: data.meta.rootPersonId,
+        defaultRootPersonId,
+      });
+      void navigator.clipboard?.writeText(shareUrl).then(() => {
+        setLinkCopied(true);
+        window.setTimeout(() => setLinkCopied(false), 1800);
+      });
+    },
+    [data, person, historyTrack, activePrintLayout, defaultRootPersonId],
+  );
 
   const relatives = useMemo(
     () =>
@@ -179,7 +289,7 @@ export const HistoryReaderView: React.FC<HistoryReaderViewProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (historyPrintView) {
-        setHistoryPrintView(false);
+        setActivePrintLayout(null);
         return;
       }
       if (hasOverlayOpen) return;
@@ -187,7 +297,7 @@ export const HistoryReaderView: React.FC<HistoryReaderViewProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [historyPrintView, hasOverlayOpen, onClose]);
+  }, [historyPrintView, setActivePrintLayout, hasOverlayOpen, onClose]);
 
   useEffect(() => {
     const active = !editingHistory && (historyPrintView || !hasOverlayOpen);
@@ -284,15 +394,35 @@ export const HistoryReaderView: React.FC<HistoryReaderViewProps> = ({
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             {!editingHistory && (
-              <button
-                type="button"
-                onClick={() => setHistoryPrintView(true)}
-                title="Open clean print-ready view or save as PDF"
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#D8D0C2] bg-white px-3 text-xs font-medium text-[#2D3530] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
-              >
-                <Printer className="h-3.5 w-3.5" />
-                Print View
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => copyHistoryLink()}
+                  title="Copy direct link to this history document"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#D8D0C2] bg-white px-3 text-xs font-medium text-[#2D3530] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
+                >
+                  {linkCopied ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-[#2C5B46]" />
+                      <span className="text-[#2C5B46]">Copied link</span>
+                    </>
+                  ) : (
+                    <>
+                      <Link2 className="h-3.5 w-3.5" />
+                      <span>Copy Link</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActivePrintLayout(lastPrintLayoutRef.current)}
+                  title="Open clean print-ready view or save as PDF"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#D8D0C2] bg-white px-3 text-xs font-medium text-[#2D3530] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  Print View
+                </button>
+              </>
             )}
             {!readOnly && !editingHistory && (
               <>
@@ -422,6 +552,8 @@ export const HistoryReaderView: React.FC<HistoryReaderViewProps> = ({
                 )}
                 onSelectPerson={onSelectPerson}
                 onOpenMediaById={handleOpenMediaById}
+                onNavigateAnchor={handleNavigateAnchor}
+                onCopyAnchorLink={(anchorId) => copyHistoryLink(anchorId)}
               />
             )}
           </div>
@@ -443,7 +575,7 @@ export const HistoryReaderView: React.FC<HistoryReaderViewProps> = ({
               <div className="flex min-w-0 items-center gap-3">
                 <button
                   type="button"
-                  onClick={() => setHistoryPrintView(false)}
+                  onClick={() => setActivePrintLayout(null)}
                   className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#D4CBB9] bg-white px-3 text-xs font-medium text-[#2D3530] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />
@@ -462,7 +594,7 @@ export const HistoryReaderView: React.FC<HistoryReaderViewProps> = ({
                   <button
                     type="button"
                     aria-pressed={printLayout === 'continuous'}
-                    onClick={() => setPrintLayout('continuous')}
+                    onClick={() => setActivePrintLayout('continuous')}
                     className={`rounded-md px-2.5 py-1 font-medium transition ${
                       printLayout === 'continuous'
                         ? 'bg-[#2C5B46] text-white'
@@ -474,7 +606,7 @@ export const HistoryReaderView: React.FC<HistoryReaderViewProps> = ({
                   <button
                     type="button"
                     aria-pressed={printLayout === 'letter'}
-                    onClick={() => setPrintLayout('letter')}
+                    onClick={() => setActivePrintLayout('letter')}
                     className={`rounded-md px-2.5 py-1 font-medium transition ${
                       printLayout === 'letter'
                         ? 'bg-[#2C5B46] text-white'

@@ -745,6 +745,7 @@ interface HistoryStoriesAppendixViewProps {
   onSelectPerson?: (personId: string) => void;
   onOpenMediaById?: (mediaId: string) => void;
   registerAnchorRef?: (key: string, el: HTMLElement | null) => void;
+  onNavigateAnchor?: (anchorId: string) => void;
 }
 
 export const HistoryStoriesAppendixView: React.FC<HistoryStoriesAppendixViewProps> = ({
@@ -754,12 +755,15 @@ export const HistoryStoriesAppendixView: React.FC<HistoryStoriesAppendixViewProp
   onSelectPerson,
   onOpenMediaById,
   registerAnchorRef,
+  onNavigateAnchor,
 }) => {
   if (appendix.sections.length === 0) return null;
 
   const scrollToSection = (key: string) => {
-    const target = document.getElementById(`history-appendix-${key}`);
+    const anchorId = `appendix-section-${key}`;
+    const target = document.getElementById(anchorId);
     target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    onNavigateAnchor?.(anchorId);
   };
 
   return (
@@ -768,7 +772,7 @@ export const HistoryStoriesAppendixView: React.FC<HistoryStoriesAppendixViewProp
       className={printable ? 'mt-8 border-t-2 border-[#D4CBB9] pt-6' : 'mt-8 border-t-2 border-[#E2DACB] pt-6'}
     >
       <div
-        id="history-appendix-root"
+        id={!printable ? 'appendix-stories' : undefined}
         ref={(el) => registerAnchorRef?.('appendix-stories', el)}
         className="history-print-heading scroll-mt-3"
       >
@@ -828,7 +832,7 @@ export const HistoryStoriesAppendixView: React.FC<HistoryStoriesAppendixViewProp
         {appendix.sections.map((sec) => (
           <div key={sec.key} className="space-y-6">
             <div
-              id={`history-appendix-${sec.key}`}
+              id={!printable ? `appendix-section-${sec.key}` : undefined}
               ref={(el) => registerAnchorRef?.(`appendix-section-${sec.key}`, el)}
               className="history-print-heading scroll-mt-3 border-b border-[#DFD7C8] pb-2"
             >

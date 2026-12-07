@@ -1067,7 +1067,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
                 <div
                   key={m.key}
                   style={{ left: m.x, top: m.y }}
-                  className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#DFC4B3] bg-[#FFF8F2] px-2 py-0.5 text-[10px] font-medium whitespace-nowrap text-[#8E4A28] shadow-2xs transition-opacity duration-150 ${
+                  className={`pointer-events-none absolute z-[5] -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#DFC4B3] bg-[#FFF8F2] px-2 py-0.5 text-[10px] font-medium whitespace-nowrap text-[#8E4A28] shadow-2xs transition-opacity duration-150 ${
                     isMarriageOnPath ? 'opacity-100' : 'opacity-40'
                   }`}
                 >

@@ -61,12 +61,14 @@ import {
 } from '../src/lib/printImageResample.ts';
 import {
   applySectionNumberToTokens,
+  buildHeadingAnchorMap,
   collectSectionPersonIdsByHeadingIdx,
   extractCoverIntro,
   formatNumberedSectionLabel,
   organizeLeadIntroIntoSections,
   parseNoteBlocks,
   sanitizeBlocksForPrint,
+  slugifyHeadingAnchor,
   type InlineToken,
 } from '../src/lib/noteFormat.ts';
 import { buildRootPersonUrl, resolvePersonFromParam } from '../src/lib/personLinks.ts';
@@ -117,6 +119,8 @@ import {
 } from '../src/lib/treeOps.ts';
 import { mergeTrees } from '../src/lib/treeSync.ts';
 import {
+  buildHistoryUrl,
+  buildMediaUrl,
   buildUiStateUrl,
   DEFAULT_ANCESTOR_DEPTH,
   DEFAULT_DESCENDANT_DEPTH,
@@ -2159,6 +2163,129 @@ test('collectFocusPath traces ancestor, descendant, spouse, and sibling paths in
   }
 });
 
+test('computeTreeLayout keeps multi-spouse descendant buses and child groups distinct in horizontal and vertical modes', () => {
+  const tree = makeSyntheticTree();
+  // Give I2 (Marco) a second marriage with two children alongside his first marriage with two children
+  tree.people['I8'] = {
+    id: 'I8',
+    givenName: 'Anna',
+    surname: 'Orlandi',
+    fullName: 'Anna Orlandi',
+    sex: 'F',
+    birth: { date: '1980' },
+    residences: [],
+    events: [],
+    notes: [],
+    nameCitations: [],
+    citations: [],
+    media: [],
+    familyAsSpouseIds: [],
+    familyAsChildIds: ['F1'],
+  };
+  tree.families['F1'].childIds.push('I8');
+  tree.families['F1'].marriage = { date: '1975' };
+
+  tree.people['I9'] = {
+    id: 'I9',
+    givenName: 'Lucia',
+    surname: 'Bellini',
+    fullName: 'Lucia Bellini',
+    sex: 'F',
+    birth: { date: '1947' },
+    death: { deceased: true, date: '1973' },
+    residences: [],
+    events: [],
+    notes: [],
+    nameCitations: [],
+    citations: [],
+    media: [],
+    familyAsSpouseIds: ['F4'],
+    familyAsChildIds: [],
+  };
+  tree.people['I10'] = {
+    id: 'I10',
+    givenName: 'Paolo',
+    surname: 'Orlandi',
+    fullName: 'Paolo Orlandi',
+    sex: 'M',
+    birth: { date: '1969' },
+    residences: [],
+    events: [],
+    notes: [],
+    nameCitations: [],
+    citations: [],
+    media: [],
+    familyAsSpouseIds: [],
+    familyAsChildIds: ['F4'],
+  };
+  tree.people['I11'] = {
+    id: 'I11',
+    givenName: 'Rosa',
+    surname: 'Orlandi',
+    fullName: 'Rosa Orlandi',
+    sex: 'F',
+    birth: { date: '1971' },
+    residences: [],
+    events: [],
+    notes: [],
+    nameCitations: [],
+    citations: [],
+    media: [],
+    familyAsSpouseIds: [],
+    familyAsChildIds: ['F4'],
+  };
+  tree.families['F4'] = {
+    id: 'F4',
+    husbandId: 'I2',
+    wifeId: 'I9',
+    marriage: { date: '1968' },
+    childIds: ['I10', 'I11'],
+  };
+  tree.people['I2'].familyAsSpouseIds.push('F4');
+
+  // Horizontal mode: each marriage gets its own vertical bus X and non-overlapping Y range
+  const hLayout = computeTreeLayout(tree, 'I2', 'horizontal', 1, 1, false, {
+    generationScaledCards: true,
+    contourPacking: true,
+  });
+  const hBus0 = hLayout.edges.find((e) => e.key === 'h-desc-bus-HD-0');
+  const hBus1 = hLayout.edges.find((e) => e.key === 'h-desc-bus-HD-1');
+  assert.ok(hBus0 && hBus1, 'Expected separate horizontal bus edges for both marriages');
+  const parseVertBus = (d: string) => {
+    const m = d.match(/^M\s+(-?[\d.]+)\s+(-?[\d.]+)\s+L\s+(-?[\d.]+)\s+(-?[\d.]+)$/);
+    assert.ok(m, `Expected vertical bus path, got: ${d}`);
+    return { x: Number(m[1]), y1: Number(m[2]), y2: Number(m[4]) };
+  };
+  const hb0 = parseVertBus(hBus0.d);
+  const hb1 = parseVertBus(hBus1.d);
+  assert.notEqual(hb0.x, hb1.x, 'Horizontal family buses must not share the same X coordinate');
+  assert.ok(hb0.y2 < hb1.y1, `Expected family 0 bus (${hb0.y1}..${hb0.y2}) above family 1 bus (${hb1.y1}..${hb1.y2})`);
+
+  // Secondary marriage badge sits in the gap above the second spouse, not on top of the first spouse card
+  const spouse1 = hLayout.nodes.find((n) => n.personId === 'I3')!;
+  const spouse2 = hLayout.nodes.find((n) => n.personId === 'I9')!;
+  const marr2 = hLayout.marriages.find((m) => m.familyId === 'F4')!;
+  assert.ok(marr2.y > spouse1.y + spouse1.height && marr2.y < spouse2.y);
+
+  // Vertical mode: each marriage gets its own horizontal bus Y and non-overlapping X range
+  const vLayout = computeTreeLayout(tree, 'I2', 'vertical', 1, 1, false, {
+    generationScaledCards: true,
+    contourPacking: true,
+  });
+  const vBus0 = vLayout.edges.find((e) => e.key === 'desc-bus-H-0');
+  const vBus1 = vLayout.edges.find((e) => e.key === 'desc-bus-H-1');
+  assert.ok(vBus0 && vBus1, 'Expected separate vertical bus edges for both marriages');
+  const parseHorizBus = (d: string) => {
+    const m = d.match(/^M\s+(-?[\d.]+)\s+(-?[\d.]+)\s+L\s+(-?[\d.]+)\s+(-?[\d.]+)$/);
+    assert.ok(m, `Expected horizontal bus path, got: ${d}`);
+    return { x1: Number(m[1]), y: Number(m[2]), x2: Number(m[3]) };
+  };
+  const vb0 = parseHorizBus(vBus0.d);
+  const vb1 = parseHorizBus(vBus1.d);
+  assert.notEqual(vb0.y, vb1.y, 'Vertical family buses must not share the same Y coordinate');
+  assert.ok(vb0.x2 < vb1.x1, `Expected family 0 bus (${vb0.x1}..${vb0.x2}) left of family 1 bus (${vb1.x1}..${vb1.x2})`);
+});
+
 test('printImageResample detects low-DPI images, preserves aspect ratio, skips high-DPI/SVGs, and sharpens RGBA buffers', () => {
   // 405x287 px rendered at 405x287 CSS px (4.22" x 2.99" = 96 ppi) -> resampled to ~320 ppi
   const lowDpi = computePrintImageResamplePlan({
@@ -2903,4 +3030,191 @@ test('auditHistoryLinks catches broken IDs, uncataloged wiki slugs, and unlinked
   assert.deepEqual(cleanReport.errors, []);
   assert.deepEqual(cleanReport.unlinkedPersonNames, []);
   assert.deepEqual(cleanReport.unlinkedWikiRuleMatches, []);
+});
+
+test('urlState round-trips history doc, track, print layout, media, source, and directory filters cleanly', () => {
+  const tree = makeSyntheticTree();
+  tree.media.M1 = {
+    id: 'M1',
+    title: 'Family Portrait',
+    filename: 'portrait.jpg',
+    file: 'media/portrait.jpg',
+    format: 'jpg',
+    type: 'PHOTO',
+  };
+  tree.sources.S1 = {
+    id: 'S1',
+    abbr: 'Census 1920',
+    title: '1920 US Federal Census',
+  };
+
+  // History shortcuts: ?history, ?history=1, ?section=history, legacy ?selected=I2&tab=history
+  assert.equal(parseUiStateFromSearch(tree, '?history').historyPersonId, 'I1');
+  assert.equal(parseUiStateFromSearch(tree, '?history=1').historyPersonId, 'I1');
+  assert.equal(parseUiStateFromSearch(tree, '?section=history').historyPersonId, 'I1');
+  assert.equal(parseUiStateFromSearch(tree, '?section=history').section, 'tree');
+
+  const legacyHistory = parseUiStateFromSearch(tree, '?selected=I2&tab=history');
+  assert.equal(legacyHistory.historyPersonId, 'I2');
+  assert.equal(legacyHistory.selectedPersonId, null);
+  assert.equal(legacyHistory.drawerTab, 'overview');
+
+  // Stray track/print params without history are ignored
+  const stray = parseUiStateFromSearch(tree, '?track=paternal&print=letter');
+  assert.equal(stray.historyPersonId, null);
+  assert.equal(stray.historyTrack, 'all');
+  assert.equal(stray.historyPrintLayout, null);
+
+  // Full history + track + print + layered person modal + media lightbox round-trip
+  const builtHistoryState = buildUiStateUrl(
+    tree,
+    {
+      section: 'tree',
+      rootPersonId: 'I1',
+      focusPersonId: 'I1',
+      selectedPersonId: 'I2',
+      drawerTab: 'timeline',
+      historyPersonId: 'I1',
+      historyTrack: 'paternal',
+      historyPrintLayout: 'letter',
+      mediaId: 'M1',
+      viewMode: DEFAULT_VIEW_MODE,
+      ancestorDepth: DEFAULT_ANCESTOR_DEPTH,
+      descendantDepth: DEFAULT_DESCENDANT_DEPTH,
+      viewport: { zoom: 'fit' },
+    },
+    'https://example.org/orlandi/#early-years',
+    { defaultRootPersonId: 'I1' },
+  );
+  const parsedBuilt = parseUiStateFromSearch(tree, new URL(builtHistoryState).search);
+  assert.equal(parsedBuilt.historyPersonId, 'I1');
+  assert.equal(parsedBuilt.historyTrack, 'paternal');
+  assert.equal(parsedBuilt.historyPrintLayout, 'letter');
+  assert.equal(parsedBuilt.selectedPersonId, 'I2');
+  assert.equal(parsedBuilt.drawerTab, 'timeline');
+  assert.equal(parsedBuilt.mediaId, 'M1');
+  assert.equal(new URL(builtHistoryState).hash, '#early-years');
+
+  // Closing history clears stale section hash
+  const closedHistoryUrl = buildUiStateUrl(
+    tree,
+    {
+      section: 'tree',
+      rootPersonId: 'I1',
+      focusPersonId: 'I1',
+      selectedPersonId: null,
+      drawerTab: 'overview',
+      historyPersonId: null,
+      viewMode: DEFAULT_VIEW_MODE,
+      ancestorDepth: DEFAULT_ANCESTOR_DEPTH,
+      descendantDepth: DEFAULT_DESCENDANT_DEPTH,
+      viewport: { zoom: 'fit' },
+    },
+    'https://example.org/orlandi/?history=I1#early-years',
+    { defaultRootPersonId: 'I1' },
+  );
+  assert.equal(closedHistoryUrl, 'https://example.org/orlandi/');
+
+  // buildHistoryUrl produces a clean direct link stripped of unrelated params
+  const directHistory = buildHistoryUrl(
+    tree,
+    'I1',
+    'https://example.org/orlandi/?layout=vertical&zoom=1.5&section=people&q=test',
+    { track: 'maternal', printLayout: 'continuous', hash: 'migration-map', rootPersonId: 'I1', defaultRootPersonId: 'I1' },
+  );
+  assert.equal(
+    directHistory,
+    'https://example.org/orlandi/?history=elena-orlandi&track=maternal&print=1#migration-map',
+  );
+
+  // buildMediaUrl and case-insensitive media/source params
+  const directMedia = buildMediaUrl(tree, 'M1', 'https://example.org/orlandi/?history=marco-orlandi#sec');
+  assert.equal(directMedia, 'https://example.org/orlandi/?media=M1');
+  assert.equal(parseUiStateFromSearch(tree, '?media=m1').mediaId, 'M1');
+
+  const directSource = parseUiStateFromSearch(tree, '?source=s1&q=census');
+  assert.equal(directSource.section, 'data');
+  assert.equal(directSource.dataTab, 'sources');
+  assert.equal(directSource.sourceId, 'S1');
+  assert.equal(directSource.sourcesSearch, 'census');
+
+  // People directory filters and sort round-trip
+  const peopleUrl = buildUiStateUrl(
+    tree,
+    {
+      section: 'people',
+      rootPersonId: 'I1',
+      focusPersonId: 'I1',
+      selectedPersonId: null,
+      drawerTab: 'overview',
+      peopleSearch: 'orlandi',
+      peopleFilter: 'has_media',
+      peopleSurname: 'Orlandi',
+      peopleLine: 'paternal-grandfather',
+      peopleSort: 'birth',
+      peopleSortAsc: false,
+      viewMode: DEFAULT_VIEW_MODE,
+      ancestorDepth: DEFAULT_ANCESTOR_DEPTH,
+      descendantDepth: DEFAULT_DESCENDANT_DEPTH,
+      viewport: { zoom: 'fit' },
+    },
+    'https://example.org/orlandi/',
+    { defaultRootPersonId: 'I1' },
+  );
+  const parsedPeople = parseUiStateFromSearch(tree, new URL(peopleUrl).search);
+  assert.equal(parsedPeople.section, 'people');
+  assert.equal(parsedPeople.peopleSearch, 'orlandi');
+  assert.equal(parsedPeople.peopleFilter, 'has_media');
+  assert.equal(parsedPeople.peopleSurname, 'Orlandi');
+  assert.equal(parsedPeople.peopleLine, 'paternal-grandfather');
+  assert.equal(parsedPeople.peopleSort, 'birth');
+  assert.equal(parsedPeople.peopleSortAsc, false);
+
+  // Media gallery filters round-trip
+  const mediaGalleryUrl = buildUiStateUrl(
+    tree,
+    {
+      section: 'data',
+      dataTab: 'media',
+      mediaKind: 'videos',
+      mediaSearch: 'reunion',
+      rootPersonId: 'I1',
+      focusPersonId: 'I1',
+      selectedPersonId: null,
+      drawerTab: 'overview',
+      viewMode: DEFAULT_VIEW_MODE,
+      ancestorDepth: DEFAULT_ANCESTOR_DEPTH,
+      descendantDepth: DEFAULT_DESCENDANT_DEPTH,
+      viewport: { zoom: 'fit' },
+    },
+    'https://example.org/orlandi/',
+    { defaultRootPersonId: 'I1' },
+  );
+  const parsedGallery = parseUiStateFromSearch(tree, new URL(mediaGalleryUrl).search);
+  assert.equal(parsedGallery.section, 'data');
+  assert.equal(parsedGallery.dataTab, 'media');
+  assert.equal(parsedGallery.mediaKind, 'videos');
+  assert.equal(parsedGallery.mediaSearch, 'reunion');
+
+  // buildRootPersonUrl strips history, media, source, section, and hash
+  const cleanedRoot = buildRootPersonUrl(
+    tree,
+    'I2',
+    'https://example.org/orlandi/?history=elena-orlandi&track=paternal&print=letter&media=M1&section=people&q=foo#early-years',
+  );
+  assert.equal(cleanedRoot, 'https://example.org/orlandi/?root=marco-orlandi');
+});
+
+test('buildHeadingAnchorMap generates stable deduplicated anchors without section numbers', () => {
+  assert.equal(slugifyHeadingAnchor('3. Early Years in Michigan'), 'early-years-in-michigan');
+  const blocks = parseNoteBlocks([
+    '# Family History',
+    '## 1. Overview',
+    'Intro text.',
+    '## 2. Early Years',
+    '### Life in Town',
+    '## 3. Early Years',
+  ].join('\n'));
+  const anchors = buildHeadingAnchorMap(blocks);
+  assert.deepEqual([...anchors.values()], ['overview', 'early-years', 'life-in-town', 'early-years-2']);
 });

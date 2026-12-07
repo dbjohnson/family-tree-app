@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { BookOpen, Calendar, ExternalLink, FileText, Film, Globe, List, MapPin } from 'lucide-react';
+import { BookOpen, Calendar, Check, ExternalLink, FileText, Film, Globe, Link2, List, MapPin } from 'lucide-react';
 import type { FamilyTreeData, MediaItem, Person } from '../types/familyTree.ts';
 import { formatLifespan, formatShortPlace, isVideoMedia } from '../lib/dates.ts';
 import {
   applySectionNumberToTokens,
+  buildHeadingAnchorMap,
   collectSectionPersonIdsByHeadingIdx,
   extractCoverIntro,
   formatNumberedSectionLabel,
@@ -77,6 +78,8 @@ interface NoteContentProps {
   loadedStories?: LoadedStoriesState;
   onSelectPerson?: (personId: string) => void;
   onOpenMediaById?: (mediaId: string) => void;
+  onNavigateAnchor?: (anchorId: string) => void;
+  onCopyAnchorLink?: (anchorId: string) => void;
   peopleById?: Record<string, Person>;
   mediaById?: Record<string, MediaItem>;
 }
@@ -565,10 +568,13 @@ export const NoteContent: React.FC<NoteContentProps> = ({
   loadedStories,
   onSelectPerson,
   onOpenMediaById,
+  onNavigateAnchor,
+  onCopyAnchorLink,
   peopleById,
   mediaById,
 }) => {
   const [hoverState, setHoverState] = useState<HoverCardState | null>(null);
+  const [copiedAnchorId, setCopiedAnchorId] = useState<string | null>(null);
   const hoverTimerRef = useRef<number | null>(null);
   const headingRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const bottomSlotRef = useRef<HTMLDivElement | null>(null);
@@ -671,6 +677,11 @@ export const NoteContent: React.FC<NoteContentProps> = ({
       ? formatNumberedSectionLabel(bottomLabel, bottomSectionNumber)
       : bottomLabel;
 
+  const headingAnchorByBlockIdx = useMemo(
+    () => (showToc ? buildHeadingAnchorMap(blocks) : new Map<number, string>()),
+    [blocks, showToc],
+  );
+
   const tocItems = useMemo(() => {
     if (!showToc) return [];
     return blocks
@@ -680,11 +691,12 @@ export const NoteContent: React.FC<NoteContentProps> = ({
         const num = sectionNumberByBlockIdx.get(idx);
         return {
           blockIdx: idx,
+          anchorId: headingAnchorByBlockIdx.get(idx),
           label: num !== undefined ? formatNumberedSectionLabel(rawLabel, num) : rawLabel,
         };
       })
-      .filter((x): x is { blockIdx: number; label: string } => x !== null);
-  }, [blocks, showToc, sectionNumberByBlockIdx]);
+      .filter((x): x is { blockIdx: number; anchorId: string | undefined; label: string } => x !== null);
+  }, [blocks, showToc, sectionNumberByBlockIdx, headingAnchorByBlockIdx]);
 
   const appendixTocEntries = useMemo(
     () => (storiesAppendix ? getStoriesAppendixTocEntries(storiesAppendix) : []),
@@ -1159,54 +1171,60 @@ export const NoteContent: React.FC<NoteContentProps> = ({
           <ul className="space-y-1">
             {tocItems.map((item) => (
               <li key={item.blockIdx}>
-                <button
-                  type="button"
-                  onClick={() => {
+                <a
+                  href={item.anchorId ? `#${item.anchorId}` : undefined}
+                  onClick={(e) => {
+                    e.preventDefault();
                     headingRefs.current[item.blockIdx]?.scrollIntoView({
                       behavior: 'smooth',
                       block: 'start',
                     });
+                    if (item.anchorId) onNavigateAnchor?.(item.anchorId);
                   }}
-                  className="cursor-pointer text-left text-xs font-medium text-[#2C5B46] underline decoration-[#2C5B46]/35 underline-offset-2 transition hover:text-[#1D4030] hover:decoration-[#2C5B46]"
+                  className="inline-block cursor-pointer text-left text-xs font-medium text-[#2C5B46] underline decoration-[#2C5B46]/35 underline-offset-2 transition hover:text-[#1D4030] hover:decoration-[#2C5B46]"
                 >
                   {item.label}
-                </button>
+                </a>
               </li>
             ))}
             {resolvedBottomSlot && resolvedBottomLabel && (
               <li>
-                <button
-                  type="button"
-                  onClick={() => {
+                <a
+                  href="#migration-map"
+                  onClick={(e) => {
+                    e.preventDefault();
                     bottomSlotRef.current?.scrollIntoView({
                       behavior: 'smooth',
                       block: 'start',
                     });
+                    onNavigateAnchor?.('migration-map');
                   }}
-                  className="cursor-pointer text-left text-xs font-medium text-[#2C5B46] underline decoration-[#2C5B46]/35 underline-offset-2 transition hover:text-[#1D4030] hover:decoration-[#2C5B46]"
+                  className="inline-block cursor-pointer text-left text-xs font-medium text-[#2C5B46] underline decoration-[#2C5B46]/35 underline-offset-2 transition hover:text-[#1D4030] hover:decoration-[#2C5B46]"
                 >
                   {resolvedBottomLabel}
-                </button>
+                </a>
               </li>
             )}
             {appendixTocEntries.map((entry) => (
               <li key={entry.key} className={entry.indent ? 'pl-4' : ''}>
-                <button
-                  type="button"
-                  onClick={() => {
+                <a
+                  href={`#${entry.key}`}
+                  onClick={(e) => {
+                    e.preventDefault();
                     appendixAnchorRefs.current[entry.key]?.scrollIntoView({
                       behavior: 'smooth',
                       block: 'start',
                     });
+                    onNavigateAnchor?.(entry.key);
                   }}
-                  className={`cursor-pointer text-left underline decoration-[#2C5B46]/35 underline-offset-2 transition hover:text-[#1D4030] hover:decoration-[#2C5B46] ${
+                  className={`inline-block cursor-pointer text-left underline decoration-[#2C5B46]/35 underline-offset-2 transition hover:text-[#1D4030] hover:decoration-[#2C5B46] ${
                     entry.indent
                       ? 'text-[11.5px] font-normal text-[#3C5E4D]'
                       : 'text-xs font-medium text-[#2C5B46]'
                   }`}
                 >
                   {entry.label}
-                </button>
+                </a>
               </li>
             ))}
           </ul>
@@ -1215,7 +1233,7 @@ export const NoteContent: React.FC<NoteContentProps> = ({
     ) : null;
 
   const bottomNode = resolvedBottomSlot ? (
-    <div ref={bottomSlotRef} className="scroll-mt-3 pt-4">
+    <div id={!printable && showToc ? 'migration-map' : undefined} ref={bottomSlotRef} className="scroll-mt-3 pt-4">
       {resolvedBottomSlot}
     </div>
   ) : null;
@@ -1284,15 +1302,44 @@ export const NoteContent: React.FC<NoteContentProps> = ({
                 sectionNum !== undefined
                   ? applySectionNumberToTokens(block.tokens, sectionNum)
                   : block.tokens;
+              const headingAnchorId = !printable && showToc ? headingAnchorByBlockIdx.get(idx) : undefined;
               return (
                 <React.Fragment key={idx}>
                   <div
+                    id={headingAnchorId}
                     ref={(el) => {
                       if (block.level === 2) headingRefs.current[idx] = el;
                     }}
-                    className={`${sizeClass} ${showHeadingChips ? 'flex flex-wrap items-center gap-x-2 gap-y-1' : ''}`}
+                    className={`group ${sizeClass} ${showHeadingChips || headingAnchorId ? 'flex flex-wrap items-center gap-x-2 gap-y-1' : ''}`}
                   >
                     <span>{renderTokens(headingTokens, baseTokenOpts)}</span>
+                    {headingAnchorId && (
+                      <a
+                        href={`#${headingAnchorId}`}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          onNavigateAnchor?.(headingAnchorId);
+                          onCopyAnchorLink?.(headingAnchorId);
+                          setCopiedAnchorId(headingAnchorId);
+                          window.setTimeout(() => {
+                            setCopiedAnchorId((cur) => (cur === headingAnchorId ? null : cur));
+                          }, 1800);
+                        }}
+                        title="Copy link to this section"
+                        aria-label="Copy link to this section"
+                        className={`inline-flex h-5 w-5 items-center justify-center rounded font-sans text-[#6B736D] transition hover:bg-[#ECE5D8] hover:text-[#2C5B46] ${
+                          copiedAnchorId === headingAnchorId
+                            ? 'text-[#2C5B46] opacity-100'
+                            : 'opacity-0 focus:opacity-100 group-hover:opacity-100'
+                        }`}
+                      >
+                        {copiedAnchorId === headingAnchorId ? (
+                          <Check className="h-3.5 w-3.5 text-[#2C5B46]" />
+                        ) : (
+                          <Link2 className="h-3.5 w-3.5" />
+                        )}
+                      </a>
+                    )}
                     {showHeadingChips && (
                       <span className="inline-flex flex-wrap items-center gap-1 font-sans font-normal tracking-normal">
                         <GrandparentLineChips
@@ -1412,6 +1459,7 @@ export const NoteContent: React.FC<NoteContentProps> = ({
             registerAnchorRef={(key, el) => {
               appendixAnchorRefs.current[key] = el;
             }}
+            onNavigateAnchor={onNavigateAnchor}
           />
         )}
       </div>

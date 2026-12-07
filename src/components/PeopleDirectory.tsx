@@ -17,33 +17,67 @@ import {
   type GrandparentSlot,
 } from '../lib/relationships.ts';
 import { getAllMediaForPerson, getPrimaryPortrait } from '../lib/treeOps.ts';
+import type { PeopleFilterKind, PeopleSortKey } from '../lib/urlState.ts';
 import { GrandparentLineChips } from './GrandparentLineChip.tsx';
 import { PersonAvatar } from './PersonAvatar.tsx';
 
 interface PeopleDirectoryProps {
   data: FamilyTreeData;
   selectedPersonId: string | null;
+  search?: string;
+  filter?: PeopleFilterKind;
+  surnameFilter?: string;
+  lineFilter?: GrandparentSlot | '';
+  sortKey?: PeopleSortKey;
+  sortAsc?: boolean;
+  onChangeSearch?: (value: string) => void;
+  onChangeFilter?: (value: PeopleFilterKind) => void;
+  onChangeSurnameFilter?: (value: string) => void;
+  onChangeLineFilter?: (value: GrandparentSlot | '') => void;
+  onChangeSort?: (key: PeopleSortKey, asc: boolean) => void;
   onSelectPerson: (personId: string) => void;
   onFocusInTree: (personId: string) => void;
   onAddNewPerson: () => void;
 }
 
-type FilterKind = 'all' | 'living' | 'deceased' | 'has_media' | 'disconnected';
-type SortKey = 'name' | 'birth' | 'death';
+type FilterKind = PeopleFilterKind;
+type SortKey = PeopleSortKey;
 
 export const PeopleDirectory: React.FC<PeopleDirectoryProps> = ({
   data,
   selectedPersonId,
+  search: controlledSearch,
+  filter: controlledFilter,
+  surnameFilter: controlledSurnameFilter,
+  lineFilter: controlledLineFilter,
+  sortKey: controlledSortKey,
+  sortAsc: controlledSortAsc,
+  onChangeSearch,
+  onChangeFilter,
+  onChangeSurnameFilter,
+  onChangeLineFilter,
+  onChangeSort,
   onSelectPerson,
   onFocusInTree,
   onAddNewPerson,
 }) => {
-  const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<FilterKind>('all');
-  const [surnameFilter, setSurnameFilter] = useState('');
-  const [lineFilter, setLineFilter] = useState<GrandparentSlot | ''>('');
-  const [sortKey, setSortKey] = useState<SortKey>('name');
-  const [sortAsc, setSortAsc] = useState(true);
+  const [localSearch, setLocalSearch] = useState('');
+  const [localFilter, setLocalFilter] = useState<FilterKind>('all');
+  const [localSurnameFilter, setLocalSurnameFilter] = useState('');
+  const [localLineFilter, setLocalLineFilter] = useState<GrandparentSlot | ''>('');
+  const [localSortKey, setLocalSortKey] = useState<SortKey>('name');
+  const [localSortAsc, setLocalSortAsc] = useState(true);
+
+  const search = controlledSearch ?? localSearch;
+  const setSearch = onChangeSearch ?? setLocalSearch;
+  const filter = controlledFilter ?? localFilter;
+  const setFilter = onChangeFilter ?? setLocalFilter;
+  const surnameFilter = controlledSurnameFilter ?? localSurnameFilter;
+  const setSurnameFilter = onChangeSurnameFilter ?? setLocalSurnameFilter;
+  const lineFilter = controlledLineFilter ?? localLineFilter;
+  const setLineFilter = onChangeLineFilter ?? setLocalLineFilter;
+  const sortKey = controlledSortKey ?? localSortKey;
+  const sortAsc = controlledSortAsc ?? localSortAsc;
 
   const stats = useMemo(() => computeTreeStats(data), [data]);
   const disconnectedIds = useMemo(
@@ -137,10 +171,12 @@ export const PeopleDirectory: React.FC<PeopleDirectoryProps> = ({
   ]);
 
   const toggleSort = (key: SortKey) => {
-    if (sortKey === key) setSortAsc((v) => !v);
-    else {
-      setSortKey(key);
-      setSortAsc(true);
+    const nextAsc = sortKey === key ? !sortAsc : true;
+    if (onChangeSort) {
+      onChangeSort(key, nextAsc);
+    } else {
+      setLocalSortKey(key);
+      setLocalSortAsc(nextAsc);
     }
   };
 

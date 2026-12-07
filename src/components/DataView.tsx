@@ -13,7 +13,7 @@ import {
 import type { FamilyTreeData, MediaItem, SourceRecord } from '../types/familyTree.ts';
 import type { VisitorAdminResponse } from '../types/visitors.ts';
 import type { SeedBaseline } from '../lib/seedDiff.ts';
-import type { DataSubTab } from '../lib/urlState.ts';
+import type { DataSubTab, MediaFilterKind } from '../lib/urlState.ts';
 import type { MediaUploadBatchResult, MediaUploadProgress } from '../lib/mediaUpload.ts';
 import type { LightboxMediaEntry } from './MediaLightbox.tsx';
 import { StatsView } from './StatsView.tsx';
@@ -26,6 +26,14 @@ interface DataViewProps {
   data: FamilyTreeData;
   activeTab: DataSubTab;
   onChangeTab: (tab: DataSubTab) => void;
+  mediaKind?: MediaFilterKind;
+  mediaSearch?: string;
+  onChangeMediaKind?: (kind: MediaFilterKind) => void;
+  onChangeMediaSearch?: (query: string) => void;
+  selectedSourceId?: string | null;
+  sourcesSearch?: string;
+  onSelectSource?: (sourceId: string | null) => void;
+  onChangeSourcesSearch?: (query: string) => void;
   readOnly: boolean;
   isHostedBuild: boolean;
   seedBaseline?: SeedBaseline | null;
@@ -55,6 +63,14 @@ export const DataView: React.FC<DataViewProps> = ({
   data,
   activeTab,
   onChangeTab,
+  mediaKind,
+  mediaSearch,
+  onChangeMediaKind,
+  onChangeMediaSearch,
+  selectedSourceId,
+  sourcesSearch,
+  onSelectSource,
+  onChangeSourcesSearch,
   readOnly,
   isHostedBuild,
   seedBaseline,
@@ -159,6 +175,10 @@ export const DataView: React.FC<DataViewProps> = ({
         {activeTab === 'media' && (
           <MediaGallery
             data={data}
+            kind={mediaKind}
+            search={mediaSearch}
+            onChangeKind={onChangeMediaKind}
+            onChangeSearch={onChangeMediaSearch}
             onOpenMedia={onOpenMedia}
             onRequireContributor={onRequireContributor}
             onUploadStandaloneMedia={onUploadStandaloneMedia}
@@ -168,6 +188,10 @@ export const DataView: React.FC<DataViewProps> = ({
         {activeTab === 'sources' && (
           <SourcesView
             data={data}
+            selectedSourceId={selectedSourceId}
+            search={sourcesSearch}
+            onSelectSource={onSelectSource}
+            onChangeSearch={onChangeSourcesSearch}
             onSelectPerson={onSelectPerson}
             onOpenMedia={onOpenMedia}
             onRequireContributor={onRequireContributor}

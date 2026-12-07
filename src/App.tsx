@@ -12,6 +12,8 @@ import {
   Users,
 } from 'lucide-react';
 import type { FamilyTreeData, MediaItem, Person } from './types/familyTree.ts';
+import type { HistoryBranchFilter } from './lib/ancestorHistory.ts';
+import type { GrandparentSlot } from './lib/relationships.ts';
 import type { TreeViewMode } from './lib/treeLayout.ts';
 import {
   addChildToFamily,
@@ -40,6 +42,7 @@ import { PeopleDirectory } from './components/PeopleDirectory.tsx';
 import { DataView } from './components/DataView.tsx';
 import { packGedcom } from './lib/gedcom.ts';
 import {
+  buildMediaUrl,
   buildUiStateUrl,
   DEFAULT_ANCESTOR_DEPTH,
   DEFAULT_SHOW_SIBLINGS,
@@ -52,6 +55,10 @@ import {
   type CanvasViewportState,
   type DataSubTab,
   type DrawerTab,
+  type HistoryPrintLayout,
+  type MediaFilterKind,
+  type PeopleFilterKind,
+  type PeopleSortKey,
 } from './lib/urlState.ts';
 import {
   clearAdminToken,
@@ -168,10 +175,33 @@ export function App() {
   const [focusPersonId, setFocusPersonId] = useState<string>('');
   const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
   const [historyPersonId, setHistoryPersonId] = useState<string | null>(null);
+  const [historyTrack, setHistoryTrack] = useState<HistoryBranchFilter>('all');
+  const [historyPrintLayout, setHistoryPrintLayout] = useState<HistoryPrintLayout | null>(null);
+  const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('overview');
+  const [peopleSearch, setPeopleSearch] = useState('');
+  const [peopleFilter, setPeopleFilter] = useState<PeopleFilterKind>('all');
+  const [peopleSurname, setPeopleSurname] = useState('');
+  const [peopleLine, setPeopleLine] = useState<GrandparentSlot | ''>('');
+  const [peopleSort, setPeopleSort] = useState<PeopleSortKey>('name');
+  const [peopleSortAsc, setPeopleSortAsc] = useState(true);
+  const [mediaKind, setMediaKind] = useState<MediaFilterKind>('all');
+  const [mediaSearch, setMediaSearch] = useState('');
+  const [sourcesSearch, setSourcesSearch] = useState('');
   const selectPerson = useCallback((id: string | null) => {
     setSelectedPersonId(id);
     setDrawerTab('overview');
+  }, []);
+  const openHistory = useCallback((id: string) => {
+    setHistoryPersonId(id);
+    setHistoryTrack('all');
+    setHistoryPrintLayout(null);
+    selectPerson(null);
+  }, [selectPerson]);
+  const closeHistory = useCallback(() => {
+    setHistoryPersonId(null);
+    setHistoryTrack('all');
+    setHistoryPrintLayout(null);
   }, []);
   const [focusHistory, setFocusHistory] = useState<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
@@ -186,6 +216,9 @@ export function App() {
   const viewportCommandSeqRef = useRef(0);
   const defaultRootPersonIdRef = useRef<string>('');
   const urlHydratedRef = useRef(false);
+  const lastNavKeyRef = useRef<string | null>(null);
+  const lastHistoryDocKeyRef = useRef<string>('');
+  const suppressNextPushRef = useRef(false);
 
   // Modals & Menus
   const [searchOpen, setSearchOpen] = useState(false);
@@ -259,7 +292,9 @@ export function App() {
   const applyParsedUrlState = useCallback((loaded: FamilyTreeData, search: string, isInitial: boolean) => {
     if (isInitial) {
       defaultRootPersonIdRef.current = getDefaultRootPersonId(loaded);
+      lastNavKeyRef.current = null;
     }
+    suppressNextPushRef.current = true;
     const defaultRoot = defaultRootPersonIdRef.current || getDefaultRootPersonId(loaded);
     const parsed = parseUiStateFromSearch(loaded, search);
     const root = parsed.rootPersonId || defaultRoot;
@@ -281,6 +316,28 @@ export function App() {
     setDrawerTab(parsed.drawerTab);
     setFocusPersonId(focus);
     setSelectedPersonId(selected);
+    setHistoryPersonId(parsed.historyPersonId);
+    setHistoryTrack(parsed.historyTrack);
+    setHistoryPrintLayout(parsed.historyPrintLayout);
+    setSelectedSourceId(parsed.sourceId);
+    setPeopleSearch(parsed.peopleSearch);
+    setPeopleFilter(parsed.peopleFilter);
+    setPeopleSurname(parsed.peopleSurname);
+    setPeopleLine(parsed.peopleLine);
+    setPeopleSort(parsed.peopleSort);
+    setPeopleSortAsc(parsed.peopleSortAsc);
+    setMediaKind(parsed.mediaKind);
+    setMediaSearch(parsed.mediaSearch);
+    setSourcesSearch(parsed.sourcesSearch);
+    setLightboxState((prev) => {
+      if (!parsed.mediaId || !effectiveData.media[parsed.mediaId]) return null;
+      const item = effectiveData.media[parsed.mediaId];
+      if (prev?.gallery?.some((entry) => entry.item.id === item.id)) {
+        const match = prev.gallery.find((entry) => entry.item.id === item.id);
+        return { item, contextNote: match?.contextNote, gallery: prev.gallery };
+      }
+      return { item };
+    });
     setViewportState(parsed.viewport);
     if (parsed.viewport.zoom !== undefined) {
       setViewportCommand({ ...parsed.viewport, id: ++viewportCommandSeqRef.current });
@@ -310,9 +367,33 @@ export function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, [data, applyParsedUrlState]);
 
-  // Keep the browser URL continuously in sync with linkable UI state (layout, depths, focus, selection, tab, zoom)
+  // Keep the browser URL continuously in sync with linkable UI state
   useEffect(() => {
     if (!data || !urlHydratedRef.current || typeof window === 'undefined') return;
+    const activeMediaId = lightboxState?.item.id ?? null;
+    const navKey = [
+      section,
+      section === 'data' ? dataTab : '',
+      data.meta.rootPersonId,
+      focusPersonId,
+      selectedPersonId || '',
+      selectedPersonId ? drawerTab : '',
+      historyPersonId || '',
+      historyPersonId ? historyTrack : '',
+      historyPersonId ? (historyPrintLayout || '') : '',
+      activeMediaId || '',
+      section === 'data' && dataTab === 'sources' ? (selectedSourceId || '') : '',
+    ].join('|');
+
+    const historyDocKey = historyPersonId ? `${historyPersonId}|${historyTrack}` : '';
+    const isInitialSync = lastNavKeyRef.current === null;
+    const isPopSync = suppressNextPushRef.current;
+    const historyDocChanged =
+      !isInitialSync &&
+      !isPopSync &&
+      lastHistoryDocKeyRef.current !== '' &&
+      lastHistoryDocKeyRef.current !== historyDocKey;
+
     const nextUrl = buildUiStateUrl(
       data,
       {
@@ -322,6 +403,20 @@ export function App() {
         focusPersonId,
         selectedPersonId,
         drawerTab,
+        historyPersonId,
+        historyTrack,
+        historyPrintLayout,
+        mediaId: activeMediaId,
+        sourceId: selectedSourceId,
+        peopleSearch,
+        peopleFilter,
+        peopleSurname,
+        peopleLine,
+        peopleSort,
+        peopleSortAsc,
+        mediaKind,
+        mediaSearch,
+        sourcesSearch,
         viewMode,
         ancestorDepth,
         descendantDepth,
@@ -329,10 +424,23 @@ export function App() {
         viewport: viewportState,
       },
       window.location.href,
-      { defaultRootPersonId: defaultRootPersonIdRef.current },
+      {
+        defaultRootPersonId: defaultRootPersonIdRef.current,
+        ...(historyDocChanged ? { hash: '' } : {}),
+      },
     );
+
+    const shouldPush = !isInitialSync && !isPopSync && navKey !== lastNavKeyRef.current;
+    lastNavKeyRef.current = navKey;
+    lastHistoryDocKeyRef.current = historyDocKey;
+    suppressNextPushRef.current = false;
+
     if (nextUrl !== window.location.href) {
-      window.history.replaceState(null, '', nextUrl);
+      if (shouldPush) {
+        window.history.pushState(null, '', nextUrl);
+      } else {
+        window.history.replaceState(null, '', nextUrl);
+      }
     }
   }, [
     data,
@@ -341,6 +449,20 @@ export function App() {
     focusPersonId,
     selectedPersonId,
     drawerTab,
+    historyPersonId,
+    historyTrack,
+    historyPrintLayout,
+    lightboxState?.item.id,
+    selectedSourceId,
+    peopleSearch,
+    peopleFilter,
+    peopleSurname,
+    peopleLine,
+    peopleSort,
+    peopleSortAsc,
+    mediaKind,
+    mediaSearch,
+    sourcesSearch,
     viewMode,
     ancestorDepth,
     descendantDepth,
@@ -372,6 +494,20 @@ export function App() {
         focusPersonId,
         selectedPersonId,
         drawerTab,
+        historyPersonId,
+        historyTrack,
+        historyPrintLayout,
+        mediaId: lightboxState?.item.id ?? null,
+        sourceId: selectedSourceId,
+        peopleSearch,
+        peopleFilter,
+        peopleSurname,
+        peopleLine,
+        peopleSort,
+        peopleSortAsc,
+        mediaKind,
+        mediaSearch,
+        sourcesSearch,
         viewMode,
         ancestorDepth,
         descendantDepth,
@@ -389,6 +525,20 @@ export function App() {
     focusPersonId,
     selectedPersonId,
     drawerTab,
+    historyPersonId,
+    historyTrack,
+    historyPrintLayout,
+    lightboxState?.item.id,
+    selectedSourceId,
+    peopleSearch,
+    peopleFilter,
+    peopleSurname,
+    peopleLine,
+    peopleSort,
+    peopleSortAsc,
+    mediaKind,
+    mediaSearch,
+    sourcesSearch,
     viewMode,
     ancestorDepth,
     descendantDepth,
@@ -991,9 +1141,9 @@ export function App() {
       navigateFocus(id);
       setSection('tree');
       selectPerson(null);
-      setHistoryPersonId(null);
+      closeHistory();
     },
-    [navigateFocus, selectPerson],
+    [navigateFocus, selectPerson, closeHistory],
   );
 
   const mediaBacklinks = useMemo(
@@ -1184,7 +1334,9 @@ export function App() {
       defaultRootPersonIdRef.current = root;
       setFocusPersonId(root);
       selectPerson(root);
-      setHistoryPersonId(null);
+      closeHistory();
+      setSelectedSourceId(null);
+      setLightboxState(null);
       setPast([]);
       setFuture([]);
       setSaveState('saved');
@@ -1468,6 +1620,20 @@ export function App() {
             <PeopleDirectory
               data={data}
               selectedPersonId={selectedPersonId}
+              search={peopleSearch}
+              filter={peopleFilter}
+              surnameFilter={peopleSurname}
+              lineFilter={peopleLine}
+              sortKey={peopleSort}
+              sortAsc={peopleSortAsc}
+              onChangeSearch={setPeopleSearch}
+              onChangeFilter={setPeopleFilter}
+              onChangeSurnameFilter={setPeopleSurname}
+              onChangeLineFilter={setPeopleLine}
+              onChangeSort={(nextKey, nextAsc) => {
+                setPeopleSort(nextKey);
+                setPeopleSortAsc(nextAsc);
+              }}
               onSelectPerson={selectPerson}
               onFocusInTree={handleFocusInTree}
               onAddNewPerson={() =>
@@ -1481,6 +1647,14 @@ export function App() {
               data={data}
               activeTab={dataTab}
               onChangeTab={handleNavigateDataTab}
+              mediaKind={mediaKind}
+              mediaSearch={mediaSearch}
+              onChangeMediaKind={setMediaKind}
+              onChangeMediaSearch={setMediaSearch}
+              selectedSourceId={selectedSourceId}
+              sourcesSearch={sourcesSearch}
+              onSelectSource={setSelectedSourceId}
+              onChangeSourcesSearch={setSourcesSearch}
               readOnly={readOnly}
               isHostedBuild={isHostedBuild}
               seedBaseline={seedBaseline}
@@ -1524,12 +1698,17 @@ export function App() {
         <HistoryReaderView
           data={data}
           personId={historyPersonId}
+          defaultRootPersonId={defaultRootPersonIdRef.current}
+          track={historyTrack}
+          onChangeTrack={setHistoryTrack}
+          printLayout={historyPrintLayout}
+          onChangePrintLayout={setHistoryPrintLayout}
           readOnly={readOnly}
           hasOverlayOpen={Boolean(
             selectedPersonId || addRelativeState || searchOpen || lightboxState || contributorPromptMode,
           )}
           onRequireContributor={readOnly ? undefined : requireContributor}
-          onClose={() => setHistoryPersonId(null)}
+          onClose={closeHistory}
           onSelectPerson={selectPerson}
           onFocusPerson={handleFocusInTree}
           onUpdatePerson={(id, updater) => commitChange(updatePerson(data, id, updater))}
@@ -1554,10 +1733,7 @@ export function App() {
           onRequireContributor={readOnly ? undefined : requireContributor}
           onClose={() => selectPerson(null)}
           onSelectPerson={selectPerson}
-          onOpenHistory={(id) => {
-            setHistoryPersonId(id);
-            selectPerson(null);
-          }}
+          onOpenHistory={openHistory}
           onFocusPerson={handleFocusInTree}
           onSetRootPerson={(id) => {
             const next: FamilyTreeData = {
@@ -1569,26 +1745,6 @@ export function App() {
             } else {
               commitChange(next, { trackChange: false });
             }
-            if (typeof window !== 'undefined') {
-              const nextUrl = buildUiStateUrl(
-                next,
-                {
-                  section,
-                  rootPersonId: id,
-                  focusPersonId,
-                  selectedPersonId,
-                  drawerTab,
-                  viewMode,
-                  ancestorDepth,
-                  descendantDepth,
-                  showSiblings,
-                  viewport: viewportState,
-                },
-                window.location.href,
-                { defaultRootPersonId: defaultRootPersonIdRef.current, alwaysIncludeRoot: true },
-              );
-              window.history.pushState({ root: id }, '', nextUrl);
-            }
           }}
           onUpdatePerson={(id, updater) => commitChange(updatePerson(data, id, updater))}
           onDeletePerson={(id) => {
@@ -1596,7 +1752,7 @@ export function App() {
             commitChange(next);
             selectPerson(null);
             if (historyPersonId === id) {
-              setHistoryPersonId(null);
+              closeHistory();
             }
             if (focusPersonId === id) {
               navigateFocus(next.meta.rootPersonId);
@@ -1714,6 +1870,7 @@ export function App() {
             if (centerTree) {
               navigateFocus(id);
               setSection('tree');
+              closeHistory();
             }
           }}
           onOpenMedia={(item) => setLightboxState({ item })}
@@ -1751,6 +1908,14 @@ export function App() {
             linkedPeople={mediaBacklinks.get(lightboxState.item.id) || []}
             allPeople={Object.values(data.people)}
             onClose={() => setLightboxState(null)}
+            onCopyLink={() => {
+              if (typeof window === 'undefined') return;
+              const shareUrl = buildMediaUrl(data, lightboxState.item.id, window.location.href, {
+                rootPersonId: data.meta.rootPersonId,
+                defaultRootPersonId: defaultRootPersonIdRef.current,
+              });
+              void navigator.clipboard?.writeText(shareUrl);
+            }}
             onSelectPerson={(id) => {
               selectPerson(id);
               navigateFocus(id);

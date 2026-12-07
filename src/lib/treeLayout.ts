@@ -1012,22 +1012,25 @@ function measureDescendants(
     let accLeft: number[] = [];
     let accRight: number[] = [];
 
+    const familyGroupGap = Math.round(getVertMetrics(depth + 1, scaled).hGap * 0.75);
     for (let idx = 0; idx < flatChildren.length; idx++) {
-      const { box } = flatChildren[idx];
+      const { fi, box } = flatChildren[idx];
       let offset = 0;
       if (idx > 0) {
+        const extraGroupGap = fi !== flatChildren[idx - 1].fi ? familyGroupGap : 0;
         if (contour) {
           const shared = Math.min(accRight.length, box.leftContour.length);
           offset = -Infinity;
           for (let lvl = 0; lvl < shared; lvl++) {
-            const gap = getVertMetrics(depth + 1 + lvl, scaled).hGap;
+            const gap = getVertMetrics(depth + 1 + lvl, scaled).hGap + (lvl === 0 ? extraGroupGap : 0);
             offset = Math.max(offset, accRight[lvl] - box.leftContour[lvl] + gap);
           }
           if (!Number.isFinite(offset)) {
-            offset = accRight[0] - box.leftContour[0] + getVertMetrics(depth + 1, scaled).hGap;
+            offset =
+              accRight[0] - box.leftContour[0] + getVertMetrics(depth + 1, scaled).hGap + extraGroupGap;
           }
         } else {
-          const gap = getVertMetrics(depth + 1, scaled).hGap;
+          const gap = getVertMetrics(depth + 1, scaled).hGap + extraGroupGap;
           const prevMax = Math.max(...accRight);
           const curMin = Math.min(...box.leftContour);
           offset = prevMax - curMin + gap;
@@ -1050,8 +1053,23 @@ function measureDescendants(
       accRight = nextRight;
     }
 
-    // Center child block under anchorMidX (union midpoint if 1 spouse, else person center 0)
-    const anchorMidX = spouseCount === 1 && families[0]?.spouseId ? m.w / 2 + m.spouseGap / 2 : 0;
+    // Center child block under the midpoint of the active family union anchors
+    const activeAnchorXs: number[] = [];
+    let spouseIdx = 0;
+    let curSpouseLeft = m.w / 2 + m.spouseGap;
+    for (const f of families) {
+      let anchorX = 0;
+      if (f.spouseId) {
+        anchorX = spouseIdx === 0 ? m.w / 2 + m.spouseGap / 2 : curSpouseLeft + m.w / 2;
+        curSpouseLeft += m.w + m.spouseGap;
+        spouseIdx++;
+      }
+      if (f.children.length > 0) {
+        activeAnchorXs.push(anchorX);
+      }
+    }
+    const anchorMidX =
+      activeAnchorXs.length > 0 ? (Math.min(...activeAnchorXs) + Math.max(...activeAnchorXs)) / 2 : 0;
     const spanCenter = (rawOffsets[0] + rawOffsets[rawOffsets.length - 1]) / 2;
     const shift = anchorMidX - spanCenter;
 
@@ -1118,24 +1136,46 @@ function placeDescendants(
   const nextDepth = box.depth + 1;
   const childY = getVertDescRowTopY(nextDepth, scaled);
   const nextM = getVertMetrics(nextDepth, scaled);
-  const busY = topY + box.cardH + nextM.vGap / 2;
+  const defaultBusY = topY + box.cardH + nextM.vGap / 2;
+
+  const activeFamilyIds = box.families.filter((f) => f.children.length > 0).map((f) => f.familyId);
+  const familyBusY = new Map<string, number>();
+  if (activeFamilyIds.length <= 1) {
+    for (const fid of activeFamilyIds) {
+      familyBusY.set(fid, defaultBusY);
+    }
+  } else {
+    const pad = Math.max(8, Math.round(nextM.vGap * 0.26));
+    const laneTopY = topY + box.cardH + pad;
+    const laneBotY = childY - pad;
+    activeFamilyIds.forEach((fid, rank) => {
+      const y =
+        laneBotY >= laneTopY
+          ? laneTopY + (rank / (activeFamilyIds.length - 1)) * (laneBotY - laneTopY)
+          : defaultBusY;
+      familyBusY.set(fid, y);
+    });
+  }
 
   const familyUnionX = new Map<string, { x: number; y: number }>();
   const familyChildPathBase = new Map<string, { parentKey: string; prefixD: string }>();
   const familyMarriageBadge = new Map<string, MarriageBadge>();
   let curSpouseX = personX + box.cardW + box.spouseGap;
+  let spouseIdx = 0;
 
   for (let i = 0; i < box.families.length; i++) {
     const fam = box.families[i];
+    const famBusY = familyBusY.get(fam.familyId) ?? defaultBusY;
     if (fam.spouseId) {
+      const isPrimarySpouse = spouseIdx === 0;
       const spouseKey = `${keyPrefix}-sp-${i}-${fam.spouseId}`;
-      const leftEdge = i === 0 ? personX + box.cardW : curSpouseX - box.spouseGap;
+      const leftEdge = isPrimarySpouse ? personX + box.cardW : curSpouseX - box.spouseGap;
       const midY = topY + box.cardH / 2;
       const unionX = curSpouseX - box.spouseGap / 2;
-      const spouseEdgeD =
-        i === 0
-          ? `M ${personX + box.cardW} ${midY} L ${curSpouseX} ${midY}`
-          : `M ${personCenterX} ${topY} L ${personCenterX} ${topY - 12} L ${curSpouseX + box.cardW / 2} ${topY - 12} L ${curSpouseX + box.cardW / 2} ${topY}`;
+      const bridgeY = topY - 12 - Math.max(0, spouseIdx - 1) * 10;
+      const spouseEdgeD = isPrimarySpouse
+        ? `M ${personX + box.cardW} ${midY} L ${curSpouseX} ${midY}`
+        : `M ${personCenterX} ${topY} L ${personCenterX} ${bridgeY} L ${curSpouseX + box.cardW / 2} ${bridgeY} L ${curSpouseX + box.cardW / 2} ${topY}`;
 
       nodes.push({
         key: spouseKey,
@@ -1161,8 +1201,8 @@ function placeDescendants(
         const badge: MarriageBadge = {
           key: `desc-marr-${keyPrefix}-${i}`,
           familyId: fam.familyId,
-          x: i === 0 ? unionX : curSpouseX + box.cardW / 2,
-          y: i === 0 ? topY - 11 : topY - 14,
+          x: isPrimarySpouse ? unionX : curSpouseX + box.cardW / 2,
+          y: isPrimarySpouse ? topY - 11 : bridgeY - 2,
           label: `m. ${fam.marriageYear}`,
           relatedNodeKeys: [spouseKey],
         };
@@ -1171,29 +1211,30 @@ function placeDescendants(
       }
 
       const union = {
-        x: i === 0 ? (leftEdge + curSpouseX) / 2 : curSpouseX + box.cardW / 2,
-        y: i === 0 ? midY : topY + box.cardH,
+        x: isPrimarySpouse ? (leftEdge + curSpouseX) / 2 : curSpouseX + box.cardW / 2,
+        y: isPrimarySpouse ? midY : topY + box.cardH,
       };
       familyUnionX.set(fam.familyId, union);
 
-      if (i === 0) {
+      if (isPrimarySpouse) {
         familyChildPathBase.set(fam.familyId, {
           parentKey: selfKey,
-          prefixD: `M ${personX + box.cardW} ${midY} L ${union.x} ${midY} L ${union.x} ${busY}`,
+          prefixD: `M ${personX + box.cardW} ${midY} L ${union.x} ${midY} L ${union.x} ${famBusY}`,
         });
       } else {
         familyChildPathBase.set(fam.familyId, {
           parentKey: spouseKey,
-          prefixD: `M ${union.x} ${union.y} L ${union.x} ${busY}`,
+          prefixD: `M ${union.x} ${union.y} L ${union.x} ${famBusY}`,
         });
       }
 
       curSpouseX += box.cardW + box.spouseGap;
+      spouseIdx++;
     } else {
       familyUnionX.set(fam.familyId, { x: personCenterX, y: topY + box.cardH });
       familyChildPathBase.set(fam.familyId, {
         parentKey: selfKey,
-        prefixD: `M ${personCenterX} ${topY + box.cardH} L ${personCenterX} ${busY}`,
+        prefixD: `M ${personCenterX} ${topY + box.cardH} L ${personCenterX} ${famBusY}`,
       });
     }
   }
@@ -1201,10 +1242,11 @@ function placeDescendants(
   for (let fi = 0; fi < box.families.length; fi++) {
     const fam = box.families[fi];
     if (fam.children.length === 0) continue;
+    const famBusY = familyBusY.get(fam.familyId) ?? defaultBusY;
     const union = familyUnionX.get(fam.familyId) || { x: personCenterX, y: topY + box.cardH };
     const pathBase = familyChildPathBase.get(fam.familyId) || {
       parentKey: selfKey,
-      prefixD: `M ${union.x} ${union.y} L ${union.x} ${busY}`,
+      prefixD: `M ${union.x} ${union.y} L ${union.x} ${famBusY}`,
     };
     const marriageBadge = familyMarriageBadge.get(fam.familyId);
     const childCenters: number[] = [];
@@ -1213,7 +1255,7 @@ function placeDescendants(
       const cbox = fam.children[ci];
       const cCenterX = personCenterX + box.childOffsetsX[fi][ci];
       const childKeyPrefix = `${keyPrefix}C${fi}_${ci}`;
-      const childEdgeD = `${pathBase.prefixD} L ${cCenterX} ${busY} L ${cCenterX} ${childY}`;
+      const childEdgeD = `${pathBase.prefixD} L ${cCenterX} ${famBusY} L ${cCenterX} ${childY}`;
       if (marriageBadge) {
         marriageBadge.relatedNodeKeys?.push(`${childKeyPrefix}-${cbox.personId}`);
       }
@@ -1239,7 +1281,7 @@ function placeDescendants(
       edges.push({
         key: `desc-stem-${keyPrefix}-${fi}`,
         kind: 'parent-child',
-        d: `M ${union.x} ${union.y} L ${union.x} ${busY}`,
+        d: `M ${union.x} ${union.y} L ${union.x} ${famBusY}`,
       });
       const busLeft = Math.min(union.x, minC);
       const busRight = Math.max(union.x, maxC);
@@ -1247,14 +1289,14 @@ function placeDescendants(
         edges.push({
           key: `desc-bus-${keyPrefix}-${fi}`,
           kind: 'parent-child',
-          d: `M ${busLeft} ${busY} L ${busRight} ${busY}`,
+          d: `M ${busLeft} ${famBusY} L ${busRight} ${famBusY}`,
         });
       }
       childCenters.forEach((cx, ci) => {
         edges.push({
           key: `desc-drop-${keyPrefix}-${fi}-${ci}`,
           kind: 'parent-child',
-          d: `M ${cx} ${busY} L ${cx} ${childY}`,
+          d: `M ${cx} ${famBusY} L ${cx} ${childY}`,
         });
       });
     }
@@ -1669,22 +1711,25 @@ function measureHorizDescendants(
     let accTop: number[] = [];
     let accBot: number[] = [];
 
+    const familyGroupGap = Math.round(getHorizMetrics(depth + 1, scaled).rowGap * 1.15);
     for (let idx = 0; idx < flatChildren.length; idx++) {
-      const { box } = flatChildren[idx];
+      const { fi, box } = flatChildren[idx];
       let offset = 0;
       if (idx > 0) {
+        const extraGroupGap = fi !== flatChildren[idx - 1].fi ? familyGroupGap : 0;
         if (contour) {
           const shared = Math.min(accBot.length, box.topContour.length);
           offset = -Infinity;
           for (let lvl = 0; lvl < shared; lvl++) {
-            const gap = getHorizMetrics(depth + 1 + lvl, scaled).rowGap;
+            const gap = getHorizMetrics(depth + 1 + lvl, scaled).rowGap + (lvl === 0 ? extraGroupGap : 0);
             offset = Math.max(offset, accBot[lvl] - box.topContour[lvl] + gap);
           }
           if (!Number.isFinite(offset)) {
-            offset = accBot[0] - box.topContour[0] + getHorizMetrics(depth + 1, scaled).rowGap;
+            offset =
+              accBot[0] - box.topContour[0] + getHorizMetrics(depth + 1, scaled).rowGap + extraGroupGap;
           }
         } else {
-          const gap = getHorizMetrics(depth + 1, scaled).rowGap;
+          const gap = getHorizMetrics(depth + 1, scaled).rowGap + extraGroupGap;
           const prevMax = Math.max(...accBot);
           const curMin = Math.min(...box.topContour);
           offset = prevMax - curMin + gap;
@@ -1707,7 +1752,22 @@ function measureHorizDescendants(
       accBot = nextBot;
     }
 
-    const anchorMidY = spouseCount === 1 && families[0]?.spouseId ? m.h / 2 + m.spouseGap / 2 : 0;
+    const activeAnchorYs: number[] = [];
+    let spouseIdx = 0;
+    let curSpouseTop = m.h / 2 + m.spouseGap;
+    for (const f of families) {
+      let anchorY = 0;
+      if (f.spouseId) {
+        anchorY = spouseIdx === 0 ? m.h / 2 + m.spouseGap / 2 : curSpouseTop + m.h / 2;
+        curSpouseTop += m.h + m.spouseGap;
+        spouseIdx++;
+      }
+      if (f.children.length > 0) {
+        activeAnchorYs.push(anchorY);
+      }
+    }
+    const anchorMidY =
+      activeAnchorYs.length > 0 ? (Math.min(...activeAnchorYs) + Math.max(...activeAnchorYs)) / 2 : 0;
     const spanCenter = (rawOffsets[0] + rawOffsets[rawOffsets.length - 1]) / 2;
     const shift = anchorMidY - spanCenter;
 
@@ -1774,25 +1834,49 @@ function placeHorizDescendantsLeft(
   const nextDepth = gen + 1;
   const nextM = getHorizMetrics(nextDepth, scaled);
   const childRightX = getHorizDescColX(nextDepth, scaled) + nextM.w;
-  const busX = (x + childRightX) / 2;
+  const defaultBusX = (x + childRightX) / 2;
+  const bracketOffset = Math.min(14, Math.max(8, Math.floor(nextM.colGap * 0.25)));
+  const bracketX = x - bracketOffset;
+
+  const activeFamilyIds = box.families.filter((f) => f.children.length > 0).map((f) => f.familyId);
+  const firstSpouseFamily = box.families.find((f) => Boolean(f.spouseId));
+  const hasPrimaryCoupleBracket = Boolean(firstSpouseFamily && firstSpouseFamily.children.length > 0);
+  const familyBusX = new Map<string, number>();
+  if (activeFamilyIds.length <= 1) {
+    for (const fid of activeFamilyIds) {
+      familyBusX.set(fid, defaultBusX);
+    }
+  } else {
+    const rightLimit = (hasPrimaryCoupleBracket ? bracketX : x) - Math.min(10, Math.max(6, Math.floor(nextM.colGap * 0.18)));
+    const leftLimit = childRightX + Math.min(14, Math.max(6, Math.floor(nextM.colGap * 0.25)));
+    activeFamilyIds.forEach((fid, rank) => {
+      const bx =
+        rightLimit >= leftLimit
+          ? rightLimit - (rank / (activeFamilyIds.length - 1)) * (rightLimit - leftLimit)
+          : defaultBusX;
+      familyBusX.set(fid, bx);
+    });
+  }
 
   const familyAnchors = new Map<string, { x: number; y: number }>();
   const familyChildPathBase = new Map<string, { parentKey: string; prefixD: string }>();
   const familyMarriageBadge = new Map<string, MarriageBadge>();
   let curSpouseY = personY + box.cardH + box.spouseGap;
+  let spouseIdx = 0;
 
   for (let i = 0; i < box.families.length; i++) {
     const fam = box.families[i];
+    const famBusX = familyBusX.get(fam.familyId) ?? defaultBusX;
     if (fam.spouseId) {
+      const isPrimarySpouse = spouseIdx === 0;
       const spouseKey = `${keyPrefix}-sp-${i}-${fam.spouseId}`;
       const spouseY = curSpouseY;
       const spouseCenterY = spouseY + box.cardH / 2;
       const midX = x + box.cardW / 2;
-      const bridgeX = x + box.cardW + 10;
-      const spouseEdgeD =
-        i === 0
-          ? `M ${midX} ${personY + box.cardH} L ${midX} ${spouseY}`
-          : `M ${x + box.cardW} ${personCenterY} L ${bridgeX} ${personCenterY} L ${bridgeX} ${spouseCenterY} L ${x + box.cardW} ${spouseCenterY}`;
+      const bridgeX = x + box.cardW + 14 + Math.max(0, spouseIdx - 1) * 8;
+      const spouseEdgeD = isPrimarySpouse
+        ? `M ${midX} ${personY + box.cardH} L ${midX} ${spouseY}`
+        : `M ${x + box.cardW} ${personCenterY} L ${bridgeX} ${personCenterY} L ${bridgeX} ${spouseCenterY} L ${x + box.cardW} ${spouseCenterY}`;
 
       nodes.push({
         key: spouseKey,
@@ -1818,8 +1902,8 @@ function placeHorizDescendantsLeft(
         const badge: MarriageBadge = {
           key: `h-marr-${keyPrefix}-${i}`,
           familyId: fam.familyId,
-          x: i === 0 ? midX : bridgeX,
-          y: i === 0 ? personY + box.cardH + box.spouseGap / 2 : (personCenterY + spouseCenterY) / 2,
+          x: isPrimarySpouse ? midX : bridgeX,
+          y: isPrimarySpouse ? personY + box.cardH + box.spouseGap / 2 : spouseY - box.spouseGap / 2,
           label: `m. ${fam.marriageYear}`,
           relatedNodeKeys: [spouseKey],
         };
@@ -1827,8 +1911,7 @@ function placeHorizDescendantsLeft(
         familyMarriageBadge.set(fam.familyId, badge);
       }
 
-      if (fam.children.length > 0 && i === 0) {
-        const bracketX = x - 14;
+      if (fam.children.length > 0 && isPrimarySpouse) {
         const unionY = (personCenterY + spouseCenterY) / 2;
         edges.push({
           key: `h-brk-${keyPrefix}-${i}`,
@@ -1838,22 +1921,23 @@ function placeHorizDescendantsLeft(
         familyAnchors.set(fam.familyId, { x: bracketX, y: unionY });
         familyChildPathBase.set(fam.familyId, {
           parentKey: selfKey,
-          prefixD: `M ${x} ${personCenterY} L ${bracketX} ${personCenterY} L ${bracketX} ${unionY} L ${busX} ${unionY}`,
+          prefixD: `M ${x} ${personCenterY} L ${bracketX} ${personCenterY} L ${bracketX} ${unionY} L ${famBusX} ${unionY}`,
         });
       } else {
         familyAnchors.set(fam.familyId, { x, y: spouseCenterY });
         familyChildPathBase.set(fam.familyId, {
           parentKey: spouseKey,
-          prefixD: `M ${x} ${spouseCenterY} L ${busX} ${spouseCenterY}`,
+          prefixD: `M ${x} ${spouseCenterY} L ${famBusX} ${spouseCenterY}`,
         });
       }
 
       curSpouseY += box.cardH + box.spouseGap;
+      spouseIdx++;
     } else {
       familyAnchors.set(fam.familyId, { x, y: personCenterY });
       familyChildPathBase.set(fam.familyId, {
         parentKey: selfKey,
-        prefixD: `M ${x} ${personCenterY} L ${busX} ${personCenterY}`,
+        prefixD: `M ${x} ${personCenterY} L ${famBusX} ${personCenterY}`,
       });
     }
   }
@@ -1861,10 +1945,11 @@ function placeHorizDescendantsLeft(
   for (let fi = 0; fi < box.families.length; fi++) {
     const fam = box.families[fi];
     if (fam.children.length === 0) continue;
+    const famBusX = familyBusX.get(fam.familyId) ?? defaultBusX;
     const anchor = familyAnchors.get(fam.familyId) || { x, y: personCenterY };
     const pathBase = familyChildPathBase.get(fam.familyId) || {
       parentKey: selfKey,
-      prefixD: `M ${anchor.x} ${anchor.y} L ${busX} ${anchor.y}`,
+      prefixD: `M ${anchor.x} ${anchor.y} L ${famBusX} ${anchor.y}`,
     };
     const marriageBadge = familyMarriageBadge.get(fam.familyId);
     const childCenters: number[] = [];
@@ -1873,7 +1958,7 @@ function placeHorizDescendantsLeft(
       const cbox = fam.children[ci];
       const cCenterY = personCenterY + box.childOffsetsY[fi][ci];
       const childKeyPrefix = `${keyPrefix}C${fi}_${ci}`;
-      const childEdgeD = `${pathBase.prefixD} L ${busX} ${cCenterY} L ${childRightX} ${cCenterY}`;
+      const childEdgeD = `${pathBase.prefixD} L ${famBusX} ${cCenterY} L ${childRightX} ${cCenterY}`;
       if (marriageBadge) {
         marriageBadge.relatedNodeKeys?.push(`${childKeyPrefix}-${cbox.personId}`);
       }
@@ -1899,7 +1984,7 @@ function placeHorizDescendantsLeft(
       edges.push({
         key: `h-desc-stem-${keyPrefix}-${fi}`,
         kind: 'parent-child',
-        d: `M ${anchor.x} ${anchor.y} L ${busX} ${anchor.y}`,
+        d: `M ${anchor.x} ${anchor.y} L ${famBusX} ${anchor.y}`,
       });
       const busTop = Math.min(anchor.y, minY);
       const busBottom = Math.max(anchor.y, maxY);
@@ -1907,14 +1992,14 @@ function placeHorizDescendantsLeft(
         edges.push({
           key: `h-desc-bus-${keyPrefix}-${fi}`,
           kind: 'parent-child',
-          d: `M ${busX} ${busTop} L ${busX} ${busBottom}`,
+          d: `M ${famBusX} ${busTop} L ${famBusX} ${busBottom}`,
         });
       }
       childCenters.forEach((cy, ci) => {
         edges.push({
           key: `h-desc-drop-${keyPrefix}-${fi}-${ci}`,
           kind: 'parent-child',
-          d: `M ${busX} ${cy} L ${childRightX} ${cy}`,
+          d: `M ${famBusX} ${cy} L ${childRightX} ${cy}`,
         });
       });
     }

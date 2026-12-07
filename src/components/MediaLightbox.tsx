@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   ChevronLeft,
   ChevronRight,
   Crosshair,
@@ -10,6 +11,7 @@ import {
   FileText,
   Film,
   Highlighter,
+  Link2,
   RotateCcw,
   RotateCw,
   Search,
@@ -55,6 +57,7 @@ interface MediaLightboxProps {
   onPrev?: () => void;
   onNext?: () => void;
   onClose: () => void;
+  onCopyLink?: () => void;
   onSelectPerson?: (personId: string) => void;
   onUpdateHighlights?: (mediaId: string, highlights: MediaHighlight[]) => void;
   onUpsertTag?: (mediaId: string, tag: MediaPersonTagInput) => void;
@@ -73,6 +76,7 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
   onPrev,
   onNext,
   onClose,
+  onCopyLink,
   onSelectPerson,
   onUpdateHighlights,
   onUpsertTag,
@@ -114,6 +118,7 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
   const [vpSize, setVpSize] = useState<{ w: number; h: number } | null>(null);
   const [docHtml, setDocHtml] = useState<string | null>(null);
   const [docError, setDocError] = useState<string | null>(null);
+  const [linkCopied, setLinkCopied] = useState(false);
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const imageWrapRef = useRef<HTMLDivElement>(null);
@@ -899,6 +904,25 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
               </>
             )}
 
+            {onCopyLink && (
+              <button
+                type="button"
+                onClick={() => {
+                  onCopyLink();
+                  setLinkCopied(true);
+                  window.setTimeout(() => setLinkCopied(false), 1800);
+                }}
+                title={linkCopied ? 'Copied direct link' : 'Copy direct link to this item'}
+                aria-label="Copy direct link to this item"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-[#4A534D] transition hover:bg-[#ECE5D8]"
+              >
+                {linkCopied ? (
+                  <Check className="h-4 w-4 text-[#2C5B46]" />
+                ) : (
+                  <Link2 className="h-4 w-4" />
+                )}
+              </button>
+            )}
             <a
               href={item.sourceUrl || mediaUrl}
               target="_blank"
