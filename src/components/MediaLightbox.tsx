@@ -12,6 +12,7 @@ import {
   Film,
   Highlighter,
   Link2,
+  Play,
   RotateCcw,
   RotateCw,
   Search,
@@ -119,6 +120,7 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
   const [docHtml, setDocHtml] = useState<string | null>(null);
   const [docError, setDocError] = useState<string | null>(null);
   const [linkCopied, setLinkCopied] = useState(false);
+  const [videoAutoplayBlocked, setVideoAutoplayBlocked] = useState(false);
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const imageWrapRef = useRef<HTMLDivElement>(null);
@@ -344,19 +346,36 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [hasOverlayOpen, onClose, onPrev, onNext, markingRow, taggingPerson, pendingTag, isVideo]);
 
-  // Auto-start videos when the lightbox opens (falls back to muted autoplay if blocked by browser policy)
+  // Auto-start videos with sound when the lightbox opens. If browser autoplay
+  // policy blocks unmuted playback (e.g. on a direct ?media= link), keep sound
+  // enabled and let the user start playback instead of muting.
   useEffect(() => {
-    if (!isVideo) return;
+    if (!isVideo) {
+      setVideoAutoplayBlocked(false);
+      return;
+    }
     const el = videoRef.current;
     if (!el) return;
+    let active = true;
+    setVideoAutoplayBlocked(false);
+    el.muted = false;
     el.currentTime = 0;
     const playPromise = el.play();
     if (playPromise && typeof playPromise.catch === 'function') {
-      playPromise.catch(() => {
-        el.muted = true;
-        void el.play().catch(() => {});
+      playPromise.catch((err: unknown) => {
+        if (!active) return;
+        const name =
+          typeof err === 'object' && err !== null && 'name' in err
+            ? String((err as { name?: unknown }).name)
+            : '';
+        if (name === 'AbortError') return;
+        el.muted = false;
+        setVideoAutoplayBlocked(true);
       });
     }
+    return () => {
+      active = false;
+    };
   }, [isVideo, mediaUrl]);
 
   useEffect(() => {
@@ -1017,14 +1036,41 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
               </div>
             )
           ) : isVideo ? (
-            <video
-              ref={videoRef}
-              src={mediaUrl}
-              autoPlay
-              controls
-              playsInline
-              className="max-h-[78vh] max-w-full rounded bg-black shadow-2xl"
-            />
+            <div className="relative flex max-h-[78vh] max-w-full items-center justify-center">
+              <video
+                ref={videoRef}
+                src={mediaUrl}
+                controls
+                playsInline
+                preload="metadata"
+                onPlay={() => setVideoAutoplayBlocked(false)}
+                className="max-h-[78vh] max-w-full rounded bg-black shadow-2xl"
+              />
+              {videoAutoplayBlocked && (
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const el = videoRef.current;
+                      if (!el) return;
+                      el.muted = false;
+                      setVideoAutoplayBlocked(false);
+                      void el.play().catch(() => {
+                        setVideoAutoplayBlocked(true);
+                      });
+                    }}
+                    aria-label="Play video with sound"
+                    className="pointer-events-auto flex items-center gap-2 rounded-full border border-white/25 bg-black/75 px-5 py-3 text-sm font-semibold text-white shadow-xl backdrop-blur-xs transition hover:scale-105 hover:bg-black/90"
+                  >
+                    <Play className="h-5 w-5 fill-current" />
+                    Play video
+                  </button>
+                </div>
+              )}
+            </div>
           ) : (
             <div className="flex h-full w-full items-center justify-center p-4">
               {onPrev && !markingRow && !taggingPerson && (
