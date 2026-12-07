@@ -41,4 +41,13 @@ Run against a specific family archive (or use the wrapper scripts inside that ar
 ```bash
 FAMILY_DIR=../johnson-family-tree pnpm dev
 FAMILY_DIR=../orlandi-family-tree pnpm dev
+FAMILY_DIR=../ofarrell-family-tree pnpm dev
+```
+
+## History narrative authoring and auditing
+
+See [AGENTS.md](./AGENTS.md) and `.agents/skills/history-links/SKILL.md` for required linking rules when writing or editing `history/*.md` narratives and `history/wiki-links.json`. Run the shared link auditor against any archive:
+
+```bash
+FAMILY_DIR=../ofarrell-family-tree pnpm audit-history -- --check-wiki
 ```

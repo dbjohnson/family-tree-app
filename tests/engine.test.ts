@@ -37,6 +37,7 @@ import {
   matchHistoryInsetMapId,
   matchInsetMapLegendLines,
 } from '../src/lib/historyInsetMaps.ts';
+import { auditHistoryLinks } from '../src/lib/historyLinkAudit.ts';
 import { EUROPE_COUNTRIES_GEO } from '../src/lib/europeGeo.ts';
 import {
   buildMigrationData,
@@ -2845,4 +2846,61 @@ test('person modal tab state does not leak through URL params without a selected
   const parsedRootUrl = new URL(rootUrl);
   assert.equal(parsedRootUrl.searchParams.get('selected'), null);
   assert.equal(parsedRootUrl.searchParams.get('tab'), null);
+});
+
+test('auditHistoryLinks catches broken IDs, uncataloged wiki slugs, and unlinked names and places', () => {
+  const tree = makeSyntheticTree();
+  const baseContent = {
+    config: { slug: 'sample-tree', title: 'Sample Tree' },
+    narratives: {
+      all: [
+        '# Sample History',
+        '',
+        '**[Giovanni Orlandi](person:I4)** left [Bologna](https://en.wikipedia.org/wiki/Bologna) for Chicago.',
+        'Later, Giovanni Orlandi met [Missing Person](person:I999) in [Parma](https://en.wikipedia.org/wiki/Parma).',
+      ].join('\n'),
+    },
+    documents: { plates: {}, headingRules: [] },
+    insetMaps: { lineColors: {}, maps: {}, headingRules: [] },
+    migration: { hubs: {}, placeRules: [], regions: [], eraPresets: [] },
+    wikiLinks: {
+      topics: {
+        Bologna: {
+          slug: 'Bologna',
+          title: 'Bologna',
+          kind: 'location' as const,
+          subtitle: 'Emilia-Romagna, Italy',
+          summary: 'Northern Italian city.',
+        },
+        Chicago: {
+          slug: 'Chicago',
+          title: 'Chicago',
+          kind: 'location' as const,
+          subtitle: 'Illinois, USA',
+          summary: 'Midwestern U.S. city.',
+        },
+      },
+      autoLinkRules: [
+        { pattern: '\\bBologna\\b', slug: 'Bologna' },
+        { pattern: '\\bChicago\\b', slug: 'Chicago' },
+      ],
+    },
+  };
+
+  const report = auditHistoryLinks(tree, baseContent);
+  assert.equal(report.errors.some((e) => e.kind === 'missing-person'), true);
+  assert.equal(report.errors.some((e) => e.kind === 'uncataloged-wiki-slug'), true);
+  assert.equal(report.unlinkedPersonNames.some((u) => u.label === 'Giovanni Orlandi'), true);
+  assert.equal(report.unlinkedWikiRuleMatches.some((u) => u.label === 'Chicago'), true);
+
+  // Clean narrative passes with zero errors and zero unlinked findings
+  const cleanReport = auditHistoryLinks(tree, {
+    ...baseContent,
+    narratives: {
+      all: '# Sample History\n\n**[Giovanni Orlandi](person:I4)** left [Bologna](https://en.wikipedia.org/wiki/Bologna) for [Chicago](https://en.wikipedia.org/wiki/Chicago).',
+    },
+  });
+  assert.deepEqual(cleanReport.errors, []);
+  assert.deepEqual(cleanReport.unlinkedPersonNames, []);
+  assert.deepEqual(cleanReport.unlinkedWikiRuleMatches, []);
 });

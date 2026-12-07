@@ -8,6 +8,7 @@
     "pack": "node scripts/pack-gedcom.ts",
     "cleanup": "node scripts/cleanup-data.ts",
     "extract-docs": "node --experimental-strip-types scripts/extract-docs.ts",
+    "audit-history": "node --experimental-strip-types scripts/audit-history-links.ts",
     "dev": "vite",
     "build": "tsc -b && vite build",
     "start": "node server.ts",
