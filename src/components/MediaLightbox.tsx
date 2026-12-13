@@ -10,6 +10,7 @@ import {
   EyeOff,
   FileText,
   Film,
+  Fullscreen,
   Highlighter,
   Link2,
   Play,
@@ -121,11 +122,12 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
   const [docError, setDocError] = useState<string | null>(null);
   const [linkCopied, setLinkCopied] = useState(false);
   const [videoAutoplayBlocked, setVideoAutoplayBlocked] = useState(false);
+  const [fullscreenUnavailable, setFullscreenUnavailable] = useState(false);
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const imageWrapRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
-  const videoRef = useRef<HTMLVideoElement>(null);
+  const videoRef = useRef<HTMLVideoElement & { webkitEnterFullscreen?: () => void }>(null);
   const tagInputRef = useRef<HTMLInputElement>(null);
   const dragRef = useRef<{ startX: number; startY: number; panX: number; panY: number } | null>(null);
   const tagClickRef = useRef<{ pointerId: number; startX: number; startY: number; moved: boolean } | null>(null);
@@ -318,6 +320,7 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
     const onKey = (e: KeyboardEvent) => {
       if (hasOverlayOpen) return;
       if (e.key === 'Escape') {
+        if (isVideo && document.fullscreenElement) return;
         if (pendingTag) {
           setPendingTag(null);
           setTagQuery('');
@@ -350,6 +353,7 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
   // policy blocks unmuted playback (e.g. on a direct ?media= link), keep sound
   // enabled and let the user start playback instead of muting.
   useEffect(() => {
+    setFullscreenUnavailable(false);
     if (!isVideo) {
       setVideoAutoplayBlocked(false);
       return;
@@ -377,6 +381,23 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
       active = false;
     };
   }, [isVideo, mediaUrl]);
+
+  const enterVideoFullscreen = async () => {
+    const video = videoRef.current;
+    if (!video) return;
+    setFullscreenUnavailable(false);
+    try {
+      if (video.requestFullscreen && document.fullscreenEnabled) {
+        await video.requestFullscreen();
+      } else if (video.webkitEnterFullscreen) {
+        video.webkitEnterFullscreen();
+      } else {
+        setFullscreenUnavailable(true);
+      }
+    } catch {
+      if (videoRef.current === video) setFullscreenUnavailable(true);
+    }
+  };
 
   useEffect(() => {
     if (!isDoc || isNativePdfEmbed || isBinaryDownloadOnly) return;
@@ -751,6 +772,7 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
                   href={item.sourceUrl}
                   target="_blank"
                   rel="noreferrer"
+                  onClick={() => videoRef.current?.pause()}
                   className="inline-flex items-center gap-1 font-medium text-[#2C5B46] hover:underline"
                 >
                   <ExternalLink className="h-3 w-3" />
@@ -760,6 +782,9 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
                 <span className="font-mono-code text-[11px]">{item.file}</span>
               )}
               {item.sizeBytes && <span>({formatBytes(item.sizeBytes)})</span>}
+              {isVideo && fullscreenUnavailable && (
+                <span role="status">Fullscreen is unavailable in this browser.</span>
+              )}
               {item.date && <span>Dated {item.date}</span>}
               {contextNote && <span className="text-[#5C655F]">· {contextNote}</span>}
             </div>
@@ -942,19 +967,31 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
                 )}
               </button>
             )}
-            <a
-              href={item.sourceUrl || mediaUrl}
-              target="_blank"
-              rel="noreferrer"
-              title={item.sourceUrl ? 'Open source archive in new tab' : 'Open raw file in new tab'}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-[#4A534D] hover:bg-[#ECE5D8]"
-            >
-              <ExternalLink className="h-4 w-4" />
-            </a>
+            {isVideo ? (
+              <button
+                type="button"
+                onClick={enterVideoFullscreen}
+                title="Enter fullscreen"
+                aria-label="Enter fullscreen"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-[#4A534D] hover:bg-[#ECE5D8]"
+              >
+                <Fullscreen className="h-4 w-4" />
+              </button>
+            ) : (
+              <a
+                href={item.sourceUrl || mediaUrl}
+                target="_blank"
+                rel="noreferrer"
+                title={item.sourceUrl ? 'Open source archive in new tab' : 'Open raw file in new tab'}
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-[#4A534D] hover:bg-[#ECE5D8]"
+              >
+                <ExternalLink className="h-4 w-4" />
+              </a>
+            )}
             <a
               href={mediaUrl}
               download={item.filename}
-              title="Download cached image"
+              title={isVideo ? 'Download video' : 'Download cached image'}
               className="flex h-8 w-8 items-center justify-center rounded-lg text-[#4A534D] hover:bg-[#ECE5D8]"
             >
               <Download className="h-4 w-4" />

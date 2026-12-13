@@ -115,6 +115,12 @@ function startEphemeralServer(familyDir: string): Promise<{ server: http.Server;
   }
   const apiMiddleware = createTreeMiddleware(familyDir);
   const server = http.createServer((req, res) => {
+    const reqPath = new URL(req.url || '/', 'http://localhost').pathname;
+    if (reqPath === '/api/visit') {
+      res.statusCode = 204;
+      res.end();
+      return;
+    }
     void apiMiddleware(req, res, () => {
       const pathname = new URL(req.url || '/', 'http://localhost').pathname;
       let filePath = path.join(distDir, pathname === '/' ? 'index.html' : pathname);
