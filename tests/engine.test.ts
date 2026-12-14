@@ -40,6 +40,15 @@ import {
 import { auditHistoryLinks } from '../src/lib/historyLinkAudit.ts';
 import { EUROPE_COUNTRIES_GEO } from '../src/lib/europeGeo.ts';
 import {
+  geometryIntersectsBbox,
+  lineGeometryToSvgPath,
+  loadEuropeCountries,
+  loadNaAdmin1,
+  loadNaLakes,
+  loadNaRivers,
+  polygonGeometryToSvgPath,
+} from '../scripts/geo/index.ts';
+import {
   buildMigrationData,
   getMigrationDefaultHubId,
   getMigrationEraPresets,
@@ -3217,4 +3226,90 @@ test('buildHeadingAnchorMap generates stable deduplicated anchors without sectio
   ].join('\n'));
   const anchors = buildHeadingAnchorMap(blocks);
   assert.deepEqual([...anchors.values()], ['overview', 'early-years', 'life-in-town', 'early-years-2']);
+});
+
+test('Natural Earth 1:10m Tier A documentary datasets and Tier B web/PDF geo bundles are complete and topology-consistent', () => {
+  // Tier B US + Canada bundle
+  const stateMap = new Map(US_STATES_GEO.map((s) => [s.abbr, s]));
+  for (const abbr of ['TX', 'OK', 'KS', 'NE', 'ON', 'QC', 'NB', 'NS', 'PE', 'NL', 'MB', 'SK', 'AB', 'BC', 'MI', 'NY', 'VT', 'NH', 'ME', 'RI', 'MA', 'TN', 'FL']) {
+    const feat = stateMap.get(abbr);
+    assert.ok(feat, `Missing ${abbr} in Tier B US_STATES_GEO`);
+    assert.ok(feat.rings.length > 0 && feat.rings[0].length >= 4, `Empty geometry for ${abbr}`);
+  }
+  assert.equal(US_STATES_GEO.length, 59, 'Expected 48 Lower-48 US states + DC + 10 Canadian provinces');
+
+  // Verify shared border topology consistency between QC and ME/VT in Tier B
+  const edgeSet = (rings: Array<Array<[number, number]>>) => {
+    const s = new Set<string>();
+    for (const r of rings) {
+      for (let i = 0; i < r.length - 1; i++) {
+        const a = `${r[i][0]},${r[i][1]}`;
+        const b = `${r[i + 1][0]},${r[i + 1][1]}`;
+        s.add(a < b ? `${a}|${b}` : `${b}|${a}`);
+      }
+    }
+    return s;
+  };
+  const qcEdges = edgeSet(stateMap.get('QC')!.rings);
+  const meEdges = edgeSet(stateMap.get('ME')!.rings);
+  const vtEdges = edgeSet(stateMap.get('VT')!.rings);
+  const onEdges = edgeSet(stateMap.get('ON')!.rings);
+  const sharedQcMe = [...qcEdges].filter((e) => meEdges.has(e)).length;
+  const sharedQcVt = [...qcEdges].filter((e) => vtEdges.has(e)).length;
+  const sharedQcOn = [...qcEdges].filter((e) => onEdges.has(e)).length;
+  assert.ok(sharedQcMe >= 10, `Expected shared QC/ME border edges, got ${sharedQcMe}`);
+  assert.ok(sharedQcVt >= 1, `Expected shared QC/VT border edge along 45N, got ${sharedQcVt}`);
+  assert.ok(sharedQcOn >= 20, `Expected shared QC/ON border edges, got ${sharedQcOn}`);
+
+  // Tier B Europe bundle
+  const euMap = new Map(EUROPE_COUNTRIES_GEO.map((c) => [c.id, c]));
+  for (const id of ['GB', 'IE', 'FR', 'IT', 'CH', 'DE', 'BE', 'NL', 'LU', 'ES', 'PT', 'AT', 'SI', 'HR', 'BA', 'ME', 'AL', 'CZ', 'PL', 'DK', 'NO', 'SE']) {
+    const feat = euMap.get(id);
+    assert.ok(feat, `Missing ${id} in Tier B EUROPE_COUNTRIES_GEO`);
+    assert.ok(feat.rings.length > 0 && feat.rings[0].length >= 4, `Empty geometry for ${id}`);
+  }
+
+  // Tier A documentary datasets
+  const naAdmin1 = loadNaAdmin1();
+  assert.equal(naAdmin1.type, 'FeatureCollection');
+  assert.equal(naAdmin1.features.length, 59);
+  const naIds = new Set(naAdmin1.features.map((f) => f.properties.id));
+  for (const id of ['TX', 'OK', 'KS', 'NE', 'ON', 'QC', 'NB', 'NS', 'PE', 'NL', 'MB', 'SK', 'AB', 'BC']) {
+    assert.ok(naIds.has(id), `Missing ${id} in Tier A na_10m_admin1_lakes.json`);
+  }
+  const onFeat = naAdmin1.features.find((f) => f.properties.id === 'ON')!;
+  assert.equal(onFeat.properties.country, 'CA');
+  assert.equal(onFeat.properties.postal, 'ON');
+  assert.equal(onFeat.properties.name, 'Ontario');
+
+  const naLakes = loadNaLakes();
+  assert.ok(naLakes.features.length >= 250, `Expected >=250 NA lakes, got ${naLakes.features.length}`);
+  const lakeNames = new Set(naLakes.features.map((f) => f.properties.name));
+  for (const name of ['Lake Superior', 'Lake Michigan', 'Lake Huron', 'Lake Erie', 'Lake Ontario', 'Lake Champlain', 'Lake Saint Clair', 'Lake Simcoe', 'Lake Nipissing', 'Cayuga Lake', 'Seneca Lake']) {
+    assert.ok(lakeNames.has(name), `Missing ${name} in na_10m_lakes.json`);
+  }
+
+  const naRivers = loadNaRivers();
+  assert.ok(naRivers.features.length >= 150, `Expected >=150 NA rivers, got ${naRivers.features.length}`);
+  const riverNames = new Set(naRivers.features.map((f) => f.properties.name));
+  for (const name of ['St. Lawrence', 'Ottawa', 'Hudson', 'Mississippi', 'Ohio', 'Tennessee', 'Cumberland', 'Savannah', 'James', 'Potomac']) {
+    assert.ok(riverNames.has(name), `Missing ${name} in na_10m_rivers.json`);
+  }
+
+  const euCountries = loadEuropeCountries();
+  assert.ok(euCountries.features.length >= 30, `Expected >=30 European countries, got ${euCountries.features.length}`);
+  const euIds = new Set(euCountries.features.map((f) => f.properties.id));
+  for (const id of ['GB', 'IE', 'FR', 'IT', 'CH', 'DE', 'BE', 'NL', 'LU', 'ES', 'PT', 'AT', 'SI', 'HR', 'BA', 'ME', 'AL', 'CZ', 'PL', 'DK', 'NO', 'SE']) {
+    assert.ok(euIds.has(id), `Missing ${id} in europe_10m_countries.json`);
+  }
+
+  // Verify SVG path and bbox helpers
+  const identityProj = (lo: number, la: number): [number, number] => [lo, la];
+  const onPath = polygonGeometryToSvgPath(onFeat.geometry, identityProj);
+  assert.ok(onPath.startsWith('M') && onPath.endsWith('Z'));
+  const stLaw = naRivers.features.find((f) => f.properties.name === 'St. Lawrence')!;
+  const stLawPath = lineGeometryToSvgPath(stLaw.geometry, identityProj);
+  assert.ok(stLawPath.startsWith('M') && !stLawPath.endsWith('Z'));
+  assert.equal(geometryIntersectsBbox(onFeat.geometry, -88, -74, 41, 48), true);
+  assert.equal(geometryIntersectsBbox(onFeat.geometry, -10, 20, 35, 55, 0), false);
 });
