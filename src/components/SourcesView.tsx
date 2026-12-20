@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Archive,
   BookOpen,
   Check,
   Edit3,
@@ -14,7 +15,8 @@ import {
   User,
 } from 'lucide-react';
 import type { Citation, FamilyTreeData, MediaItem, Person, SourceRecord } from '../types/familyTree.ts';
-import { getMediaAssetUrl, isDocumentMedia, isVideoMedia } from '../lib/dates.ts';
+import { formatMediaUrl, getMediaAssetUrl, isDocumentMedia, isVideoMedia } from '../lib/dates.ts';
+import { getResearchArchiveForUrl } from '../lib/treeOps.ts';
 import { sanitizeLinkUrl } from '../lib/noteFormat.ts';
 import type { LightboxMediaEntry } from './MediaLightbox.tsx';
 
@@ -499,31 +501,48 @@ export const SourcesView: React.FC<SourcesViewProps> = ({
                   </h3>
                 </div>
                 <div className="space-y-1.5">
-                  {visibleLinks.map((lnk) => (
-                    <a
-                      key={lnk.url}
-                      href={lnk.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="group flex items-start justify-between gap-3 rounded-xl border border-[#E5DDD0] bg-[#FAF6EE] px-3 py-2 transition hover:border-[#2C5B46] hover:bg-white"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-[#2C5B46] group-hover:underline">
-                          <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-                          <span className="truncate">{lnk.label}</span>
-                          <span className="rounded bg-[#EFE9DC] px-1.5 py-0.5 font-mono-code text-[10px] font-normal text-[#5C655F] no-underline">
-                            {lnk.host}
-                          </span>
-                        </div>
-                        {lnk.people.length > 0 && (
-                          <div className="mt-0.5 truncate text-[11px] text-[#6B736D]">
-                            {lnk.people.slice(0, 5).join(', ')}
-                            {lnk.people.length > 5 ? ` +${lnk.people.length - 5} more` : ''}
+                  {visibleLinks.map((lnk) => {
+                    const archived = getResearchArchiveForUrl(data, lnk.url);
+                    return (
+                      <div
+                        key={lnk.url}
+                        className="flex items-start justify-between gap-3 rounded-xl border border-[#E5DDD0] bg-[#FAF6EE] px-3 py-2 transition hover:border-[#2C5B46] hover:bg-white"
+                      >
+                        <a
+                          href={lnk.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="group min-w-0 flex-1"
+                        >
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-[#2C5B46] group-hover:underline">
+                            <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                            <span className="truncate">{lnk.label}</span>
+                            <span className="rounded bg-[#EFE9DC] px-1.5 py-0.5 font-mono-code text-[10px] font-normal text-[#5C655F] no-underline">
+                              {lnk.host}
+                            </span>
                           </div>
+                          {lnk.people.length > 0 && (
+                            <div className="mt-0.5 truncate text-[11px] text-[#6B736D]">
+                              {lnk.people.slice(0, 5).join(', ')}
+                              {lnk.people.length > 5 ? ` +${lnk.people.length - 5} more` : ''}
+                            </div>
+                          )}
+                        </a>
+                        {archived && (
+                          <a
+                            href={formatMediaUrl(archived.file)}
+                            target="_blank"
+                            rel="noreferrer"
+                            title={`Local archive saved ${archived.archivedAt.slice(0, 10)}${archived.captureSource === 'wayback' ? ' (via Wayback Machine)' : ''}`}
+                            className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-md border border-[#C9DBD0] bg-[#EAF2ED] px-2 py-1 text-[11px] font-semibold text-[#2C5B46] transition hover:border-[#2C5B46] hover:bg-[#2C5B46] hover:text-white"
+                          >
+                            <Archive className="h-3 w-3" />
+                            Archived
+                          </a>
                         )}
                       </div>
-                    </a>
-                  ))}
+                    );
+                  })}
                 </div>
                 {activeUsage.links.length > 8 && (
                   <button

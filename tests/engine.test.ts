@@ -122,6 +122,7 @@ import {
   createSource,
   deletePerson,
   getPersonResearchLinks,
+  getResearchArchiveForUrl,
   updateFamilyMarriage,
   updatePerson,
   upsertMediaPersonTag,
@@ -3334,4 +3335,90 @@ test('Natural Earth 1:10m Tier A documentary datasets and Tier B web/PDF geo bun
   assert.ok(stLawPath.startsWith('M') && !stLawPath.endsWith('Z'));
   assert.equal(geometryIntersectsBbox(onFeat.geometry, -88, -74, 41, 48), true);
   assert.equal(geometryIntersectsBbox(onFeat.geometry, -10, 20, 35, 55, 0), false);
+});
+
+test('researchArchives persist on disk, attach to getPersonResearchLinks, and merge cleanly', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-research-archive-'));
+  try {
+    const base = loadTreeFromDisk(tmpDir);
+    const { data: withPerson, personId } = createPerson(base, {
+      givenName: 'Jane',
+      surname: 'Doe',
+      sex: 'F',
+    });
+    withPerson.people[personId] = {
+      ...withPerson.people[personId]!,
+      citations: [
+        {
+          sourceId: 'S1',
+          webTags: [
+            { name: 'Obituary', url: 'https://example.org/obits/jane-doe/' },
+            { name: 'Legacy HTTP link', url: 'http://example.org/legacy/record' },
+          ],
+        },
+      ],
+    };
+    withPerson.researchArchives = {
+      'https://example.org/obits/jane-doe': {
+        url: 'https://example.org/obits/jane-doe/',
+        file: './media/web-archives/example--jane-doe--12345678.html',
+        format: 'html',
+        title: 'Jane Doe Obituary',
+        archivedAt: '2026-12-20T12:00:00.000Z',
+        captureSource: 'live',
+      },
+      'https://example.org/legacy/record': {
+        url: 'https://example.org/legacy/record',
+        file: './media/web-archives/example--legacy--abcdef01.html',
+        format: 'html',
+        title: 'Legacy Record',
+        archivedAt: '2026-12-20T12:00:00.000Z',
+        captureSource: 'wayback',
+        waybackUrl: 'https://web.archive.org/web/20200101/http://example.org/legacy/record',
+      },
+    };
+
+    saveTreeToDisk(tmpDir, withPerson);
+    const reloaded = loadTreeFromDisk(tmpDir);
+    assert.ok(fs.existsSync(path.join(tmpDir, 'data', 'research-archives.json')));
+    assert.equal(Object.keys(reloaded.researchArchives || {}).length, 2);
+
+    // Trailing slash & http->https matching
+    assert.equal(
+      getResearchArchiveForUrl(reloaded, 'https://example.org/obits/jane-doe/')?.title,
+      'Jane Doe Obituary',
+    );
+    assert.equal(
+      getResearchArchiveForUrl(reloaded, 'http://example.org/legacy/record')?.captureSource,
+      'wayback',
+    );
+
+    const links = getPersonResearchLinks(reloaded, personId);
+    assert.equal(links.length, 2);
+    assert.equal(links[0]?.archive?.file, './media/web-archives/example--jane-doe--12345678.html');
+    assert.equal(links[1]?.archive?.captureSource, 'wayback');
+
+    // Merge preserves local archives and adopts newer/additional remote archives
+    const remote = structuredClone(reloaded);
+    remote.researchArchives = {
+      'https://example.org/obits/jane-doe': {
+        ...reloaded.researchArchives!['https://example.org/obits/jane-doe']!,
+        archivedAt: '2026-12-21T00:00:00.000Z',
+        title: 'Jane Doe Obituary (Updated)',
+      },
+      'https://example.org/extra': {
+        url: 'https://example.org/extra',
+        file: './media/web-archives/example--extra--99999999.html',
+        format: 'html',
+        archivedAt: '2026-12-20T15:00:00.000Z',
+      },
+    };
+    const { merged } = mergeTrees(reloaded, reloaded, remote);
+    assert.equal(Object.keys(merged.researchArchives || {}).length, 3);
+    assert.equal(merged.researchArchives?.['https://example.org/obits/jane-doe']?.title, 'Jane Doe Obituary (Updated)');
+    assert.ok(merged.researchArchives?.['https://example.org/legacy/record']);
+    assert.ok(merged.researchArchives?.['https://example.org/extra']);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

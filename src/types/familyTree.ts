@@ -226,6 +226,19 @@ export interface TreeMeta {
   };
 }
 
+export interface ResearchArchiveEntry {
+  url: string;
+  file: string; // e.g. ./media/web-archives/<slug>.html
+  format: string; // html, pdf, txt, etc.
+  title?: string;
+  finalUrl?: string;
+  archivedAt: string;
+  sizeBytes?: number;
+  captureSource?: 'live' | 'wayback' | 'browser';
+  waybackUrl?: string;
+  note?: string;
+}
+
 export interface FamilyTreeData {
   meta: TreeMeta;
   people: Record<string, Person>;
@@ -234,4 +247,5 @@ export interface FamilyTreeData {
   repositories: Record<string, RepositoryRecord>;
   media: Record<string, MediaItem>;
   changeLog?: ChangeLogEntry[];
+  researchArchives?: Record<string, ResearchArchiveEntry>;
 }

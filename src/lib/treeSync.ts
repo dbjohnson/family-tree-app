@@ -10,6 +10,7 @@ import type {
   Person,
   PersonNote,
   RepositoryRecord,
+  ResearchArchiveEntry,
   SourceRecord,
 } from '../types/familyTree.ts';
 import { noteMergeKey } from './noteFormat.ts';
@@ -891,6 +892,24 @@ export function mergeTrees(
     );
   }
 
+  const localArchives = local.researchArchives ?? {};
+  const remoteArchives = remote.researchArchives ?? {};
+  let mergedResearchArchives: Record<string, ResearchArchiveEntry> | undefined;
+  if (Object.keys(localArchives).length > 0 || Object.keys(remoteArchives).length > 0) {
+    const combined: Record<string, ResearchArchiveEntry> = {};
+    for (const [key, entry] of Object.entries(localArchives)) {
+      combined[key] = clone(entry);
+    }
+    for (const [key, entry] of Object.entries(remoteArchives)) {
+      const existing = combined[key];
+      if (!existing || (entry.archivedAt || '') > (existing.archivedAt || '')) {
+        combined[key] = clone(entry);
+        remoteChanged = true;
+      }
+    }
+    mergedResearchArchives = combined;
+  }
+
   const merged: FamilyTreeData = {
     meta: {
       ...local.meta,
@@ -911,6 +930,7 @@ export function mergeTrees(
     repositories: mergedRepositories,
     media: mergedMedia,
     ...(mergedChangeLog ? { changeLog: mergedChangeLog } : {}),
+    ...(mergedResearchArchives ? { researchArchives: mergedResearchArchives } : {}),
   };
 
   // If there was no base snapshot, mark remoteChanged based on whether anything differed

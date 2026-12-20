@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Archive,
   BookOpen,
   Calendar,
   Check,
@@ -42,6 +43,7 @@ import type {
 import { getNoteBody, getNoteTitle, toPersonNote } from '../lib/noteFormat.ts';
 import {
   formatLifespan,
+  formatMediaUrl,
   getMediaAssetUrl,
   isDocumentMedia,
   isVideoMedia,
@@ -66,6 +68,7 @@ import {
   getAllMediaForPerson,
   getPersonResearchLinks,
   getPrimaryPortrait,
+  getResearchArchiveForUrl,
   type DivorceUpdate,
   type PersonMediaEntry,
   type PersonResearchLink,
@@ -1020,17 +1023,25 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                     <ExternalLink className="h-3.5 w-3.5" />
                     Research Links ({researchLinks.length})
                   </span>
+                  {researchLinks.some((l) => l.archive) && (
+                    <span className="inline-flex items-center gap-1 rounded bg-[#EAF2ED] px-1.5 py-0.5 text-[10px] font-medium text-[#2C5B46]">
+                      <Archive className="h-2.5 w-2.5" />
+                      {researchLinks.filter((l) => l.archive).length} archived locally
+                    </span>
+                  )}
                 </div>
                 <div className="space-y-1.5">
                   {(showAllResearchLinks ? researchLinks : researchLinks.slice(0, 6)).map((link) => (
-                    <a
+                    <div
                       key={link.url}
-                      href={link.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="group flex items-start justify-between gap-2 rounded-lg border border-[#DFE7E2] bg-white/90 px-2.5 py-2 text-xs transition hover:border-[#2C5B46] hover:bg-white"
+                      className="flex items-start justify-between gap-2 rounded-lg border border-[#DFE7E2] bg-white/90 px-2.5 py-2 text-xs transition hover:border-[#2C5B46] hover:bg-white"
                     >
-                      <div className="min-w-0 flex-1">
+                      <a
+                        href={link.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="group min-w-0 flex-1"
+                      >
                         <div className="font-medium text-[#1E2420] group-hover:text-[#2C5B46] group-hover:underline">
                           {link.label}
                         </div>
@@ -1040,9 +1051,31 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                           </span>
                           <span className="truncate">{link.contexts.join(' · ')}</span>
                         </div>
+                      </a>
+                      <div className="mt-0.5 flex shrink-0 items-center gap-1.5">
+                        {link.archive && (
+                          <a
+                            href={formatMediaUrl(link.archive.file)}
+                            target="_blank"
+                            rel="noreferrer"
+                            title={`Local archive saved ${link.archive.archivedAt.slice(0, 10)}${link.archive.captureSource === 'wayback' ? ' (via Wayback Machine)' : ''}`}
+                            className="inline-flex items-center gap-1 rounded border border-[#C9DBD0] bg-[#EAF2ED] px-1.5 py-0.5 text-[10px] font-semibold text-[#2C5B46] transition hover:border-[#2C5B46] hover:bg-[#2C5B46] hover:text-white"
+                          >
+                            <Archive className="h-2.5 w-2.5" />
+                            Archived
+                          </a>
+                        )}
+                        <a
+                          href={link.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          title="Open live web page"
+                          className="text-[#7A847D] transition hover:text-[#2C5B46]"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
                       </div>
-                      <ExternalLink className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#7A847D] transition group-hover:text-[#2C5B46]" />
-                    </a>
+                    </div>
                   ))}
                 </div>
                 {researchLinks.length > 6 && (
@@ -1467,18 +1500,34 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                                     )}
                                     {cit.webTags && cit.webTags.length > 0 && (
                                       <div className="mt-1.5 flex flex-wrap gap-2">
-                                        {cit.webTags.map((wt, wi) => (
-                                          <a
-                                            key={wi}
-                                            href={wt.url}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                            className="inline-flex items-center gap-1 text-[#2C5B46] hover:underline"
-                                          >
-                                            <ExternalLink className="h-3 w-3" />
-                                            {wt.name || 'Source link'}
-                                          </a>
-                                        ))}
+                                        {cit.webTags.map((wt, wi) => {
+                                          const archived = getResearchArchiveForUrl(data, wt.url);
+                                          return (
+                                            <span key={wi} className="inline-flex items-center gap-1.5">
+                                              <a
+                                                href={wt.url}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                className="inline-flex items-center gap-1 text-[#2C5B46] hover:underline"
+                                              >
+                                                <ExternalLink className="h-3 w-3" />
+                                                {wt.name || 'Source link'}
+                                              </a>
+                                              {archived && (
+                                                <a
+                                                  href={formatMediaUrl(archived.file)}
+                                                  target="_blank"
+                                                  rel="noreferrer"
+                                                  title={`Local archive saved ${archived.archivedAt.slice(0, 10)}`}
+                                                  className="inline-flex items-center gap-0.5 rounded bg-[#EAF2ED] px-1.5 py-0.2 text-[10px] font-semibold text-[#2C5B46] hover:bg-[#2C5B46] hover:text-white"
+                                                >
+                                                  <Archive className="h-2.5 w-2.5" />
+                                                  Archived
+                                                </a>
+                                              )}
+                                            </span>
+                                          );
+                                        })}
                                       </div>
                                     )}
                                     {cit.mediaRefs && cit.mediaRefs.length > 0 && (
@@ -1550,18 +1599,34 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                           )}
                           {cit.webTags && cit.webTags.length > 0 && (
                             <div className="mt-1.5 flex flex-wrap gap-2">
-                              {cit.webTags.map((wt, wi) => (
-                                <a
-                                  key={wi}
-                                  href={wt.url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="inline-flex items-center gap-1 text-[#2C5B46] hover:underline"
-                                >
-                                  <ExternalLink className="h-3 w-3" />
-                                  {wt.name || 'Source link'}
-                                </a>
-                              ))}
+                              {cit.webTags.map((wt, wi) => {
+                                const archived = getResearchArchiveForUrl(data, wt.url);
+                                return (
+                                  <span key={wi} className="inline-flex items-center gap-1.5">
+                                    <a
+                                      href={wt.url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="inline-flex items-center gap-1 text-[#2C5B46] hover:underline"
+                                    >
+                                      <ExternalLink className="h-3 w-3" />
+                                      {wt.name || 'Source link'}
+                                    </a>
+                                    {archived && (
+                                      <a
+                                        href={formatMediaUrl(archived.file)}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        title={`Local archive saved ${archived.archivedAt.slice(0, 10)}`}
+                                        className="inline-flex items-center gap-0.5 rounded bg-[#EAF2ED] px-1.5 py-0.2 text-[10px] font-semibold text-[#2C5B46] hover:bg-[#2C5B46] hover:text-white"
+                                      >
+                                        <Archive className="h-2.5 w-2.5" />
+                                        Archived
+                                      </a>
+                                    )}
+                                  </span>
+                                );
+                              })}
                             </div>
                           )}
                           {cit.mediaRefs && cit.mediaRefs.length > 0 && (
@@ -1621,18 +1686,34 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                         {cit.page && <div className="text-[#666E68]">{cit.page}</div>}
                         {cit.webTags && cit.webTags.length > 0 && (
                           <div className="mt-1 flex flex-wrap gap-2">
-                            {cit.webTags.map((wt, wi) => (
-                              <a
-                                key={wi}
-                                href={wt.url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 text-[#2C5B46] hover:underline"
-                              >
-                                <ExternalLink className="h-3 w-3" />
-                                {wt.name || 'Source link'}
-                              </a>
-                            ))}
+                            {cit.webTags.map((wt, wi) => {
+                              const archived = getResearchArchiveForUrl(data, wt.url);
+                              return (
+                                <span key={wi} className="inline-flex items-center gap-1.5">
+                                  <a
+                                    href={wt.url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex items-center gap-1 text-[#2C5B46] hover:underline"
+                                  >
+                                    <ExternalLink className="h-3 w-3" />
+                                    {wt.name || 'Source link'}
+                                  </a>
+                                  {archived && (
+                                    <a
+                                      href={formatMediaUrl(archived.file)}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      title={`Local archive saved ${archived.archivedAt.slice(0, 10)}`}
+                                      className="inline-flex items-center gap-0.5 rounded bg-[#EAF2ED] px-1.5 py-0.2 text-[10px] font-semibold text-[#2C5B46] hover:bg-[#2C5B46] hover:text-white"
+                                    >
+                                      <Archive className="h-2.5 w-2.5" />
+                                      Archived
+                                    </a>
+                                  )}
+                                </span>
+                              );
+                            })}
                           </div>
                         )}
                       </div>

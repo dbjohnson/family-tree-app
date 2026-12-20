@@ -51,3 +51,13 @@ See [AGENTS.md](./AGENTS.md) and `.agents/skills/history-links/SKILL.md` for req
 ```bash
 FAMILY_DIR=../ofarrell-family-tree pnpm audit-history -- --check-wiki
 ```
+
+## Archiving external research links
+
+Archive external research link pages (obituaries, Find a Grave memorials, FamilySearch records, public archives) into self-contained local snapshots under `media/web-archives/` indexed by `data/research-archives.json`:
+
+```bash
+FAMILY_DIR=../ofarrell-family-tree pnpm archive-research
+# Or attach to a logged-in Chrome browser (chrome://inspect/#remote-debugging) for auth-gated sites:
+FAMILY_DIR=../ofarrell-family-tree pnpm archive-research -- --cdp-url http://127.0.0.1:9222
+```

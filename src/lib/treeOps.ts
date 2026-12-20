@@ -7,6 +7,7 @@ import type {
   MediaPersonTag,
   MediaRef,
   Person,
+  ResearchArchiveEntry,
   Sex,
   SourceRecord,
 } from '../types/familyTree.ts';
@@ -933,6 +934,29 @@ export interface PersonResearchLink {
   label: string;
   provider: string;
   contexts: string[];
+  archive?: ResearchArchiveEntry;
+}
+
+export function normalizeResearchArchiveKey(url: string): string {
+  return url.trim().replace(/\/+$/, '');
+}
+
+export function getResearchArchiveForUrl(
+  data: FamilyTreeData,
+  rawUrl?: string,
+): ResearchArchiveEntry | undefined {
+  if (!rawUrl || !data.researchArchives) return undefined;
+  const key = normalizeResearchArchiveKey(rawUrl);
+  const direct = data.researchArchives[key];
+  if (direct) return direct;
+  if (key.startsWith('http://')) {
+    const httpsKey = `https://${key.slice('http://'.length)}`;
+    if (data.researchArchives[httpsKey]) return data.researchArchives[httpsKey];
+  } else if (key.startsWith('https://')) {
+    const httpKey = `http://${key.slice('https://'.length)}`;
+    if (data.researchArchives[httpKey]) return data.researchArchives[httpKey];
+  }
+  return undefined;
 }
 
 function getLinkProvider(url: string): string {
@@ -1010,11 +1034,13 @@ export function getPersonResearchLinks(
       }
       return;
     }
+    const archive = getResearchArchiveForUrl(data, url);
     byUrl.set(key, {
       url,
       label,
       provider,
       contexts: [context],
+      ...(archive ? { archive } : {}),
     });
   };
 

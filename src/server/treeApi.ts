@@ -12,7 +12,7 @@ import {
   recordVisitInStore,
 } from '../lib/visitors.ts';
 import { generateZipStream, type ZipStreamEntry } from '../lib/zipStream.ts';
-import type { ChangeLogEntry, FamilyTreeData, MediaItem } from '../types/familyTree.ts';
+import type { ChangeLogEntry, FamilyTreeData, MediaItem, ResearchArchiveEntry } from '../types/familyTree.ts';
 import type { VisitorAdminResponse, VisitorLogStore } from '../types/visitors.ts';
 import { loadFamilyConfigFromDisk } from './familyContentLoader.ts';
 
@@ -163,6 +163,22 @@ export function loadTreeFromDisk(rootDir: string): FamilyTreeData {
     }
   }
 
+  const researchArchivesPath = path.join(dataDir, 'research-archives.json');
+  let researchArchives: Record<string, ResearchArchiveEntry> | undefined;
+  if (fs.existsSync(researchArchivesPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(researchArchivesPath, 'utf-8')) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const entries = parsed as Record<string, ResearchArchiveEntry>;
+        if (Object.keys(entries).length > 0) {
+          researchArchives = entries;
+        }
+      }
+    } catch {
+      // Ignore malformed research-archives.json
+    }
+  }
+
   return {
     meta: readJson('meta.json'),
     people: readJson('people.json'),
@@ -171,6 +187,7 @@ export function loadTreeFromDisk(rootDir: string): FamilyTreeData {
     repositories: readJson('repositories.json'),
     media,
     ...(changeLog && changeLog.length > 0 ? { changeLog } : {}),
+    ...(researchArchives ? { researchArchives } : {}),
   };
 }
 
@@ -216,6 +233,13 @@ export function saveTreeToDisk(rootDir: string, data: FamilyTreeData): FamilyTre
     writeAtomic('changelog.json', updated.changeLog);
   } else if (fs.existsSync(changeLogPath)) {
     fs.unlinkSync(changeLogPath);
+  }
+
+  const researchArchivesPath = path.join(dataDir, 'research-archives.json');
+  if (updated.researchArchives && Object.keys(updated.researchArchives).length > 0) {
+    writeAtomic('research-archives.json', updated.researchArchives);
+  } else if (fs.existsSync(researchArchivesPath)) {
+    fs.unlinkSync(researchArchivesPath);
   }
 
   return updated;
