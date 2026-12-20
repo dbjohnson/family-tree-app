@@ -442,9 +442,9 @@ export const OutlineTreeView: React.FC<OutlineTreeViewProps> = ({
                 onClick={() => {
                   if (row.hasChildren) {
                     toggleRow(row);
-                  } else if (person.id !== focusPersonId) {
+                  } else {
                     hideHoverCardNow();
-                    onFocusPerson(person.id);
+                    onSelectPerson(person.id);
                   }
                 }}
                 onDoubleClick={() => {

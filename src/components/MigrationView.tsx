@@ -31,6 +31,7 @@ interface MigrationViewProps {
   rootPersonId?: string;
   selectedPersonId: string | null;
   embedded?: boolean;
+  showEmptyState?: boolean;
   sectionNumber?: number;
   onSelectPerson: (personId: string) => void;
   onFocusInTree: (personId: string) => void;
@@ -123,11 +124,14 @@ export const MigrationView: React.FC<MigrationViewProps> = ({
   rootPersonId,
   selectedPersonId,
   embedded = false,
+  showEmptyState = false,
   sectionNumber,
   onSelectPerson,
   onFocusInTree,
 }) => {
   const rootId = rootPersonId || data.meta.rootPersonId;
+  const rawUid = useId();
+  const uid = `mig-view-${rawUid.replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const [scope, setScope] = useState<MigrationScope>('ancestors');
 
   const dataset = useMemo(
@@ -325,19 +329,23 @@ export const MigrationView: React.FC<MigrationViewProps> = ({
     setPlaying(true);
   };
 
-  if (embedded && dataset.hubs.length === 0) {
+  if (embedded && !showEmptyState && dataset.hubs.length === 0) {
     return null;
   }
 
+  const mappedPeopleCount = dataset.totalScopePeople - dataset.unlocatedPeopleCount;
+  const canAnimate = dataset.minYear < dataset.maxYear;
+
   return (
-    <div className={embedded ? 'my-4' : 'h-full overflow-y-auto bg-[#F6F2EA] p-6'}>
+    <div className={embedded ? (showEmptyState ? '' : 'my-4') : 'h-full overflow-y-auto bg-[#F6F2EA] p-6'}>
       <div className={embedded ? 'space-y-4' : 'mx-auto max-w-5xl space-y-5'}>
         {/* Header */}
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             {embedded ? (
               <h2 className="font-display text-xl font-bold leading-snug tracking-tight text-[#1E2420] sm:text-[22px]">
-                {sectionNumber !== undefined ? `${sectionNumber}. ` : ''}Interactive migration map
+                {sectionNumber !== undefined ? `${sectionNumber}. ` : ''}
+                {showEmptyState ? 'Ancestral migration map' : 'Interactive migration map'}
               </h2>
             ) : (
               <h1 className="font-display text-3xl font-bold text-[#1E2420]">
@@ -358,9 +366,19 @@ export const MigrationView: React.FC<MigrationViewProps> = ({
                 </button>
               )}
               {' · '}
-              {dataset.totalScopePeople - dataset.unlocatedPeopleCount} of {dataset.totalScopePeople}{' '}
-              {scope === 'ancestors' ? 'direct ancestors' : 'people'} mapped across{' '}
-              {dataset.hubs.length} settlements
+              {mappedPeopleCount} of {dataset.totalScopePeople}{' '}
+              {scope === 'ancestors'
+                ? dataset.totalScopePeople === 1
+                  ? 'direct ancestor'
+                  : 'direct ancestors'
+                : dataset.totalScopePeople === 1
+                  ? 'person'
+                  : 'people'}{' '}
+              mapped across {dataset.hubs.length}{' '}
+              {dataset.hubs.length === 1 ? 'settlement' : 'settlements'}
+              {dataset.routes.length > 0
+                ? ` and ${dataset.routes.length} ${dataset.routes.length === 1 ? 'route' : 'routes'}`
+                : ''}
             </p>
           </div>
 
@@ -391,6 +409,13 @@ export const MigrationView: React.FC<MigrationViewProps> = ({
           </div>
         </div>
 
+        {dataset.hubs.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-[#DDD5C7] bg-[#FCF9F3] px-5 py-10 text-center text-xs text-[#6B736D]">
+            No mapped birth, residence, or death locations are recorded for {dataset.rootPersonName}
+            {scope === 'ancestors' ? ' or their direct ancestors' : ''} yet.
+          </div>
+        ) : (
+        <>
         {/* Interactive Map Card */}
         <section className="rounded-2xl border border-[#DFD7C8] bg-[#FFFDF9] p-5 shadow-xs">
           {/* Timeline Controls */}
@@ -407,8 +432,9 @@ export const MigrationView: React.FC<MigrationViewProps> = ({
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
+                disabled={!canAnimate}
                 onClick={handleTogglePlay}
-                className="inline-flex h-7 w-[76px] shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#2C5B46] px-3 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#224837]"
+                className="inline-flex h-7 w-[76px] shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#2C5B46] px-3 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#224837] disabled:pointer-events-none disabled:opacity-40"
               >
                 {playing ? <Pause className="h-3 w-3 shrink-0" /> : <Play className="h-3 w-3 shrink-0" />}
                 <span>{playing ? 'Pause' : 'Play'}</span>
@@ -526,13 +552,13 @@ export const MigrationView: React.FC<MigrationViewProps> = ({
               aria-label="Interactive ancestral migration map"
             >
               <defs>
-                <clipPath id="mig-map-clip">
+                <clipPath id={`${uid}-clip`}>
                   <rect x="0" y="0" width="700" height="410" />
                 </clipPath>
                 {(Object.keys(LINE_COLOR_VAR) as MigrationLineKey[]).map((key) => (
                   <marker
                     key={key}
-                    id={`mig-arrow-${key}`}
+                    id={`${uid}-arrow-${key}`}
                     viewBox="0 0 10 10"
                     refX="8.5"
                     refY="5"
@@ -545,7 +571,7 @@ export const MigrationView: React.FC<MigrationViewProps> = ({
                 ))}
               </defs>
 
-              <g clipPath="url(#mig-map-clip)">
+              <g clipPath={`url(#${uid}-clip)`}>
               {/* Real Census Bureau State Polygons */}
               <g>
                 {statePaths.map((st) => (
@@ -669,7 +695,7 @@ export const MigrationView: React.FC<MigrationViewProps> = ({
                         }
                         strokeDasharray={route.dashed ? '5 4' : undefined}
                         strokeLinecap="round"
-                        markerEnd={progress >= 0.96 ? `url(#mig-arrow-${route.lineKey})` : undefined}
+                        markerEnd={progress >= 0.96 ? `url(#${uid}-arrow-${route.lineKey})` : undefined}
                         style={{ pointerEvents: 'none' }}
                       />
                       {partial && isDrawing && (
@@ -908,6 +934,7 @@ export const MigrationView: React.FC<MigrationViewProps> = ({
         </section>
 
         {/* Documented Birthplaces by Era */}
+        {dataset.eraBirthplaces.length > 0 && (
         <section className="rounded-2xl border border-[#DFD7C8] bg-[#FFFDF9] p-5 shadow-xs">
           <h2 className="font-display text-xl font-bold text-[#1E2420]">
             Documented birthplaces by era
@@ -974,6 +1001,9 @@ export const MigrationView: React.FC<MigrationViewProps> = ({
             ))}
           </div>
         </section>
+        )}
+        </>
+        )}
       </div>
     </div>
   );

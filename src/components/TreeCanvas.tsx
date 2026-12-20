@@ -18,7 +18,6 @@ import {
   Network,
   Plus,
   RotateCcw,
-  User,
   UserPlus,
   Users,
 } from 'lucide-react';
@@ -107,9 +106,9 @@ function getNodeRelationLabel(node: PositionedNode, person: Person): string {
 }
 
 const VIEW_MODES: { id: TreeViewMode; label: string; shortLabel: string }[] = [
-  { id: 'icicle', label: 'Icicle partition chart', shortLabel: 'Icicle' },
   { id: 'horizontal', label: 'Horizontal tree', shortLabel: 'Horiz' },
   { id: 'vertical', label: 'Vertical tree', shortLabel: 'Vert' },
+  { id: 'icicle', label: 'Icicle partition chart', shortLabel: 'Icicle' },
   { id: 'outline', label: 'Indented outline', shortLabel: 'Outline' },
 ];
 
@@ -1141,9 +1140,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
                     if (panStartRef.current?.moved) return;
                     setHoveredNodeKey(null);
                     hideHoverCardNow();
-                    if (!isFocus) {
-                      onFocusPerson(person.id);
-                    }
+                    onSelectPerson(person.id);
                   }}
                   className={`group absolute flex cursor-pointer items-center overflow-visible border text-left transition-all duration-150 ${getCardLineFill(
                     node.lineSlot,
@@ -1268,21 +1265,23 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
                     </>
                   )}
 
-                  {/* Hover Open Profile Button (since clicking card centers tree) */}
-                  <button
-                    type="button"
-                    title={`Open profile for ${displayName}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      hideHoverCardNow();
-                      onSelectPerson(person.id);
-                    }}
-                    className={`absolute rounded-md bg-[#FFFDF9]/92 p-1 text-[#6C756F] opacity-0 shadow-2xs ring-1 ring-[#DDD5C7] transition group-hover:opacity-100 hover:bg-[#2C5B46] hover:text-white ${
-                      density === 'micro' ? '-top-2 right-1' : 'top-1.5 right-1.5'
-                    }`}
-                  >
-                    <User className="h-3 w-3" />
-                  </button>
+                  {/* Hover Center Tree Button (since clicking card opens profile) */}
+                  {!isFocus && (
+                    <button
+                      type="button"
+                      title={`Center tree on ${displayName}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        hideHoverCardNow();
+                        onFocusPerson(person.id);
+                      }}
+                      className={`absolute rounded-md bg-[#FFFDF9]/92 p-1 text-[#6C756F] opacity-0 shadow-2xs ring-1 ring-[#DDD5C7] transition group-hover:opacity-100 hover:bg-[#2C5B46] hover:text-white ${
+                        density === 'micro' ? '-top-2 right-1' : 'top-1.5 right-1.5'
+                      }`}
+                    >
+                      <Focus className="h-3 w-3" />
+                    </button>
+                  )}
 
                   {/* Inline Missing Parent Edge Buttons */}
                   {showInlineAdd && (

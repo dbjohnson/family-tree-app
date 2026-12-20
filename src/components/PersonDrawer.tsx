@@ -79,6 +79,7 @@ import { NoteEditor } from './NoteEditor.tsx';
 import { PersonAvatar } from './PersonAvatar.tsx';
 import { PortraitCropModal } from './PortraitCropModal.tsx';
 import { AttachMediaModal } from './AttachMediaModal.tsx';
+import { MigrationView } from './MigrationView.tsx';
 import type { LightboxMediaEntry } from './MediaLightbox.tsx';
 
 interface PersonDrawerProps {
@@ -741,16 +742,13 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
             </div>
 
             {/* Segmented Tabs */}
-            <div
-              className={`mt-4 grid w-full gap-0.5 rounded-lg border border-[#E5DDD0] bg-[#EFEAE0] p-0.5 sm:inline-grid sm:w-auto ${
-                readOnly ? 'grid-cols-3' : 'grid-cols-4'
-              }`}
-            >
+            <div className="mt-4 flex flex-wrap items-center gap-0.5 rounded-lg border border-[#E5DDD0] bg-[#EFEAE0] p-0.5 sm:inline-flex">
               {(
                 [
                   { id: 'overview', label: 'Overview', count: undefined },
                   { id: 'timeline', label: 'Timeline', count: timeline.length },
                   { id: 'media', label: 'Media', count: allMedia.length },
+                  { id: 'migration', label: 'Migration', count: undefined },
                   ...(!readOnly ? [{ id: 'edit' as const, label: 'Edit', count: undefined }] : []),
                 ] as const
               ).map((t) => {
@@ -1831,6 +1829,21 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                 })}
               </div>
             )}
+          </div>
+        )}
+
+        {/* ================= MIGRATION TAB ================= */}
+        {tab === 'migration' && (
+          <div className="mx-auto max-w-5xl">
+            <MigrationView
+              data={data}
+              rootPersonId={person.id}
+              selectedPersonId={person.id}
+              embedded
+              showEmptyState
+              onSelectPerson={onSelectPerson}
+              onFocusInTree={onFocusPerson}
+            />
           </div>
         )}
 

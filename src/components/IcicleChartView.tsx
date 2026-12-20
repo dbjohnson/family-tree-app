@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { User } from 'lucide-react';
+import { Focus } from 'lucide-react';
 import type { FamilyTreeData, Person } from '../types/familyTree.ts';
 import { formatLifespan, formatShortPlace } from '../lib/dates.ts';
 import { formatDisplayName } from '../lib/gedcom.ts';
@@ -410,7 +410,7 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
         onMouseLeave={onLeave}
         onClick={() => {
           hideHoverCardNow();
-          onFocusPerson(person.id);
+          onSelectPerson(person.id);
         }}
         style={{
           top: `calc(${cell.topPct}% + ${gapPx / 2}px)`,
@@ -494,17 +494,17 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
         {pxH >= 26 && (
           <button
             type="button"
-            title={`Open profile for ${displayName} (${relation})`}
+            title={`Center tree on ${displayName} (${relation})`}
             onClick={(e) => {
               e.stopPropagation();
               hideHoverCardNow();
-              onSelectPerson(person.id);
+              onFocusPerson(person.id);
             }}
             className={`rounded bg-[#FFFDF9]/90 p-0.5 text-[#555E58] opacity-0 ring-1 ring-[#DDD5C7] transition group-hover:opacity-100 hover:bg-[#2C5B46] hover:text-white ${
               pxH >= 50 ? 'absolute top-1.5 right-1.5' : 'ml-1 shrink-0'
             }`}
           >
-            <User className="h-3 w-3" />
+            <Focus className="h-3 w-3" />
           </button>
         )}
       </div>
@@ -528,38 +528,26 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
     return (
       <div
         key={options.isFocus ? `focus-${person.id}` : `spouse-${person.id}`}
-        role={options.isFocus ? undefined : 'button'}
-        tabIndex={options.isFocus ? undefined : 0}
+        role="button"
+        tabIndex={0}
         onMouseEnter={(e) => showHoverCard(person.id, e.currentTarget, options.hoverRelation)}
         onMouseLeave={scheduleHideHoverCard}
-        onClick={
-          options.isFocus
-            ? undefined
-            : () => {
-                hideHoverCardNow();
-                onFocusPerson(person.id);
-              }
-        }
-        onKeyDown={
-          options.isFocus
-            ? undefined
-            : (e) => {
-                if (e.target !== e.currentTarget) return;
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  hideHoverCardNow();
-                  onFocusPerson(person.id);
-                }
-              }
-        }
-        className={`group relative flex flex-[1_0_0%] flex-col justify-center rounded-xl border bg-[#FFFDF9] p-3 text-left shadow-xs transition ${
-          options.isFocus ? '' : 'cursor-pointer'
-        } ${
+        onClick={() => {
+          hideHoverCardNow();
+          onSelectPerson(person.id);
+        }}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            hideHoverCardNow();
+            onSelectPerson(person.id);
+          }
+        }}
+        className={`group relative flex flex-[1_0_0%] cursor-pointer flex-col justify-center rounded-xl border bg-[#FFFDF9] p-3 text-left shadow-xs transition ${
           isSelected
             ? 'border-[#2C5B46] ring-2 ring-[#2C5B46]/25 ring-inset'
-            : options.isFocus
-              ? 'border-[#2C5B46]/55'
-              : 'border-[#2C5B46]/55 hover:border-[#2C5B46]'
+            : 'border-[#2C5B46]/55 hover:border-[#2C5B46]'
         }`}
       >
         <div
@@ -590,18 +578,20 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
           </div>
         </div>
         {shortPlace && <div className="mt-2 text-[11px] text-[#7D847E]">b. {shortPlace}</div>}
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            hideHoverCardNow();
-            onSelectPerson(person.id);
-          }}
-          className="mt-2.5 flex w-full items-center justify-center gap-1 rounded-lg border border-[#DDD5C7] bg-[#F5F0E6] py-1 text-[11px] font-medium text-[#1E2420] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
-        >
-          <User className="h-3 w-3" />
-          Open profile
-        </button>
+        {!options.isFocus && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              hideHoverCardNow();
+              onFocusPerson(person.id);
+            }}
+            className="mt-2.5 flex w-full items-center justify-center gap-1 rounded-lg border border-[#DDD5C7] bg-[#F5F0E6] py-1 text-[11px] font-medium text-[#1E2420] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
+          >
+            <Focus className="h-3 w-3" />
+            Center tree
+          </button>
+        )}
       </div>
     );
   };
@@ -715,7 +705,7 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
                           onMouseLeave={scheduleHideHoverCard}
                           onClick={() => {
                             hideHoverCardNow();
-                            onFocusPerson(person.id);
+                            onSelectPerson(person.id);
                           }}
                           className="flex items-center gap-1.5 rounded-md border border-[#E5D7C8] bg-[#FAF4EC] px-2 py-1 text-left font-medium text-[#1E2420] transition hover:border-[#2C5B46] dark:bg-[#2F251E]"
                         >
@@ -752,7 +742,7 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
                           onMouseLeave={scheduleHideHoverCard}
                           onClick={() => {
                             hideHoverCardNow();
-                            onFocusPerson(p.id);
+                            onSelectPerson(p.id);
                           }}
                           className="flex items-center gap-1.5 rounded-md border border-[#DED6C8] bg-[#F7F3EB] px-2 py-1 text-left font-medium text-[#1E2420] transition hover:border-[#2C5B46] dark:bg-[#222825]"
                         >
@@ -789,7 +779,7 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
                           onMouseLeave={scheduleHideHoverCard}
                           onClick={() => {
                             hideHoverCardNow();
-                            onFocusPerson(p.id);
+                            onSelectPerson(p.id);
                           }}
                           className="flex items-center gap-1.5 rounded-md border border-dashed border-[#CFC7B8] bg-[#F7F3EB]/80 px-2 py-1 text-left font-medium text-[#1E2420] transition hover:border-[#2C5B46] dark:bg-[#222825]/80"
                         >

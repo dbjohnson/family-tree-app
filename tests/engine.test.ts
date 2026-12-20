@@ -1755,7 +1755,7 @@ test('tree compaction options reduce bounds without overlaps and urlState round-
     assert.equal(parsed.viewMode, mode);
     assert.equal(parsed.ancestorDepth, 5);
   }
-  assert.equal(parseUiStateFromSearch(tree, '').viewMode, 'icicle');
+  assert.equal(parseUiStateFromSearch(tree, '').viewMode, 'horizontal');
   assert.equal(parseUiStateFromSearch(tree, '?layout=columns').viewMode, 'icicle');
   assert.equal(parseUiStateFromSearch(tree, '?layout=fan').viewMode, 'icicle');
   assert.equal(
@@ -2976,6 +2976,28 @@ test('person modal tab state does not leak through URL params without a selected
   const deepLink = parseUiStateFromSearch(tree, '?selected=I1&tab=media');
   assert.equal(deepLink.selectedPersonId, 'I1');
   assert.equal(deepLink.drawerTab, 'media');
+
+  const migrationTabLink = parseUiStateFromSearch(tree, '?selected=I1&tab=migration');
+  assert.equal(migrationTabLink.selectedPersonId, 'I1');
+  assert.equal(migrationTabLink.drawerTab, 'migration');
+
+  const builtMigrationTab = buildUiStateUrl(
+    tree,
+    {
+      section: 'tree',
+      rootPersonId: 'I1',
+      focusPersonId: 'I1',
+      selectedPersonId: 'I1',
+      drawerTab: 'migration',
+      viewMode: DEFAULT_VIEW_MODE,
+      ancestorDepth: DEFAULT_ANCESTOR_DEPTH,
+      descendantDepth: DEFAULT_DESCENDANT_DEPTH,
+      viewport: { zoom: 'fit' },
+    },
+    'https://example.org/',
+    { defaultRootPersonId: 'I1' },
+  );
+  assert.equal(parseUiStateFromSearch(tree, new URL(builtMigrationTab).search).drawerTab, 'migration');
 
   // buildRootPersonUrl strips selected and tab so copied links do not carry modal tab state
   const rootUrl = buildRootPersonUrl(tree, 'I2', 'https://example.org/?selected=I1&tab=media');

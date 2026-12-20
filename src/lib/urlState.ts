@@ -7,7 +7,7 @@ import { getPersonSlug, resolvePersonFromParam } from './personLinks.ts';
 
 export type ActiveSection = 'tree' | 'people' | 'data';
 export type DataSubTab = 'overview' | 'media' | 'sources' | 'edits' | 'visitors' | 'gedcom';
-export type DrawerTab = 'overview' | 'timeline' | 'media' | 'edit';
+export type DrawerTab = 'overview' | 'timeline' | 'media' | 'migration' | 'edit';
 export type HistoryPrintLayout = 'continuous' | 'letter';
 export type PeopleFilterKind = 'all' | 'living' | 'deceased' | 'has_media' | 'disconnected';
 export type PeopleSortKey = 'name' | 'birth' | 'death';
@@ -75,7 +75,7 @@ export interface LinkableUiState {
   viewport: CanvasViewportState;
 }
 
-export const DEFAULT_VIEW_MODE: TreeViewMode = 'icicle';
+export const DEFAULT_VIEW_MODE: TreeViewMode = 'horizontal';
 export const DEFAULT_ANCESTOR_DEPTH = 4;
 export const DEFAULT_DESCENDANT_DEPTH = 2;
 export const DEFAULT_SHOW_SIBLINGS = true;
@@ -104,7 +104,7 @@ export function getDefaultRootPersonId(data: FamilyTreeData): string {
 
 const VALID_SECTIONS = new Set<ActiveSection>(['tree', 'people', 'data']);
 const VALID_DATA_TABS = new Set<DataSubTab>(['overview', 'media', 'sources', 'edits', 'visitors', 'gedcom']);
-const VALID_DRAWER_TABS = new Set<DrawerTab>(['overview', 'timeline', 'media', 'edit']);
+const VALID_DRAWER_TABS = new Set<DrawerTab>(['overview', 'timeline', 'media', 'migration', 'edit']);
 const VALID_HISTORY_TRACKS = new Set<HistoryBranchFilter>(['all', 'paternal', 'maternal']);
 const VALID_PEOPLE_FILTERS = new Set<PeopleFilterKind>([
   'all',
