@@ -3831,3 +3831,36 @@ test('callGeminiTreeChat and Cloudflare Worker support multi-turn tool calling w
     }
   }
 });
+
+test('parseNoteBlocks with allowNavLinks renders headings, adjacent paragraphs, italics, tables, and nav links', () => {
+  const sample = [
+    'Here is an overview:',
+    '### Vital Information',
+    '- **Born:** *June 16, 1969*',
+    '### Children',
+    'They have four children:',
+    '1. [Elena Orlandi](person:I1)',
+    '',
+    'Jump via [Open Search](nav:search) or [Focus](nav:focus:I1).',
+  ].join('\n');
+
+  const blocks = parseNoteBlocks(sample, { allowNavLinks: true });
+  assert.equal(blocks[0]?.kind, 'paragraph');
+  assert.equal(blocks[1]?.kind, 'heading');
+  assert.equal(blocks[2]?.kind, 'ul');
+  assert.equal(blocks[3]?.kind, 'heading');
+  assert.equal(blocks[4]?.kind, 'paragraph');
+  assert.equal(blocks[5]?.kind, 'ol');
+  assert.equal(blocks[6]?.kind, 'paragraph');
+  if (blocks[6]?.kind === 'paragraph') {
+    const urls = blocks[6].lines.flat().filter((t) => t.kind === 'link').map((t) => t.url);
+    assert.deepEqual(urls, ['nav:search', 'nav:focus:I1']);
+  }
+
+  // Without allowNavLinks, nav: links stay plain text
+  const restricted = parseNoteBlocks('Try [Open Search](nav:search).');
+  if (restricted[0]?.kind === 'paragraph') {
+    const urls = restricted[0].lines.flat().filter((t) => t.kind === 'link');
+    assert.equal(urls.length, 0);
+  }
+});

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { FamilyTreeData, MediaItem } from '../types/familyTree.ts';
 import { isVideoMedia } from '../lib/dates.ts';
+import { parseNoteBlocks, type InlineToken } from '../lib/noteFormat.ts';
 import {
   buildChatStarterPrompts,
   buildTreeChatContext,
@@ -116,8 +117,7 @@ function extractReferencedPeopleIds(text: string, data: FamilyTreeData): string[
   return ids;
 }
 
-interface InlinePartProps {
-  text: string;
+interface InlineRenderCtx {
   data: FamilyTreeData;
   onSelectPerson: (personId: string) => void;
   onOpenMedia: (item: MediaItem) => void;
@@ -126,132 +126,122 @@ interface InlinePartProps {
   onLeavePerson: () => void;
 }
 
-const ChatInlineText: React.FC<InlinePartProps> = ({
-  text,
-  data,
-  onSelectPerson,
-  onOpenMedia,
-  onNavAction,
-  onHoverPerson,
-  onLeavePerson,
-}) => {
-  const tokens: React.ReactNode[] = [];
-  const pattern = /(\*\*\[[^\]]+\]\([^)]+\)\*\*|\[[^\]]+\]\([^)]+\)|\*\*[^*]+\*\*|`[^`]+`)/g;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-  let key = 0;
-
-  while ((match = pattern.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      tokens.push(<React.Fragment key={key++}>{text.slice(lastIndex, match.index)}</React.Fragment>);
-    }
-    const raw = match[0];
-
-    const linkMatch = /^(?:\*\*)?\[([^\]]+)\]\(([^)]+)\)(?:\*\*)?$/.exec(raw);
-    if (linkMatch) {
-      const isBold = raw.startsWith('**');
-      const label = linkMatch[1];
-      const target = linkMatch[2].trim();
-
-      if (target.startsWith('person:')) {
-        const personId = target.slice('person:'.length).trim();
-        if (data.people[personId]) {
-          tokens.push(
-            <button
-              key={key++}
-              type="button"
-              onMouseEnter={(e) => onHoverPerson(personId, e.currentTarget)}
-              onMouseLeave={onLeavePerson}
-              onFocus={(e) => onHoverPerson(personId, e.currentTarget)}
-              onBlur={onLeavePerson}
-              onClick={() => onSelectPerson(personId)}
-              className={`inline cursor-pointer text-left text-[#2C5B46] underline decoration-[#2C5B46]/45 underline-offset-2 transition hover:decoration-[#2C5B46] ${
-                isBold ? 'font-semibold' : 'font-medium'
-              }`}
-            >
-              {label}
-            </button>,
-          );
-        } else {
-          tokens.push(<span key={key++}>{label}</span>);
+function renderChatTokens(tokens: InlineToken[], ctx: InlineRenderCtx): React.ReactNode {
+  return tokens.map((tok, idx) => {
+    switch (tok.kind) {
+      case 'link': {
+        const target = tok.url.trim();
+        if (target.startsWith('person:')) {
+          const personId = target.slice('person:'.length).trim();
+          if (ctx.data.people[personId]) {
+            return (
+              <button
+                key={idx}
+                type="button"
+                onMouseEnter={(e) => ctx.onHoverPerson(personId, e.currentTarget)}
+                onMouseLeave={ctx.onLeavePerson}
+                onFocus={(e) => ctx.onHoverPerson(personId, e.currentTarget)}
+                onBlur={ctx.onLeavePerson}
+                onClick={() => ctx.onSelectPerson(personId)}
+                className={`inline cursor-pointer text-left text-[#2C5B46] underline decoration-[#2C5B46]/45 underline-offset-2 transition hover:decoration-[#2C5B46] ${
+                  tok.bold ? 'font-semibold' : 'font-medium'
+                }`}
+              >
+                {tok.label}
+              </button>
+            );
+          }
+          return <span key={idx}>{tok.label}</span>;
         }
-      } else if (target.startsWith('media:')) {
-        const mediaId = target.slice('media:'.length).trim();
-        const item = data.media[mediaId];
-        if (item) {
-          const isVid = isVideoMedia(item);
-          tokens.push(
-            <button
-              key={key++}
-              type="button"
-              onClick={() => onOpenMedia(item)}
-              className={`inline-flex cursor-pointer items-baseline gap-1 text-left text-[#2C5B46] underline decoration-[#2C5B46]/45 underline-offset-2 transition hover:decoration-[#2C5B46] ${
-                isBold ? 'font-semibold' : 'font-medium'
-              }`}
-            >
-              {isVid ? (
-                <Film className="inline h-3 w-3 shrink-0 translate-y-[1.5px]" />
-              ) : (
-                <FileText className="inline h-3 w-3 shrink-0 translate-y-[1.5px]" />
-              )}
-              <span>{label}</span>
-            </button>,
-          );
-        } else {
-          tokens.push(<span key={key++}>{label}</span>);
+
+        if (target.startsWith('media:')) {
+          const mediaId = target.slice('media:'.length).trim();
+          const item = ctx.data.media[mediaId];
+          if (item) {
+            const isVid = isVideoMedia(item);
+            return (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => ctx.onOpenMedia(item)}
+                className={`inline-flex cursor-pointer items-baseline gap-1 text-left text-[#2C5B46] underline decoration-[#2C5B46]/45 underline-offset-2 transition hover:decoration-[#2C5B46] ${
+                  tok.bold ? 'font-semibold' : 'font-medium'
+                }`}
+              >
+                {isVid ? (
+                  <Film className="inline h-3 w-3 shrink-0 translate-y-[1.5px]" />
+                ) : (
+                  <FileText className="inline h-3 w-3 shrink-0 translate-y-[1.5px]" />
+                )}
+                <span>{tok.label}</span>
+              </button>
+            );
+          }
+          return <span key={idx}>{tok.label}</span>;
         }
-      } else if (target.startsWith('nav:')) {
-        const action = parseNavTarget(target.slice('nav:'.length));
-        const valid =
-          action &&
-          ((action.kind !== 'focus' && action.kind !== 'history') ||
-            (action.personId && Boolean(data.people[action.personId])));
-        if (action && valid) {
-          tokens.push(
-            <button
-              key={key++}
-              type="button"
-              onClick={() => onNavAction(action)}
-              className="mx-0.5 inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#2C5B46]/45 bg-[#2C5B46]/10 px-1.5 py-0.5 text-[11.5px] font-medium text-[#2C5B46] transition hover:bg-[#2C5B46]/20"
-            >
-              <Compass className="h-3 w-3 shrink-0" />
-              <span>{label}</span>
-            </button>,
-          );
-        } else {
-          tokens.push(<span key={key++}>{label}</span>);
+
+        if (target.startsWith('nav:')) {
+          const action = parseNavTarget(target.slice('nav:'.length));
+          const valid =
+            action &&
+            ((action.kind !== 'focus' && action.kind !== 'history') ||
+              (action.personId && Boolean(ctx.data.people[action.personId])));
+          if (action && valid) {
+            return (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => ctx.onNavAction(action)}
+                className="mx-0.5 inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#2C5B46]/45 bg-[#2C5B46]/10 px-1.5 py-0.5 text-[11.5px] font-medium text-[#2C5B46] transition hover:bg-[#2C5B46]/20"
+              >
+                <Compass className="h-3 w-3 shrink-0" />
+                <span>{tok.label}</span>
+              </button>
+            );
+          }
+          return <span key={idx}>{tok.label}</span>;
         }
-      } else {
-        tokens.push(<span key={key++}>{label}</span>);
+
+        return (
+          <a
+            key={idx}
+            href={target}
+            target="_blank"
+            rel="noreferrer"
+            className={`text-[#2C5B46] underline decoration-[#2C5B46]/45 underline-offset-2 hover:decoration-[#2C5B46] ${
+              tok.bold ? 'font-semibold' : 'font-medium'
+            }`}
+          >
+            {tok.label}
+          </a>
+        );
       }
-    } else if (raw.startsWith('**') && raw.endsWith('**')) {
-      tokens.push(
-        <strong key={key++} className="font-semibold text-[#1E2420]">
-          {raw.slice(2, -2)}
-        </strong>,
-      );
-    } else if (raw.startsWith('`') && raw.endsWith('`')) {
-      tokens.push(
-        <code
-          key={key++}
-          className="rounded bg-[#EFE9DC] px-1 py-0.5 font-mono-code text-[11px] text-[#2E3631]"
-        >
-          {raw.slice(1, -1)}
-        </code>,
-      );
-    } else {
-      tokens.push(<React.Fragment key={key++}>{raw}</React.Fragment>);
+      case 'bold':
+        return (
+          <strong key={idx} className="font-semibold text-[#1E2420]">
+            {tok.tokens ? renderChatTokens(tok.tokens, ctx) : tok.text}
+          </strong>
+        );
+      case 'italic':
+        return (
+          <em key={idx} className="italic">
+            {tok.tokens ? renderChatTokens(tok.tokens, ctx) : tok.text}
+          </em>
+        );
+      case 'code':
+        return (
+          <code
+            key={idx}
+            className="rounded bg-[#EFE9DC] px-1 py-0.5 font-mono-code text-[11px] text-[#2E3631]"
+          >
+            {tok.text}
+          </code>
+        );
+      default:
+        return <React.Fragment key={idx}>{tok.text}</React.Fragment>;
     }
-
-    lastIndex = match.index + raw.length;
-  }
-
-  if (lastIndex < text.length) {
-    tokens.push(<React.Fragment key={key++}>{text.slice(lastIndex)}</React.Fragment>);
-  }
-
-  return <>{tokens}</>;
-};
+  });
+}
 
 const ChatMessageBody: React.FC<{
   text: string;
@@ -262,95 +252,106 @@ const ChatMessageBody: React.FC<{
   onHoverPerson: (personId: string, el: HTMLElement) => void;
   onLeavePerson: () => void;
 }> = ({ text, data, onSelectPerson, onOpenMedia, onNavAction, onHoverPerson, onLeavePerson }) => {
-  const lines = text.replace(/\r\n/g, '\n').split('\n');
-  const blocks: React.ReactNode[] = [];
-  let i = 0;
+  const blocks = useMemo(() => parseNoteBlocks(text, { allowNavLinks: true }), [text]);
+  const ctx: InlineRenderCtx = {
+    data,
+    onSelectPerson,
+    onOpenMedia,
+    onNavAction,
+    onHoverPerson,
+    onLeavePerson,
+  };
 
-  while (i < lines.length) {
-    const line = lines[i].trim();
-    if (!line) {
-      i += 1;
-      continue;
-    }
-
-    if (/^[-*•]\s+/.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && /^[-*•]\s+/.test(lines[i].trim())) {
-        items.push(lines[i].trim().replace(/^[-*•]\s+/, ''));
-        i += 1;
-      }
-      blocks.push(
-        <ul key={`ul-${i}`} className="my-1.5 list-disc space-y-1 pl-4">
-          {items.map((item, idx) => (
-            <li key={idx}>
-              <ChatInlineText
-                text={item}
-                data={data}
-                onSelectPerson={onSelectPerson}
-                onOpenMedia={onOpenMedia}
-                onNavAction={onNavAction}
-                onHoverPerson={onHoverPerson}
-                onLeavePerson={onLeavePerson}
-              />
-            </li>
-          ))}
-        </ul>,
-      );
-      continue;
-    }
-
-    if (/^\d+\.\s+/.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
-        items.push(lines[i].trim().replace(/^\d+\.\s+/, ''));
-        i += 1;
-      }
-      blocks.push(
-        <ol key={`ol-${i}`} className="my-1.5 list-decimal space-y-1 pl-4">
-          {items.map((item, idx) => (
-            <li key={idx}>
-              <ChatInlineText
-                text={item}
-                data={data}
-                onSelectPerson={onSelectPerson}
-                onOpenMedia={onOpenMedia}
-                onNavAction={onNavAction}
-                onHoverPerson={onHoverPerson}
-                onLeavePerson={onLeavePerson}
-              />
-            </li>
-          ))}
-        </ol>,
-      );
-      continue;
-    }
-
-    const paraLines: string[] = [];
-    while (
-      i < lines.length &&
-      lines[i].trim() &&
-      !/^[-*•]\s+/.test(lines[i].trim()) &&
-      !/^\d+\.\s+/.test(lines[i].trim())
-    ) {
-      paraLines.push(lines[i].trim());
-      i += 1;
-    }
-    blocks.push(
-      <p key={`p-${i}`} className="my-1 first:mt-0 last:mb-0">
-        <ChatInlineText
-          text={paraLines.join(' ')}
-          data={data}
-          onSelectPerson={onSelectPerson}
-          onOpenMedia={onOpenMedia}
-          onNavAction={onNavAction}
-          onHoverPerson={onHoverPerson}
-          onLeavePerson={onLeavePerson}
-        />
-      </p>,
-    );
-  }
-
-  return <div className="text-[13px] leading-relaxed text-[#2E3631]">{blocks}</div>;
+  return (
+    <div className="space-y-1.5 text-[13px] leading-relaxed text-[#2E3631]">
+      {blocks.map((block, bIdx) => {
+        switch (block.kind) {
+          case 'heading': {
+            const cls =
+              block.level === 1
+                ? 'pt-1 font-display text-[15.5px] font-bold leading-snug text-[#1E2420] first:pt-0'
+                : block.level === 2
+                  ? 'pt-1 font-display text-[14.5px] font-bold leading-snug text-[#1E2420] first:pt-0'
+                  : 'pt-1 text-[12px] font-semibold tracking-wide text-[#4A534D] uppercase first:pt-0';
+            return (
+              <div key={bIdx} className={cls}>
+                {renderChatTokens(block.tokens, ctx)}
+              </div>
+            );
+          }
+          case 'hr':
+            return <hr key={bIdx} className="my-1.5 border-[#E5DDD0]" />;
+          case 'quote':
+            return (
+              <blockquote
+                key={bIdx}
+                className="border-l-2 border-[#2C5B46]/45 pl-2.5 text-[12.5px] italic text-[#4A534D]"
+              >
+                {block.lines.map((lineTokens, lIdx) => (
+                  <p key={lIdx} className="my-0.5 first:mt-0 last:mb-0">
+                    {renderChatTokens(lineTokens, ctx)}
+                  </p>
+                ))}
+              </blockquote>
+            );
+          case 'ul':
+            return (
+              <ul key={bIdx} className="list-disc space-y-1 pl-4">
+                {block.items.map((itemTokens, iIdx) => (
+                  <li key={iIdx}>{renderChatTokens(itemTokens, ctx)}</li>
+                ))}
+              </ul>
+            );
+          case 'ol':
+            return (
+              <ol key={bIdx} className="list-decimal space-y-1 pl-4">
+                {block.items.map((itemTokens, iIdx) => (
+                  <li key={iIdx}>{renderChatTokens(itemTokens, ctx)}</li>
+                ))}
+              </ol>
+            );
+          case 'table':
+            return (
+              <div key={bIdx} className="overflow-x-auto rounded-lg border border-[#E5DDD0]">
+                <table className="w-full border-collapse text-left text-[11.5px]">
+                  <thead>
+                    <tr className="border-b border-[#E5DDD0] bg-[#F3EEE4]">
+                      {block.headers.map((hTokens, hIdx) => (
+                        <th key={hIdx} className="px-2 py-1 font-semibold text-[#1E2420]">
+                          {renderChatTokens(hTokens, ctx)}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#ECE5D8]">
+                    {block.rows.map((row, rIdx) => (
+                      <tr key={rIdx}>
+                        {row.map((cellTokens, cIdx) => (
+                          <td key={cIdx} className="px-2 py-1 align-top">
+                            {renderChatTokens(cellTokens, ctx)}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+          case 'paragraph':
+            return (
+              <p key={bIdx} className="my-0">
+                {block.lines.map((lineTokens, lIdx) => (
+                  <React.Fragment key={lIdx}>
+                    {lIdx > 0 && ' '}
+                    {renderChatTokens(lineTokens, ctx)}
+                  </React.Fragment>
+                ))}
+              </p>
+            );
+        }
+      })}
+    </div>
+  );
 };
 
 export const TreeChatDialog: React.FC<TreeChatDialogProps> = ({

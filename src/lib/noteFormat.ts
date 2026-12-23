@@ -38,11 +38,18 @@ export type NoteBlock =
   | { kind: 'quote'; lines: InlineToken[][] }
   | { kind: 'paragraph'; lines: InlineToken[][] };
 
-export function sanitizeLinkUrl(raw: string): string | null {
+export interface ParseMarkdownOptions {
+  allowNavLinks?: boolean;
+}
+
+export function sanitizeLinkUrl(raw: string, opts?: ParseMarkdownOptions): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
   // Allow internal tree entity links (person:<id>, media:<id>) without exposing raw IDs in text
   if (/^(person|media):[A-Za-z0-9_-]+$/.test(trimmed)) {
+    return trimmed;
+  }
+  if (opts?.allowNavLinks && /^nav:[A-Za-z0-9:_%+=.,&/-]+$/.test(trimmed)) {
     return trimmed;
   }
   // Allow http(s) and mailto; prepend https:// for bare www. links
@@ -58,7 +65,7 @@ export function sanitizeLinkUrl(raw: string): string | null {
   }
 }
 
-export function parseInlineTokens(input: string): InlineToken[] {
+export function parseInlineTokens(input: string, opts?: ParseMarkdownOptions): InlineToken[] {
   const tokens: InlineToken[] = [];
   // Matches: **[label](url)** | [label](url) (allowing balanced parens in URLs in O(n) linear time)
   // | bare http(s)://... or www.... | `code` | **bold** | *italic*
@@ -73,14 +80,14 @@ export function parseInlineTokens(input: string): InlineToken[] {
     }
 
     if (match[1] !== undefined && match[2] !== undefined) {
-      const safe = sanitizeLinkUrl(match[2]);
+      const safe = sanitizeLinkUrl(match[2], opts);
       if (safe) {
         tokens.push({ kind: 'link', label: match[1], url: safe, bold: true });
       } else {
         tokens.push({ kind: 'text', text: match[0] });
       }
     } else if (match[3] !== undefined && match[4] !== undefined) {
-      const safe = sanitizeLinkUrl(match[4]);
+      const safe = sanitizeLinkUrl(match[4], opts);
       if (safe) {
         tokens.push({ kind: 'link', label: match[3], url: safe });
       } else {
@@ -94,7 +101,7 @@ export function parseInlineTokens(input: string): InlineToken[] {
         trailing = rawUrl.slice(-1) + trailing;
         rawUrl = rawUrl.slice(0, -1);
       }
-      const safe = sanitizeLinkUrl(rawUrl);
+      const safe = sanitizeLinkUrl(rawUrl, opts);
       if (safe) {
         tokens.push({ kind: 'link', label: rawUrl, url: safe });
         if (trailing) tokens.push({ kind: 'text', text: trailing });
@@ -105,11 +112,11 @@ export function parseInlineTokens(input: string): InlineToken[] {
       tokens.push({ kind: 'code', text: match[6] });
     } else if (match[7] !== undefined) {
       const inner = match[7];
-      const nested = inner.includes('[') || /https?:\/\/|www\./i.test(inner) ? parseInlineTokens(inner) : undefined;
+      const nested = inner.includes('[') || /https?:\/\/|www\./i.test(inner) ? parseInlineTokens(inner, opts) : undefined;
       tokens.push(nested ? { kind: 'bold', text: inner, tokens: nested } : { kind: 'bold', text: inner });
     } else if (match[8] !== undefined) {
       const inner = match[8];
-      const nested = inner.includes('[') || /https?:\/\/|www\./i.test(inner) ? parseInlineTokens(inner) : undefined;
+      const nested = inner.includes('[') || /https?:\/\/|www\./i.test(inner) ? parseInlineTokens(inner, opts) : undefined;
       tokens.push(nested ? { kind: 'italic', text: inner, tokens: nested } : { kind: 'italic', text: inner });
     }
 
@@ -134,7 +141,7 @@ function isTableSeparator(line: string): boolean {
   return cells.length > 0 && cells.every((c) => /^:?-{3,}:?$/.test(c));
 }
 
-export function parseNoteBlocks(raw: string): NoteBlock[] {
+export function parseNoteBlocks(raw: string, opts?: ParseMarkdownOptions): NoteBlock[] {
   const lines = raw.replace(/\r\n/g, '\n').split('\n');
   const blocks: NoteBlock[] = [];
   let i = 0;
@@ -147,19 +154,19 @@ export function parseNoteBlocks(raw: string): NoteBlock[] {
     }
 
     // Horizontal rule
-    if (/^-{3,}$/.test(line.trim())) {
+    if (/^(?:-{3,}|\*{3,})$/.test(line.trim())) {
       blocks.push({ kind: 'hr' });
       i++;
       continue;
     }
 
-    // Heading (#, ##, ###)
-    const hMatch = line.match(/^(#{1,3})\s+(.+)$/);
+    // Heading (# through ######, clamped to levels 1..3)
+    const hMatch = line.match(/^\s*(#{1,6})\s+(.+)$/);
     if (hMatch) {
       blocks.push({
         kind: 'heading',
-        level: hMatch[1].length as 1 | 2 | 3,
-        tokens: parseInlineTokens(hMatch[2].trim()),
+        level: Math.min(3, hMatch[1].length) as 1 | 2 | 3,
+        tokens: parseInlineTokens(hMatch[2].trim(), opts),
       });
       i++;
       continue;
@@ -171,11 +178,11 @@ export function parseNoteBlocks(raw: string): NoteBlock[] {
       i + 1 < lines.length &&
       isTableSeparator(lines[i + 1])
     ) {
-      const headers = splitTableRow(line).map((cell) => parseInlineTokens(cell));
+      const headers = splitTableRow(line).map((cell) => parseInlineTokens(cell, opts));
       i += 2;
       const rows: InlineToken[][][] = [];
       while (i < lines.length && lines[i].trim() !== '' && lines[i].includes('|')) {
-        rows.push(splitTableRow(lines[i]).map((cell) => parseInlineTokens(cell)));
+        rows.push(splitTableRow(lines[i]).map((cell) => parseInlineTokens(cell, opts)));
         i++;
       }
       blocks.push({ kind: 'table', headers, rows });
@@ -186,7 +193,7 @@ export function parseNoteBlocks(raw: string): NoteBlock[] {
     if (/^>\s?/.test(line)) {
       const qLines: InlineToken[][] = [];
       while (i < lines.length && /^>\s?/.test(lines[i])) {
-        qLines.push(parseInlineTokens(lines[i].replace(/^>\s?/, '')));
+        qLines.push(parseInlineTokens(lines[i].replace(/^>\s?/, ''), opts));
         i++;
       }
       blocks.push({ kind: 'quote', lines: qLines });
@@ -194,10 +201,10 @@ export function parseNoteBlocks(raw: string): NoteBlock[] {
     }
 
     // Unordered list
-    if (/^\s*[-*]\s+/.test(line)) {
+    if (/^\s*[-*•]\s+/.test(line)) {
       const items: InlineToken[][] = [];
-      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
-        items.push(parseInlineTokens(lines[i].replace(/^\s*[-*]\s+/, '')));
+      while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
+        items.push(parseInlineTokens(lines[i].replace(/^\s*[-*•]\s+/, ''), opts));
         i++;
       }
       blocks.push({ kind: 'ul', items });
@@ -208,7 +215,7 @@ export function parseNoteBlocks(raw: string): NoteBlock[] {
     if (/^\s*\d+\.\s+/.test(line)) {
       const items: InlineToken[][] = [];
       while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
-        items.push(parseInlineTokens(lines[i].replace(/^\s*\d+\.\s+/, '')));
+        items.push(parseInlineTokens(lines[i].replace(/^\s*\d+\.\s+/, ''), opts));
         i++;
       }
       blocks.push({ kind: 'ol', items });
@@ -220,14 +227,14 @@ export function parseNoteBlocks(raw: string): NoteBlock[] {
     while (
       i < lines.length &&
       lines[i].trim() !== '' &&
-      !/^-{3,}$/.test(lines[i].trim()) &&
-      !/^(#{1,3})\s+/.test(lines[i]) &&
+      !/^(?:-{3,}|\*{3,})$/.test(lines[i].trim()) &&
+      !/^\s*(#{1,6})\s+/.test(lines[i]) &&
       !(lines[i].includes('|') && i + 1 < lines.length && isTableSeparator(lines[i + 1])) &&
       !/^>\s?/.test(lines[i]) &&
-      !/^\s*[-*]\s+/.test(lines[i]) &&
+      !/^\s*[-*•]\s+/.test(lines[i]) &&
       !/^\s*\d+\.\s+/.test(lines[i])
     ) {
-      pLines.push(parseInlineTokens(lines[i]));
+      pLines.push(parseInlineTokens(lines[i], opts));
       i++;
     }
     blocks.push({ kind: 'paragraph', lines: pLines });
