@@ -160,7 +160,24 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
   const hasFramedRef = useRef(false);
   const appliedCommandIdRef = useRef<number>(0);
   const pendingCommandRef = useRef<ViewportCommand | null>(null);
-  const panStartRef = useRef<{ x: number; y: number; tx: number; ty: number; moved: boolean } | null>(null);
+  const transformRef = useRef(transform);
+  transformRef.current = transform;
+  const panStartRef = useRef<{
+    pointerId: number;
+    x: number;
+    y: number;
+    tx: number;
+    ty: number;
+    moved: boolean;
+  } | null>(null);
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchStartRef = useRef<{
+    dist: number;
+    scale: number;
+    worldMidX: number;
+    worldMidY: number;
+  } | null>(null);
+  const lastGestureMovedAtRef = useRef(0);
 
   const isNodeLinkMode = viewMode === 'horizontal' || viewMode === 'vertical';
 
@@ -460,39 +477,137 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
     return () => el.removeEventListener('wheel', onWheel);
   }, [isNodeLinkMode, setAutoFitMode, hideHoverCardNow]);
 
-  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!isNodeLinkMode) return;
-    if (e.button !== 0) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     if ((e.target as HTMLElement).closest('[data-canvas-ui="true"]')) return;
-    setIsPanning(true);
-    panStartRef.current = {
-      x: e.clientX,
-      y: e.clientY,
-      tx: transform.x,
-      ty: transform.y,
-      moved: false,
-    };
+
+    const pointers = activePointersRef.current;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (pointers.size === 2) {
+      const [p1, p2] = [...pointers.values()];
+      const el = containerRef.current;
+      if (el) {
+        const rect = el.getBoundingClientRect();
+        const midX = (p1.x + p2.x) / 2 - rect.left;
+        const midY = (p1.y + p2.y) / 2 - rect.top;
+        const cur = transformRef.current;
+        const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+        if (dist > 4) {
+          pinchStartRef.current = {
+            dist,
+            scale: cur.scale,
+            worldMidX: (midX - cur.x) / cur.scale,
+            worldMidY: (midY - cur.y) / cur.scale,
+          };
+          panStartRef.current = null;
+          setIsPanning(true);
+          setAutoFitMode(false);
+          setHoveredNodeKey(null);
+          hideHoverCardNow();
+          lastGestureMovedAtRef.current = Date.now();
+        }
+      }
+      return;
+    }
+
+    if (pointers.size === 1) {
+      const cur = transformRef.current;
+      setIsPanning(true);
+      panStartRef.current = {
+        pointerId: e.pointerId,
+        x: e.clientX,
+        y: e.clientY,
+        tx: cur.x,
+        ty: cur.y,
+        moved: false,
+      };
+    }
   };
 
-  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!isNodeLinkMode) return;
+    const pointers = activePointersRef.current;
+    if (!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (pointers.size >= 2 && pinchStartRef.current) {
+      const [p1, p2] = [...pointers.values()];
+      const el = containerRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const midX = (p1.x + p2.x) / 2 - rect.left;
+      const midY = (p1.y + p2.y) / 2 - rect.top;
+      const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      const start = pinchStartRef.current;
+      if (dist > 4) {
+        const nextScale = Math.min(2.2, Math.max(0.18, start.scale * (dist / start.dist)));
+        setTransform({
+          scale: nextScale,
+          x: midX - start.worldMidX * nextScale,
+          y: midY - start.worldMidY * nextScale,
+        });
+        lastGestureMovedAtRef.current = Date.now();
+      }
+      return;
+    }
+
     const start = panStartRef.current;
-    if (!start) return;
+    if (!start || start.pointerId !== e.pointerId) return;
     const dx = e.clientX - start.x;
     const dy = e.clientY - start.y;
-    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+    const moveThreshold = e.pointerType === 'touch' ? 6 : 4;
+    if (!start.moved && (Math.abs(dx) > moveThreshold || Math.abs(dy) > moveThreshold)) {
       start.moved = true;
+      setAutoFitMode(false);
       setHoveredNodeKey(null);
       hideHoverCardNow();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore pointer capture errors
+      }
     }
-    setTransform((prev) => ({
-      ...prev,
-      x: start.tx + dx,
-      y: start.ty + dy,
-    }));
+    if (start.moved) {
+      lastGestureMovedAtRef.current = Date.now();
+      setTransform((prev) => ({
+        ...prev,
+        x: start.tx + dx,
+        y: start.ty + dy,
+      }));
+    }
   };
 
-  const handleMouseUp = () => {
+  const handlePointerUpOrCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    const pointers = activePointersRef.current;
+    pointers.delete(e.pointerId);
+    if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // Ignore release errors
+      }
+    }
+
+    if (pointers.size < 2) {
+      pinchStartRef.current = null;
+    }
+
+    if (pointers.size === 1) {
+      const [[remainingId, pt]] = [...pointers.entries()];
+      const cur = transformRef.current;
+      panStartRef.current = {
+        pointerId: remainingId,
+        x: pt.x,
+        y: pt.y,
+        tx: cur.x,
+        ty: cur.y,
+        moved: true,
+      };
+      return;
+    }
+
     setIsPanning(false);
     panStartRef.current = null;
   };
@@ -595,21 +710,25 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
   return (
     <div
       ref={containerRef}
-      onMouseDown={handleMouseDown}
-      onMouseMove={handleMouseMove}
-      onMouseUp={handleMouseUp}
-      onMouseLeave={handleMouseUp}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUpOrCancel}
+      onPointerCancel={handlePointerUpOrCancel}
       className={`relative h-full w-full overflow-hidden tree-canvas-bg ${
-        isNodeLinkMode ? (isPanning ? 'cursor-grabbing select-none' : 'cursor-grab select-none') : ''
+        isNodeLinkMode
+          ? isPanning
+            ? 'touch-none cursor-grabbing select-none'
+            : 'touch-none cursor-grab select-none'
+          : ''
       }`}
     >
       {/* Top Floating Canvas Bar (Shared Across All 5 Views) */}
       <div
         data-canvas-ui="true"
-        className="pointer-events-none absolute top-3 right-3 left-3 z-30 flex flex-wrap items-center justify-between gap-2"
+        className="pointer-events-none absolute top-2 right-2 left-2 z-30 flex flex-wrap items-center justify-between gap-1.5 sm:top-3 sm:right-3 sm:left-3 sm:gap-2"
       >
         {/* Left Capsule: History + Focus Person + Open Profile */}
-        <div className="pointer-events-auto flex h-9 items-center gap-1 rounded-xl border border-[#DDD5C7] bg-[#FFFDF9]/95 px-1.5 shadow-sm backdrop-blur-md">
+        <div className="pointer-events-auto flex h-9 max-w-full items-center gap-0.5 rounded-xl border border-[#DDD5C7] bg-[#FFFDF9]/95 px-1 shadow-sm backdrop-blur-md sm:gap-1 sm:px-1.5">
           <button
             type="button"
             onClick={onGoBack}
@@ -636,7 +755,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
             className="flex h-7 items-center gap-1.5 rounded-lg px-1.5 transition hover:bg-[#EFE9DC]"
           >
             <Focus className="h-3.5 w-3.5 shrink-0 text-[#2C5B46]" />
-            <span className="max-w-[165px] truncate text-xs font-semibold text-[#1E2420]">
+            <span className="max-w-[115px] truncate text-xs font-semibold text-[#1E2420] sm:max-w-[165px]">
               {focusPerson ? formatDisplayName(focusPerson) : 'None'}
             </span>
           </button>
@@ -709,7 +828,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
           {/* Left Edge: Descendant Generations */}
           <div
             data-canvas-ui="true"
-            className="absolute top-1/2 left-2.5 z-30 flex -translate-y-1/2 flex-col items-center gap-0.5 rounded-xl border border-[#DDD5C7] bg-[#FFFDF9]/95 px-1 py-1.5 text-[#4A534D] shadow-sm backdrop-blur-md"
+            className="absolute top-1/2 left-1.5 z-30 flex -translate-y-1/2 flex-col items-center gap-0.5 rounded-xl border border-[#DDD5C7] bg-[#FFFDF9]/95 px-1 py-1.5 text-[#4A534D] shadow-sm backdrop-blur-md sm:left-2.5"
           >
             <span className="px-0.5 text-[9px] font-semibold tracking-wider text-[#6B736D] uppercase">
               Desc
@@ -742,7 +861,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
           {/* Right Edge: Ancestor Generations */}
           <div
             data-canvas-ui="true"
-            className="absolute top-1/2 right-2.5 z-30 flex -translate-y-1/2 flex-col items-center gap-0.5 rounded-xl border border-[#DDD5C7] bg-[#FFFDF9]/95 px-1 py-1.5 text-[#4A534D] shadow-sm backdrop-blur-md"
+            className="absolute top-1/2 right-1.5 z-30 flex -translate-y-1/2 flex-col items-center gap-0.5 rounded-xl border border-[#DDD5C7] bg-[#FFFDF9]/95 px-1 py-1.5 text-[#4A534D] shadow-sm backdrop-blur-md sm:right-2.5"
           >
             <span className="px-0.5 text-[9px] font-semibold tracking-wider text-[#6B736D] uppercase">
               Anc
@@ -779,9 +898,12 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
           {/* Top Center: Ancestor Generations */}
           <div
             data-canvas-ui="true"
-            className="absolute top-14 left-1/2 z-30 flex h-9 -translate-x-1/2 items-center gap-1 rounded-xl border border-[#DDD5C7] bg-[#FFFDF9]/95 px-2.5 text-xs text-[#4A534D] shadow-sm backdrop-blur-md md:top-3"
+            className="absolute top-24 left-1/2 z-30 flex h-8 -translate-x-1/2 items-center gap-1 rounded-xl border border-[#DDD5C7] bg-[#FFFDF9]/95 px-2 text-xs text-[#4A534D] shadow-sm backdrop-blur-md sm:top-14 sm:h-9 sm:px-2.5 md:top-3"
           >
-            <span className="mr-0.5 text-[11px] font-medium text-[#6B736D]">Ancestors</span>
+            <span className="mr-0.5 text-[11px] font-medium text-[#6B736D]">
+              <span className="sm:hidden">Anc</span>
+              <span className="hidden sm:inline">Ancestors</span>
+            </span>
             <button
               type="button"
               onClick={() => onChangeAncestorDepth(Math.max(0, ancestorDepth - 1))}
@@ -807,12 +929,15 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
             </button>
           </div>
 
-          {/* Bottom Center: Descendant Generations */}
+          {/* Bottom Center (left-aligned on mobile so it never collides with Zoom capsule): Descendant Generations */}
           <div
             data-canvas-ui="true"
-            className="absolute bottom-3 left-1/2 z-30 flex h-9 -translate-x-1/2 items-center gap-1 rounded-xl border border-[#DDD5C7] bg-[#FFFDF9]/95 px-2.5 text-xs text-[#4A534D] shadow-sm backdrop-blur-md"
+            className="absolute bottom-[max(0.5rem,env(safe-area-inset-bottom))] left-2 z-30 flex h-9 items-center gap-0.5 rounded-xl border border-[#DDD5C7] bg-[#FFFDF9]/95 px-2 text-xs text-[#4A534D] shadow-sm backdrop-blur-md sm:bottom-3 sm:left-1/2 sm:-translate-x-1/2 sm:gap-1 sm:px-2.5"
           >
-            <span className="mr-0.5 text-[11px] font-medium text-[#6B736D]">Descendants</span>
+            <span className="mr-0.5 text-[11px] font-medium text-[#6B736D]">
+              <span className="sm:hidden">Desc</span>
+              <span className="hidden sm:inline">Descendants</span>
+            </span>
             <button
               type="button"
               onClick={() => onChangeDescendantDepth(Math.max(0, descendantDepth - 1))}
@@ -872,7 +997,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
           {/* Bottom Floating Canvas Bar */}
           <div
             data-canvas-ui="true"
-            className="pointer-events-none absolute right-3 bottom-3 left-3 z-20 flex items-center justify-between gap-2"
+            className="pointer-events-none absolute right-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] left-2 z-20 flex items-center justify-between gap-2 sm:right-3 sm:bottom-3 sm:left-3"
           >
             {/* Bottom-Left Count & Hint */}
             <div className="pointer-events-auto hidden h-8 items-center gap-2.5 rounded-xl border border-[#DDD5C7] bg-[#FFFDF9]/92 px-3 text-[11px] text-[#666E68] shadow-xs backdrop-blur-md sm:flex">
@@ -927,7 +1052,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
               >
                 <Minus className="h-3.5 w-3.5" />
               </button>
-              <span className="w-11 text-center font-mono-code text-xs font-medium text-[#4A534D] tabular-nums">
+              <span className="hidden w-11 text-center font-mono-code text-xs font-medium text-[#4A534D] tabular-nums sm:inline-block">
                 {Math.round(transform.scale * 100)}%
               </span>
               <button
@@ -1137,7 +1262,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
                   }}
                   onClick={(e) => {
                     e.stopPropagation();
-                    if (panStartRef.current?.moved) return;
+                    if (panStartRef.current?.moved || Date.now() - lastGestureMovedAtRef.current < 120) return;
                     setHoveredNodeKey(null);
                     hideHoverCardNow();
                     onSelectPerson(person.id);

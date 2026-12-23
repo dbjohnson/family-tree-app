@@ -61,12 +61,21 @@
     background-color: #f6f2ea;
     color: #1e2420;
     overflow: hidden;
+    overscroll-behavior: none;
   }
 
   .dark body {
     background-color: #141816;
     color: #eceae3;
   }
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 ::selection {

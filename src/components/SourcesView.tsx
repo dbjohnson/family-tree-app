@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Archive,
+  ArrowLeft,
   BookOpen,
   Check,
   Edit3,
@@ -95,6 +96,14 @@ export const SourcesView: React.FC<SourcesViewProps> = ({
   const [draft, setDraft] = useState({ abbr: '', title: '', text: '' });
   const [creating, setCreating] = useState(false);
   const [showAllLinks, setShowAllLinks] = useState(false);
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(Boolean(controlledSourceId));
+
+  // Sync mobile detail pane if a specific source is deep-linked
+  useEffect(() => {
+    if (controlledSourceId) {
+      setMobileDetailOpen(true);
+    }
+  }, [controlledSourceId]);
 
   // Reset expanded links when switching sources
   useEffect(() => {
@@ -306,11 +315,15 @@ export const SourcesView: React.FC<SourcesViewProps> = ({
 
   return (
     <div className="flex h-full bg-[#F6F2EA]">
-      {/* Left Source List */}
-      <div className="flex w-80 shrink-0 flex-col border-r border-[#E2DACB] bg-[#FAF6EE] lg:w-96">
-        <div className="border-b border-[#E5DEC9] p-4">
+      {/* Left Source List (full-width on mobile until a source is opened) */}
+      <div
+        className={`${
+          mobileDetailOpen || creating ? 'hidden md:flex' : 'flex w-full'
+        } shrink-0 flex-col border-r border-[#E2DACB] bg-[#FAF6EE] md:w-80 lg:w-96`}
+      >
+        <div className="border-b border-[#E5DEC9] p-3.5 sm:p-4">
           <div className="flex items-center justify-between">
-            <h1 className="font-display text-2xl font-bold text-[#1E2420]">Sources</h1>
+            <h1 className="font-display text-xl font-bold text-[#1E2420] sm:text-2xl">Sources</h1>
             {onCreateSource && (
               <button
                 type="button"
@@ -318,6 +331,7 @@ export const SourcesView: React.FC<SourcesViewProps> = ({
                   guardEdit(() => {
                     setCreating(true);
                     setEditing(false);
+                    setMobileDetailOpen(true);
                     setDraft({ abbr: '', title: '', text: '' });
                   })
                 }
@@ -328,12 +342,12 @@ export const SourcesView: React.FC<SourcesViewProps> = ({
             )}
           </div>
           <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-[#D8D0C2] bg-white px-2.5 py-1.5">
-            <Search className="h-3.5 w-3.5 text-[#7D847E]" />
+            <Search className="h-3.5 w-3.5 shrink-0 text-[#7D847E]" />
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={`Search ${totalSources} sources...`}
-              className="w-full bg-transparent text-xs outline-none"
+              className="w-full bg-transparent text-base outline-none sm:text-xs"
             />
           </div>
         </div>
@@ -352,6 +366,7 @@ export const SourcesView: React.FC<SourcesViewProps> = ({
                   setSelectedSourceId(s.id);
                   setEditing(false);
                   setCreating(false);
+                  setMobileDetailOpen(true);
                 }}
                 className={`mb-1 flex w-full items-start justify-between gap-2 rounded-xl px-3 py-2.5 text-left transition ${
                   active ? 'bg-[#2C5B46] text-white shadow-xs' : 'hover:bg-[#EFE9DC]'
@@ -383,7 +398,25 @@ export const SourcesView: React.FC<SourcesViewProps> = ({
       </div>
 
       {/* Right Source Detail / Editor */}
-      <div className="min-h-0 flex-1 overflow-y-auto p-6">
+      <div
+        className={`${
+          mobileDetailOpen || creating ? 'block' : 'hidden md:block'
+        } min-h-0 flex-1 overflow-y-auto p-3.5 sm:p-6`}
+      >
+        <div className="mb-3 md:hidden">
+          <button
+            type="button"
+            onClick={() => {
+              setMobileDetailOpen(false);
+              setCreating(false);
+              setEditing(false);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#D8D0C2] bg-white px-2.5 py-1.5 text-xs font-medium text-[#2D3530]"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            All Sources
+          </button>
+        </div>
         {creating || (editing && activeSource) ? (
           <form
             onSubmit={(e) => {

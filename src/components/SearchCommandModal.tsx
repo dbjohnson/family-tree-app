@@ -97,7 +97,7 @@ export const SearchCommandModal: React.FC<SearchCommandModalProps> = ({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-start justify-center bg-[#181C19]/50 px-4 pt-20 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-[#181C19]/50 px-3 pt-4 backdrop-blur-xs sm:px-4 sm:pt-20"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -111,7 +111,7 @@ export const SearchCommandModal: React.FC<SearchCommandModalProps> = ({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search people by name, year, place, or media..."
-            className="w-full bg-transparent text-sm text-[#1E2420] placeholder-[#949B96] outline-none"
+            className="w-full bg-transparent text-base text-[#1E2420] placeholder-[#949B96] outline-none sm:text-sm"
           />
           <button onClick={onClose} className="rounded p-1 text-[#6B736D] hover:bg-[#EFE9DC]">
             <X className="h-4 w-4" />

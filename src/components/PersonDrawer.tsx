@@ -585,27 +585,27 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
     <>
       <div
         onClick={onClose}
-        className="fixed inset-0 z-40 flex items-center justify-center bg-[#181C19]/55 p-2.5 backdrop-blur-xs sm:p-5 lg:p-6"
+        className="fixed inset-0 z-40 flex items-center justify-center bg-[#181C19]/55 p-0 backdrop-blur-xs sm:p-5 lg:p-6"
       >
         <div
           role="dialog"
           aria-modal="true"
           aria-label={person.fullName}
           onClick={(e) => e.stopPropagation()}
-          className="flex h-full w-full max-w-[1360px] flex-col overflow-hidden rounded-2xl border border-[#DDD5C7] bg-[#FFFDF9] shadow-2xl"
+          className="flex h-dvh w-full max-w-[1360px] flex-col overflow-hidden rounded-none border-0 border-[#DDD5C7] bg-[#FFFDF9] shadow-2xl sm:h-full sm:rounded-2xl sm:border"
         >
           {/* Top Profile Banner */}
-          <div className="border-b border-[#E7E0D3] bg-[#FAF6EE] px-5 pt-4 pb-3.5 sm:px-7 sm:pt-5">
-            <div className="flex items-start justify-between gap-4">
-              <div className="flex min-w-0 flex-1 flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                <div className="flex min-w-0 items-center gap-4">
+          <div className="border-b border-[#E7E0D3] bg-[#FAF6EE] px-3.5 pt-3 pb-2.5 sm:px-7 sm:pt-5 sm:pb-3.5">
+            <div className="flex items-start justify-between gap-2.5 sm:gap-4">
+              <div className="flex min-w-0 flex-1 flex-col gap-2.5 sm:gap-3 lg:flex-row lg:items-center lg:justify-between">
+                <div className="flex min-w-0 items-center gap-3 sm:gap-4">
                   {primaryPortrait ? (
                     <div className="relative shrink-0">
                       <button
                         type="button"
                         onClick={() => onOpenMedia(primaryPortrait.photo, 'Primary portrait')}
                         title="Open cover portrait"
-                        className="group relative block h-14 w-14 overflow-hidden rounded-full border-2 border-[#D4CBB9] shadow-xs sm:h-16 sm:w-16"
+                        className="group relative block h-11 w-11 overflow-hidden rounded-full border-2 border-[#D4CBB9] shadow-xs sm:h-16 sm:w-16"
                       >
                         <PersonAvatar
                           photo={primaryPortrait.photo}
@@ -629,7 +629,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                     </div>
                   ) : (
                     <div
-                      className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-full font-display text-xl font-bold sm:h-16 sm:w-16 sm:text-2xl ${
+                      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full font-display text-lg font-bold sm:h-16 sm:w-16 sm:text-2xl ${
                         person.sex === 'M'
                           ? 'bg-[#E8F0F4] text-[#35566B]'
                           : person.sex === 'F'
@@ -643,7 +643,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
 
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <h2 className="truncate font-display text-2xl font-bold leading-tight text-[#1E2420] sm:text-3xl">
+                      <h2 className="truncate font-display text-xl font-bold leading-tight text-[#1E2420] sm:text-3xl">
                         {person.fullName}
                       </h2>
                     </div>
@@ -665,7 +665,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                 </div>
 
                 {/* Action Strip */}
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap sm:overflow-visible sm:pb-0">
                   <button
                     type="button"
                     onClick={() => onOpenHistory(person.id)}
@@ -745,7 +745,7 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
             </div>
 
             {/* Segmented Tabs */}
-            <div className="mt-4 flex flex-wrap items-center gap-0.5 rounded-lg border border-[#E5DDD0] bg-[#EFEAE0] p-0.5 sm:inline-flex">
+            <div className="no-scrollbar mt-2.5 flex flex-nowrap items-center gap-0.5 overflow-x-auto rounded-lg border border-[#E5DDD0] bg-[#EFEAE0] p-0.5 sm:mt-4 sm:inline-flex sm:flex-wrap sm:overflow-visible">
               {(
                 [
                   { id: 'overview', label: 'Overview', count: undefined },

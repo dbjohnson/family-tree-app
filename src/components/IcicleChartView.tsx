@@ -597,7 +597,7 @@ export const IcicleChartView: React.FC<IcicleChartViewProps> = ({
   };
 
   return (
-    <div className="relative flex h-full w-full flex-col overflow-hidden pt-14 pb-12">
+    <div className="relative flex h-full w-full flex-col overflow-hidden pt-24 pb-4 sm:pt-14 sm:pb-12">
       {/* Column Headers */}
       <div className="mx-14 mb-1.5 flex gap-1 text-[10px] font-semibold tracking-wider text-[#6B736D] uppercase">
         {descGenIndices.map((g) => {

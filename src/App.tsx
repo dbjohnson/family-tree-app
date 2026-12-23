@@ -1416,7 +1416,7 @@ export function App() {
 
   if (loadError) {
     return (
-      <div className="flex h-screen items-center justify-center bg-[#F6F2EA] p-6">
+      <div className="flex h-dvh items-center justify-center bg-[#F6F2EA] p-6">
         <div className="max-w-md rounded-2xl border border-red-200 bg-white p-6 shadow-sm">
           <h2 className="font-display text-2xl font-bold text-red-800">Unable to load tree</h2>
           <p className="mt-2 text-sm text-[#4A534D]">{loadError}</p>
@@ -1427,7 +1427,7 @@ export function App() {
 
   if (needsPassword) {
     return (
-      <div className="flex h-screen items-center justify-center bg-[#F6F2EA] p-6 text-[#1E2420]">
+      <div className="flex h-dvh items-center justify-center bg-[#F6F2EA] p-6 text-[#1E2420]">
         <form
           onSubmit={handleUnlockStatic}
           className="w-full max-w-sm rounded-2xl border border-[#DDD5C7] bg-[#FFFDF9] p-6 shadow-md"
@@ -1452,7 +1452,7 @@ export function App() {
               placeholder="Password"
               autoFocus
               disabled={unlocking}
-              className="w-full rounded-lg border border-[#D8D0C2] bg-white px-3 py-2 text-sm text-[#1E2420] outline-none focus:border-[#2C5B46]"
+              className="w-full rounded-lg border border-[#D8D0C2] bg-white px-3 py-2 text-base text-[#1E2420] outline-none focus:border-[#2C5B46] sm:text-sm"
             />
             {passwordError && (
               <p className="mt-1.5 text-xs font-medium text-red-600">{passwordError}</p>
@@ -1474,7 +1474,7 @@ export function App() {
 
   if (!data) {
     return (
-      <div className="flex h-screen items-center justify-center bg-[#F6F2EA] text-sm text-[#5A635D]">
+      <div className="flex h-dvh items-center justify-center bg-[#F6F2EA] text-sm text-[#5A635D]">
         <Loader2 className="mr-2 h-5 w-5 animate-spin text-[#2C5B46]" />
         Loading {siteConfig?.title || getActiveFamilyContent().config.title || 'Family Tree'}...
       </div>
@@ -1482,9 +1482,9 @@ export function App() {
   }
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#F6F2EA] text-[#1E2420]">
+    <div className="flex h-dvh w-screen flex-col overflow-hidden bg-[#F6F2EA] text-[#1E2420]">
       {/* Top Application Header */}
-      <header className="z-30 grid h-14 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 border-b border-black/15 bg-[#2C5B46] px-4 text-white shadow-xs dark:border-white/10">
+      <header className="z-30 grid h-13 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-1.5 border-b border-black/15 bg-[#2C5B46] px-2.5 text-white shadow-xs sm:h-14 sm:gap-3 sm:px-4 dark:border-white/10">
         {/* Brand */}
         <div className="flex min-w-0 items-center gap-2.5 justify-self-start">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/20 bg-white/15 text-white shadow-2xs">
@@ -1538,7 +1538,7 @@ export function App() {
                 key={id}
                 type="button"
                 onClick={() => handleNavigateSection(id)}
-                className={`flex h-full items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold whitespace-nowrap transition ${
+                className={`flex h-full items-center gap-1.5 rounded-md px-2 text-xs font-semibold whitespace-nowrap transition sm:px-2.5 ${
                   active
                     ? 'bg-white/20 text-white shadow-2xs ring-1 ring-inset ring-white/15'
                     : 'text-white/80 hover:bg-white/10 hover:text-white'
@@ -1557,7 +1557,7 @@ export function App() {
             type="button"
             onClick={() => setSearchOpen(true)}
             title="Search people and media (Ctrl+K)"
-            className="flex h-full items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold whitespace-nowrap text-white/80 transition hover:bg-white/10 hover:text-white"
+            className="flex h-full items-center gap-1.5 rounded-md px-2 text-xs font-semibold whitespace-nowrap text-white/80 transition hover:bg-white/10 hover:text-white sm:px-2.5"
           >
             <Search className="h-3.5 w-3.5 shrink-0" />
             <span className="hidden md:inline">Search</span>
@@ -1575,7 +1575,7 @@ export function App() {
                 onClick={() => setChatOpen((v) => !v)}
                 aria-pressed={chatOpen}
                 title="Ask the Tree Guide to help navigate"
-                className={`flex h-full items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold whitespace-nowrap transition ${
+                className={`flex h-full items-center gap-1.5 rounded-md px-2 text-xs font-semibold whitespace-nowrap transition sm:px-2.5 ${
                   chatOpen
                     ? 'bg-white/20 text-white shadow-2xs ring-1 ring-inset ring-white/15'
                     : 'text-white/80 hover:bg-white/10 hover:text-white'

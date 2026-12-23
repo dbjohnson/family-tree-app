@@ -30,10 +30,10 @@ export const StatsView: React.FC<StatsViewProps> = ({
   const maxPlace = stats.topPlaces[0]?.count || 1;
 
   return (
-    <div className="h-full overflow-y-auto bg-[#F6F2EA] p-6">
-      <div className="mx-auto max-w-5xl space-y-6">
+    <div className="h-full overflow-y-auto bg-[#F6F2EA] p-3.5 sm:p-6">
+      <div className="mx-auto max-w-5xl space-y-5 sm:space-y-6">
         <div>
-          <h1 className="font-display text-3xl font-bold text-[#1E2420]">Archive Overview</h1>
+          <h1 className="font-display text-2xl font-bold text-[#1E2420] sm:text-3xl">Archive Overview</h1>
           <p className="mt-0.5 text-xs text-[#6B736D]">
             Unpacked from <span className="font-mono-code">{data.meta.sourceFile}</span> · Last saved{' '}
             {new Date(data.meta.updatedAt).toLocaleString()}
@@ -100,7 +100,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
             <div className="mt-3 space-y-2">
               {stats.topPlaces.map((row) => (
                 <div key={row.place} className="flex items-center gap-3 text-xs">
-                  <span className="w-44 truncate font-medium text-[#2E3631]" title={row.place}>
+                  <span className="w-28 shrink-0 truncate font-medium text-[#2E3631] sm:w-44" title={row.place}>
                     {row.place}
                   </span>
                   <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-[#EFE9DC]">

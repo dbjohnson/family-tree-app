@@ -166,10 +166,10 @@ export const MediaGallery: React.FC<MediaGalleryProps> = ({
           </p>
         </div>
       )}
-      <div className="border-b border-[#E2DACB] bg-[#FAF6EE] px-6 py-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="border-b border-[#E2DACB] bg-[#FAF6EE] px-3.5 py-3 sm:px-6 sm:py-4">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
           <div>
-            <h1 className="font-display text-2xl font-bold text-[#1E2420]">Media Archive</h1>
+            <h1 className="font-display text-xl font-bold text-[#1E2420] sm:text-2xl">Media Archive</h1>
             <p className="text-xs text-[#6B736D]">
               {Object.keys(data.media).length} photos, videos, and archival documents
             </p>
@@ -212,18 +212,18 @@ export const MediaGallery: React.FC<MediaGalleryProps> = ({
           </div>
         )}
 
-        <div className="mt-3 flex flex-wrap items-center gap-2.5">
-          <div className="flex min-w-[240px] flex-1 items-center gap-2 rounded-lg border border-[#D8D0C2] bg-white px-3 py-1.5">
-            <Search className="h-4 w-4 text-[#7D847E]" />
+        <div className="mt-2.5 flex flex-wrap items-center gap-2 sm:mt-3 sm:gap-2.5">
+          <div className="flex min-w-0 flex-1 basis-full items-center gap-2 rounded-lg border border-[#D8D0C2] bg-white px-3 py-1.5 sm:min-w-[240px] sm:basis-auto">
+            <Search className="h-4 w-4 shrink-0 text-[#7D847E]" />
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search by title, filename, note, or linked person..."
-              className="w-full bg-transparent text-xs outline-none"
+              className="w-full bg-transparent text-base outline-none sm:text-xs"
             />
           </div>
 
-          <div className="flex gap-1 rounded-lg border border-[#DDD5C7] bg-white p-0.5">
+          <div className="no-scrollbar flex max-w-full flex-nowrap gap-1 overflow-x-auto rounded-lg border border-[#DDD5C7] bg-white p-0.5 sm:overflow-visible">
             {(
               [
                 { id: 'all', label: `All (${allValues.length})` },
@@ -236,7 +236,7 @@ export const MediaGallery: React.FC<MediaGalleryProps> = ({
                 key={opt.id}
                 type="button"
                 onClick={() => setKind(opt.id)}
-                className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                className={`shrink-0 rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition ${
                   kind === opt.id
                     ? 'bg-[#2C5B46] text-white'
                     : 'text-[#5A635D] hover:bg-[#F3EEE4]'
@@ -249,8 +249,8 @@ export const MediaGallery: React.FC<MediaGalleryProps> = ({
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto p-6">
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+      <div className="min-h-0 flex-1 overflow-auto p-3.5 sm:p-6">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 lg:grid-cols-5">
           {items.map((item) => {
             const isDoc = isDocumentMedia(item);
             const isVid = isVideoMedia(item);

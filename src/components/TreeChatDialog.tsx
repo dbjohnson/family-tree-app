@@ -547,7 +547,7 @@ export const TreeChatDialog: React.FC<TreeChatDialogProps> = ({
     <aside
       role="dialog"
       aria-label="Tree navigation assistant"
-      className="fixed right-3 bottom-14 z-30 flex h-[min(540px,calc(100vh-7.5rem))] w-[min(400px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl border border-[#DDD5C7] bg-[#FFFDF9] shadow-2xl sm:right-4"
+      className="fixed inset-x-2 top-15 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-30 flex flex-col overflow-hidden rounded-2xl border border-[#DDD5C7] bg-[#FFFDF9] shadow-2xl sm:inset-auto sm:right-4 sm:bottom-14 sm:h-[min(540px,calc(100dvh-7.5rem))] sm:w-[400px]"
     >
       {/* Header */}
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#E8E1D5] bg-[#FAF6EE] px-3.5 py-2.5">
@@ -684,7 +684,7 @@ export const TreeChatDialog: React.FC<TreeChatDialogProps> = ({
             onKeyDown={handleKeyDown}
             disabled={sending}
             placeholder="Ask to find a relative or navigate..."
-            className="max-h-24 min-h-[28px] flex-1 resize-none bg-transparent py-1 text-[13px] leading-snug text-[#1E2420] placeholder-[#8A918B] outline-none"
+            className="max-h-24 min-h-[28px] flex-1 resize-none bg-transparent py-1 text-base leading-snug text-[#1E2420] placeholder-[#8A918B] outline-none sm:text-[13px]"
           />
           <button
             type="submit"

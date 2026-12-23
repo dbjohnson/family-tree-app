@@ -745,19 +745,19 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#181C19]/80 p-3 backdrop-blur-xs sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#181C19]/80 p-0 backdrop-blur-xs sm:p-6"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-[#DDD5C7] bg-[#FFFDF9] shadow-2xl"
+        className="flex h-dvh w-full max-w-6xl flex-col overflow-hidden rounded-none border-0 border-[#DDD5C7] bg-[#FFFDF9] shadow-2xl sm:h-[92vh] sm:rounded-2xl sm:border"
       >
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E7E0D3] bg-[#FAF6EE] px-5 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E7E0D3] bg-[#FAF6EE] px-3 py-2.5 sm:gap-3 sm:px-5 sm:py-3">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
               {isDoc && <FileText className="h-4 w-4 shrink-0 text-[#8C4D2D]" />}
               {isVideo && <Film className="h-4 w-4 shrink-0 text-[#2C5B46]" />}
-              <h3 className="truncate font-display text-xl font-bold text-[#1E2420]">
+              <h3 className="truncate font-display text-lg font-bold text-[#1E2420] sm:text-xl">
                 {item.title}
               </h3>
               {positionLabel && (
@@ -790,7 +790,7 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="no-scrollbar flex max-w-full shrink-0 items-center gap-1 overflow-x-auto">
             {isImage && (
               <>
                 {highlights.length > 0 && (

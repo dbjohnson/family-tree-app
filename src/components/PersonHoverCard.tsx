@@ -33,6 +33,9 @@ export function usePersonHoverCard(delayMs = 1500) {
 
   const showHoverCard = useCallback(
     (personId: string, anchorEl: Element | DOMRect, relation?: string) => {
+      if (typeof window !== 'undefined' && window.matchMedia?.('(hover: none)').matches) {
+        return;
+      }
       if (closeTimerRef.current !== null) {
         window.clearTimeout(closeTimerRef.current);
         closeTimerRef.current = null;

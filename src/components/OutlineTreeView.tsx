@@ -336,7 +336,7 @@ export const OutlineTreeView: React.FC<OutlineTreeViewProps> = ({
   };
 
   return (
-    <div className="relative flex h-full w-full flex-col overflow-hidden pt-14 pb-12">
+    <div className="relative flex h-full w-full flex-col overflow-hidden pt-24 pb-4 sm:pt-14 sm:pb-12">
       {/* Sub-bar: Ancestors / Descendants + Expand/Collapse + Filter */}
       <div
         data-canvas-ui="true"

@@ -108,11 +108,11 @@ export const DataView: React.FC<DataViewProps> = ({
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[#F6F2EA]">
       {/* Sub-tab bar */}
-      <div className="shrink-0 border-b border-[#E2DACB] bg-[#FAF6EE] px-6 py-2">
+      <div className="shrink-0 border-b border-[#E2DACB] bg-[#FAF6EE] px-3 py-2 sm:px-6">
         <div
           role="tablist"
           aria-label="Data views"
-          className="mx-auto flex max-w-6xl flex-wrap items-center gap-1.5"
+          className="no-scrollbar mx-auto flex max-w-6xl flex-nowrap items-center gap-1.5 overflow-x-auto sm:flex-wrap sm:overflow-visible"
         >
           {tabs.map(({ id, label, icon: Icon, count }) => {
             const active = activeTab === id;
@@ -123,7 +123,7 @@ export const DataView: React.FC<DataViewProps> = ({
                 role="tab"
                 aria-selected={active}
                 onClick={() => onChangeTab(id)}
-                className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition ${
+                className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold whitespace-nowrap transition sm:px-3 ${
                   active
                     ? 'bg-[#2C5B46] text-white shadow-2xs'
                     : 'border border-transparent text-[#4E5751] hover:border-[#DDD5C7] hover:bg-[#FFFDF9] hover:text-[#1E2420]'

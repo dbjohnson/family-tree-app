@@ -345,15 +345,16 @@ export const HistoryReaderView: React.FC<HistoryReaderViewProps> = ({
         aria-label={historySubject.title}
         className="fixed inset-0 z-[35] flex flex-col bg-[#FFFDF9]"
       >
-        <header className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 border-b border-[#E5DDD0] bg-[#FAF6EE]/95 px-4 py-3 backdrop-blur-sm sm:px-6">
-          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+        <header className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-[#E5DDD0] bg-[#FAF6EE]/95 px-3 py-2.5 backdrop-blur-sm sm:gap-3 sm:px-6 sm:py-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-2.5">
             <button
               type="button"
               onClick={onClose}
               className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#D8D0C2] bg-white px-2.5 text-xs font-medium text-[#2D3530] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              Back to Tree
+              <span className="sm:hidden">Back</span>
+              <span className="hidden sm:inline">Back to Tree</span>
             </button>
             <div className="flex min-w-0 items-center gap-2">
               <ScrollText className="h-4 w-4 shrink-0 text-[#2C5B46]" />
@@ -399,17 +400,17 @@ export const HistoryReaderView: React.FC<HistoryReaderViewProps> = ({
                   type="button"
                   onClick={() => copyHistoryLink()}
                   title="Copy direct link to this history document"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#D8D0C2] bg-white px-3 text-xs font-medium text-[#2D3530] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#D8D0C2] bg-white px-2.5 text-xs font-medium text-[#2D3530] transition hover:border-[#2C5B46] hover:text-[#2C5B46] sm:px-3"
                 >
                   {linkCopied ? (
                     <>
                       <Check className="h-3.5 w-3.5 text-[#2C5B46]" />
-                      <span className="text-[#2C5B46]">Copied link</span>
+                      <span className="hidden text-[#2C5B46] sm:inline">Copied link</span>
                     </>
                   ) : (
                     <>
                       <Link2 className="h-3.5 w-3.5" />
-                      <span>Copy Link</span>
+                      <span className="hidden sm:inline">Copy Link</span>
                     </>
                   )}
                 </button>
@@ -417,10 +418,10 @@ export const HistoryReaderView: React.FC<HistoryReaderViewProps> = ({
                   type="button"
                   onClick={() => setActivePrintLayout(lastPrintLayoutRef.current)}
                   title="Open clean print-ready view or save as PDF"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#D8D0C2] bg-white px-3 text-xs font-medium text-[#2D3530] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#D8D0C2] bg-white px-2.5 text-xs font-medium text-[#2D3530] transition hover:border-[#2C5B46] hover:text-[#2C5B46] sm:px-3"
                 >
                   <Printer className="h-3.5 w-3.5" />
-                  Print View
+                  <span className="hidden sm:inline">Print View</span>
                 </button>
               </>
             )}
@@ -484,7 +485,7 @@ export const HistoryReaderView: React.FC<HistoryReaderViewProps> = ({
           </div>
         </header>
         <div ref={readerScrollRef} className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-4xl px-5 py-7 sm:px-10 sm:py-10">
+          <div className="mx-auto w-full max-w-4xl px-4 py-5 sm:px-10 sm:py-10">
             {editingHistory && !readOnly ? (
               <div className="space-y-3">
                 <textarea
