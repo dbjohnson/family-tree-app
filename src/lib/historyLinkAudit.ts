@@ -1,7 +1,7 @@
 import type { FamilyContentBundle } from '../types/familyContent.ts';
 import type { FamilyTreeData } from '../types/familyTree.ts';
 import { parseInlineTokens, type InlineToken } from './noteFormat.ts';
-import { parseWikipediaSlug } from './wikiLinks.ts';
+import { isDisallowedStateOrCountryWikiSlug, parseWikipediaSlug } from './wikiLinks.ts';
 
 export interface HistoryLinkIssue {
   trackId: string;
@@ -11,6 +11,7 @@ export interface HistoryLinkIssue {
     | 'missing-media'
     | 'unparsed-link'
     | 'uncataloged-wiki-slug'
+    | 'disallowed-wiki-slug'
     | 'invalid-url'
     | 'broken-autolink-rule';
   message: string;
@@ -89,7 +90,28 @@ export function auditHistoryLinks(
   const topics = content.wikiLinks.topics || {};
   const autoLinkRules = content.wikiLinks.autoLinkRules || [];
 
+  for (const [key, topic] of Object.entries(topics)) {
+    const slug = topic?.slug || key;
+    if (isDisallowedStateOrCountryWikiSlug(key) || isDisallowedStateOrCountryWikiSlug(slug)) {
+      errors.push({
+        trackId: 'wiki-links.json',
+        line: 0,
+        kind: 'disallowed-wiki-slug',
+        message: `State/country Wikipedia topic "${slug}" is disallowed; keep bare states and countries as plain text`,
+      });
+    }
+  }
+
   for (const rule of autoLinkRules) {
+    if (isDisallowedStateOrCountryWikiSlug(rule.slug)) {
+      errors.push({
+        trackId: 'wiki-links.json',
+        line: 0,
+        kind: 'disallowed-wiki-slug',
+        message: `autoLinkRule "${rule.pattern}" targets disallowed state/country slug "${rule.slug}"`,
+      });
+      continue;
+    }
     if (!hasWikiTopic(topics, rule.slug)) {
       errors.push({
         trackId: 'wiki-links.json',
@@ -163,7 +185,14 @@ export function auditHistoryLinks(
           if (slug) {
             trackStats.wikiLinks += 1;
             usedWikiSlugs.add(slug);
-            if (!hasWikiTopic(topics, slug)) {
+            if (isDisallowedStateOrCountryWikiSlug(slug)) {
+              errors.push({
+                trackId,
+                line: lineNum,
+                kind: 'disallowed-wiki-slug',
+                message: `State/country Wikipedia link [${tok.label}](${tok.url}) is disallowed; keep bare states and countries as plain text`,
+              });
+            } else if (!hasWikiTopic(topics, slug)) {
               errors.push({
                 trackId,
                 line: lineNum,

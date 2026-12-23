@@ -13,6 +13,132 @@ export interface WikiSummaryData {
   pageUrl: string;
 }
 
+export const DISALLOWED_STATE_AND_COUNTRY_WIKI_SLUGS: ReadonlySet<string> = new Set([
+  // U.S. states (bare and disambiguated)
+  'Alabama',
+  'Alaska',
+  'Arizona',
+  'Arkansas',
+  'California',
+  'Colorado',
+  'Connecticut',
+  'Delaware',
+  'Florida',
+  'Georgia',
+  'Georgia_(U.S._state)',
+  'Hawaii',
+  'Idaho',
+  'Illinois',
+  'Indiana',
+  'Iowa',
+  'Kansas',
+  'Kentucky',
+  'Louisiana',
+  'Maine',
+  'Maryland',
+  'Massachusetts',
+  'Michigan',
+  'Minnesota',
+  'Mississippi',
+  'Missouri',
+  'Montana',
+  'Nebraska',
+  'Nevada',
+  'New_Hampshire',
+  'New_Jersey',
+  'New_Mexico',
+  'New_York',
+  'New_York_(state)',
+  'North_Carolina',
+  'North_Dakota',
+  'Ohio',
+  'Oklahoma',
+  'Oregon',
+  'Pennsylvania',
+  'Rhode_Island',
+  'South_Carolina',
+  'South_Dakota',
+  'Tennessee',
+  'Texas',
+  'Utah',
+  'Vermont',
+  'Virginia',
+  'Washington_(state)',
+  'West_Virginia',
+  'Wisconsin',
+  'Wyoming',
+  // Sovereign countries and UK constituent countries
+  'United_States',
+  'United_States_of_America',
+  'Canada',
+  'Mexico',
+  'England',
+  'Scotland',
+  'Wales',
+  'Ireland',
+  'Northern_Ireland',
+  'Republic_of_Ireland',
+  'United_Kingdom',
+  'Great_Britain',
+  'France',
+  'Italy',
+  'Germany',
+  'Spain',
+  'Portugal',
+  'Netherlands',
+  'Belgium',
+  'Switzerland',
+  'Austria',
+  'Poland',
+  'Sweden',
+  'Norway',
+  'Denmark',
+  'Finland',
+  'Iceland',
+  'Russia',
+  'Ukraine',
+  'Greece',
+  'Hungary',
+  'Czech_Republic',
+  'Czechia',
+  'Slovakia',
+  'Romania',
+  'Bulgaria',
+  'Croatia',
+  'Serbia',
+  'Australia',
+  'New_Zealand',
+  'South_Africa',
+  'Brazil',
+  'Argentina',
+  'Chile',
+  'Peru',
+  'Colombia',
+  'Cuba',
+  'China',
+  'Japan',
+  'South_Korea',
+  'North_Korea',
+  'India',
+  'Pakistan',
+  'Israel',
+  'Egypt',
+  'Turkey',
+  'Philippines',
+  'Vietnam',
+]);
+
+export function isDisallowedStateOrCountryWikiSlug(slug: string): boolean {
+  let clean = slug.trim().replace(/^\/+|#.*$/g, '');
+  try {
+    clean = decodeURIComponent(clean);
+  } catch {
+    // Keep raw slug
+  }
+  clean = clean.replace(/\s+/g, '_');
+  return DISALLOWED_STATE_AND_COUNTRY_WIKI_SLUGS.has(clean);
+}
+
 export function wikiUrl(slug: string): string {
   return `https://en.wikipedia.org/wiki/${slug}`;
 }
@@ -145,6 +271,7 @@ function getCompiledAutoLinkRules(): Array<[RegExp, string]> {
   cachedRulesSource = rules;
   compiledRules = [];
   for (const rule of rules) {
+    if (isDisallowedStateOrCountryWikiSlug(rule.slug)) continue;
     try {
       compiledRules.push([new RegExp(rule.pattern, rule.flags || ''), rule.slug]);
     } catch {

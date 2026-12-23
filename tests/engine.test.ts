@@ -141,6 +141,7 @@ import {
 } from '../src/lib/urlState.ts';
 import {
   getLocalWikiFallback,
+  isDisallowedStateOrCountryWikiSlug,
   linkWikipediaTopicsInMarkdown,
   parseWikipediaSlug,
 } from '../src/lib/wikiLinks.ts';
@@ -3862,5 +3863,63 @@ test('parseNoteBlocks with allowNavLinks renders headings, adjacent paragraphs, 
   if (restricted[0]?.kind === 'paragraph') {
     const urls = restricted[0].lines.flat().filter((t) => t.kind === 'link');
     assert.equal(urls.length, 0);
+  }
+});
+
+test('auditHistoryLinks and linkWikipediaTopicsInMarkdown reject state and country Wikipedia links', () => {
+  assert.equal(isDisallowedStateOrCountryWikiSlug('Tennessee'), true);
+  assert.equal(isDisallowedStateOrCountryWikiSlug('Georgia_(U.S._state)'), true);
+  assert.equal(isDisallowedStateOrCountryWikiSlug('France'), true);
+  assert.equal(isDisallowedStateOrCountryWikiSlug('Ireland'), true);
+  assert.equal(isDisallowedStateOrCountryWikiSlug('Parsons,_Tennessee'), false);
+  assert.equal(isDisallowedStateOrCountryWikiSlug('County_Longford'), false);
+  assert.equal(isDisallowedStateOrCountryWikiSlug('Province_of_Maryland'), false);
+
+  const tree = makeSyntheticTree();
+  const report = auditHistoryLinks(tree, {
+    config: { slug: 'sample', title: 'Sample', theme: 'forest', historyTracks: [] },
+    documents: { plates: {}, headingRules: [] },
+    insetMaps: { lineColors: {}, maps: {}, headingRules: [] },
+    migration: { hubs: {}, placeRules: [], regions: [], eraBuckets: [], dashedFromHubs: [] },
+    wikiLinks: {
+      topics: {
+        Michigan: { slug: 'Michigan', title: 'Michigan', kind: 'location', summary: 'State.' },
+        Detroit: { slug: 'Detroit', title: 'Detroit', kind: 'location', summary: 'City.' },
+      },
+      autoLinkRules: [
+        { pattern: '\\bMichigan\\b', slug: 'Michigan' },
+        { pattern: '\\bDetroit\\b', slug: 'Detroit' },
+      ],
+    },
+    narratives: {
+      all: '**[Elena Orlandi](person:I1)** lived in [Detroit](https://en.wikipedia.org/wiki/Detroit), [Michigan](https://en.wikipedia.org/wiki/Michigan) after arriving from [Italy](https://en.wikipedia.org/wiki/Italy).',
+    },
+  });
+
+  const disallowed = report.errors.filter((e) => e.kind === 'disallowed-wiki-slug');
+  assert.ok(disallowed.length >= 4);
+
+  setActiveFamilyContent({
+    config: { slug: 'sample', title: 'Sample', theme: 'forest', historyTracks: [] },
+    documents: { plates: {}, headingRules: [] },
+    insetMaps: { lineColors: {}, maps: {}, headingRules: [] },
+    migration: { hubs: {}, placeRules: [], regions: [], eraBuckets: [], dashedFromHubs: [] },
+    wikiLinks: {
+      topics: {
+        Detroit: { slug: 'Detroit', title: 'Detroit', kind: 'location', summary: 'City.' },
+      },
+      autoLinkRules: [
+        { pattern: '\\bMichigan\\b', slug: 'Michigan' },
+        { pattern: '\\bDetroit\\b', slug: 'Detroit' },
+      ],
+    },
+    narratives: {},
+  });
+  try {
+    const linked = linkWikipediaTopicsInMarkdown('Moved to Detroit, Michigan.');
+    assert.match(linked, /\[Detroit\]\(https:\/\/en\.wikipedia\.org\/wiki\/Detroit\)/);
+    assert.doesNotMatch(linked, /wikipedia\.org\/wiki\/Michigan/);
+  } finally {
+    resetActiveFamilyContent();
   }
 });

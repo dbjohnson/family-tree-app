@@ -16,8 +16,9 @@ Whenever you author, rewrite, or expand any history file (`history/narrative.md`
    - Do not stop after the first mention in a section. Link subsequent mentions by full name, given name, nickname, or married name whenever unambiguous in context (for example, `[Rose McGurn](person:I96)` or `[Fred](person:I25)`).
    - Keep `all`, `paternal`, and `maternal` narratives synchronized so links appear identically across all tracks.
 
-2. **Link every place, institution, event, and notable historical person to Wikipedia.**
-   - Link geographic places (towns, cities, townships, parishes, counties, provinces, states, countries, regions, rivers, lakes, roads), historic churches/universities/hospitals/museums/newspapers, wars/military units, and Wikipedia-notable non-tree historical figures using `[Label](https://en.wikipedia.org/wiki/<slug>)`.
+2. **Link specific places, institutions, events, and notable historical people to Wikipedia (never bare states or countries).**
+   - Link specific geographic places (towns, cities, townships, parishes, counties, historical colonies/regions, rivers, lakes, roads), historic churches/universities/hospitals/museums/newspapers, wars/military units, and Wikipedia-notable non-tree historical figures using `[Label](https://en.wikipedia.org/wiki/<slug>)`.
+   - **Never link bare U.S. states or countries to Wikipedia** (for example, keep `Tennessee`, `Michigan`, `Virginia`, `England`, `Ireland`, `France`, `Italy`, `United States`, `Canada` as plain text, not Wikipedia links). Keep specific sub-locations like `[Alpena](https://en.wikipedia.org/wiki/Alpena,_Michigan)` or `[Guilford County](https://en.wikipedia.org/wiki/Guilford_County,_North_Carolina)` linked, and do not add bare state or country slugs to `history/wiki-links.json`. `auditHistoryLinks` rejects state and country Wikipedia slugs as hard errors.
    - Use plain `[Place](...)` for routine and table mentions and `**[Place](...)**` only for primary anchors, so prose remains scannable.
    - Add a matching fallback entry in `history/wiki-links.json` under `topics` for every Wikipedia slug used in any narrative, and add corresponding entries to `autoLinkRules` so dynamically generated ancestor histories for non-root people get the same links.
 
@@ -26,6 +27,7 @@ Whenever you author, rewrite, or expand any history file (`history/narrative.md`
    - Reject any slug that returns `missing` (404) or `disambiguation` (for example, link `Worcester,_England` rather than the `Worcester` disambiguation page, and `Chemin_Craig` rather than a guessed `Craig's_Road`). If a small hamlet has no English Wikipedia article, leave the hamlet unlinked and link the surrounding region, county, or nearby city instead.
 
 4. **Safe exclusions.**
+   - **Bare states and countries:** Never link bare U.S. states or countries to Wikipedia in narratives, `data/people.json`, or `history/wiki-links.json` (enforced by `auditHistoryLinks`).
    - **Headings (`#`, `##`, `###`):** Leave plain so `matchHistoryDocumentPlateIds` and `matchHistoryInsetMapId` match section titles cleanly.
    - **Verbatim archival quotations:** Do not inject markdown links inside direct blockquotes (such as tombstone transcriptions) or quoted primary-source text.
    - **Root-person possessive phrases:** Leave phrases rewritten by `reframeHistoryAroundParents` (such as `<CallName>'s four grandparental lines`, `<CallName>'s paternal ancestry`, `<CallName>'s maternal ancestry`) unlinked.
