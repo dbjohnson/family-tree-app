@@ -1967,7 +1967,6 @@ export function App() {
             selectPerson(id);
           }}
           onFocusPerson={handleFocusInTree}
-          onOpenHistory={openHistory}
           onOpenMedia={(item) => setLightboxState({ item })}
           onNavAction={handleChatNavAction}
           onUnauthorized={() => {

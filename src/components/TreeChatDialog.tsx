@@ -2,16 +2,13 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowUp,
-  BookOpen,
   Compass,
-  Crosshair,
   FileText,
   Film,
   Loader2,
   MessageCircle,
   RotateCcw,
   Sparkles,
-  User,
   X,
 } from 'lucide-react';
 import type { FamilyTreeData, MediaItem } from '../types/familyTree.ts';
@@ -53,7 +50,6 @@ interface TreeChatDialogProps {
   onClose: () => void;
   onSelectPerson: (personId: string) => void;
   onFocusPerson: (personId: string) => void;
-  onOpenHistory: (personId: string) => void;
   onOpenMedia: (item: MediaItem) => void;
   onNavAction: (action: ChatNavAction) => void;
   onUnauthorized?: () => void;
@@ -100,21 +96,6 @@ function parseNavTarget(raw: string): ChatNavAction | null {
     return { kind: 'people-filter', query: q, surname };
   }
   return null;
-}
-
-function extractReferencedPeopleIds(text: string, data: FamilyTreeData): string[] {
-  const seen = new Set<string>();
-  const ids: string[] = [];
-  const re = /\]\((?:person:|nav:focus:|nav:history:)([^)\s]+)\)/g;
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(text)) !== null) {
-    const id = match[1].trim();
-    if (data.people[id] && !seen.has(id)) {
-      seen.add(id);
-      ids.push(id);
-    }
-  }
-  return ids;
 }
 
 interface InlineRenderCtx {
@@ -362,7 +343,6 @@ export const TreeChatDialog: React.FC<TreeChatDialogProps> = ({
   onClose,
   onSelectPerson,
   onFocusPerson,
-  onOpenHistory,
   onOpenMedia,
   onNavAction,
   onUnauthorized,
@@ -397,11 +377,6 @@ export const TreeChatDialog: React.FC<TreeChatDialogProps> = ({
   const handleFocusPersonFromChat = (personId: string) => {
     hideHoverCardNow();
     onFocusPerson(personId);
-  };
-
-  const handleOpenHistoryFromChat = (personId: string) => {
-    hideHoverCardNow();
-    onOpenHistory(personId);
   };
 
   const starterPrompts = useMemo(
@@ -660,9 +635,8 @@ export const TreeChatDialog: React.FC<TreeChatDialogProps> = ({
               );
             }
 
-            const linkedPersonIds = extractReferencedPeopleIds(msg.text, data);
             return (
-              <div key={msg.id} className="flex flex-col items-start gap-1.5">
+              <div key={msg.id} className="flex flex-col items-start">
                 <div className="max-w-[95%] rounded-2xl rounded-bl-sm border border-[#E8E1D5] bg-[#FAF6EE] px-3 py-2.5 shadow-2xs">
                   <ChatMessageBody
                     text={msg.text}
@@ -674,50 +648,6 @@ export const TreeChatDialog: React.FC<TreeChatDialogProps> = ({
                     onLeavePerson={scheduleHideHoverCard}
                   />
                 </div>
-                {linkedPersonIds.length > 0 && (
-                  <div className="flex flex-wrap gap-1 pl-0.5">
-                    {linkedPersonIds.map((pid) => {
-                      const p = data.people[pid];
-                      if (!p) return null;
-                      return (
-                        <div
-                          key={pid}
-                          onMouseEnter={(e) => handleHoverPerson(pid, e.currentTarget)}
-                          onMouseLeave={scheduleHideHoverCard}
-                          className="inline-flex items-center overflow-hidden rounded-lg border border-[#DDD5C7] bg-white text-[11px] shadow-2xs"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => handleFocusPersonFromChat(pid)}
-                            aria-label={`Focus ${p.fullName} in tree`}
-                            className="flex items-center gap-1 px-2 py-1 font-medium text-[#2C5B46] transition hover:bg-[#F5F0E6]"
-                          >
-                            <Crosshair className="h-3 w-3 shrink-0" />
-                            <span className="max-w-[140px] truncate">{p.fullName}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleSelectPersonFromChat(pid)}
-                            title={`Open ${p.fullName}'s profile`}
-                            aria-label={`Open ${p.fullName}'s profile`}
-                            className="border-l border-[#E8E1D5] px-1.5 py-1 text-[#5A635D] transition hover:bg-[#F5F0E6] hover:text-[#1E2420]"
-                          >
-                            <User className="h-3 w-3" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleOpenHistoryFromChat(pid)}
-                            title={`Read ${p.fullName}'s ancestor history`}
-                            aria-label={`Read ${p.fullName}'s ancestor history`}
-                            className="border-l border-[#E8E1D5] px-1.5 py-1 text-[#5A635D] transition hover:bg-[#F5F0E6] hover:text-[#1E2420]"
-                          >
-                            <BookOpen className="h-3 w-3" />
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
               </div>
             );
           })
