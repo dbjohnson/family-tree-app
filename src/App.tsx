@@ -3,6 +3,7 @@ import {
   Database,
   Loader2,
   Lock,
+  MessageCircle,
   Moon,
   Network,
   Search,
@@ -85,6 +86,11 @@ import {
   getOrCreateVisitorId,
 } from './lib/visitors.ts';
 import { SearchCommandModal } from './components/SearchCommandModal.tsx';
+import {
+  TreeChatDialog,
+  type ChatDialogMessage,
+  type ChatNavAction,
+} from './components/TreeChatDialog.tsx';
 import { ContributorNameModal } from './components/ContributorNameModal.tsx';
 import { getActiveFamilyContent } from './lib/familyContent.ts';
 import { SHAMROCK_LEAF_PATH, SHAMROCK_STEM_PATH } from './lib/favicon.ts';
@@ -222,6 +228,9 @@ export function App() {
 
   // Modals & Menus
   const [searchOpen, setSearchOpen] = useState(false);
+  const [chatEnabled, setChatEnabled] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatMessages, setChatMessages] = useState<ChatDialogMessage[]>([]);
   const [contributorName, setContributorName] = useState<string>(() => readStoredContributorName());
   const contributorNameRef = useRef<string>(contributorName);
   contributorNameRef.current = contributorName;
@@ -573,6 +582,7 @@ export function App() {
         if (cancelled) return;
         setSiteConfig(cfg);
         setEditableRemoteMode(Boolean(cfg.editable));
+        setChatEnabled(Boolean(cfg.editable && cfg.protected && cfg.chatEnabled));
 
         if (cfg.editable) {
           if (cfg.salt) {
@@ -654,6 +664,25 @@ export function App() {
       cancelled = true;
     };
   }, [isHostedBuild, initializeLoadedTree]);
+
+  // Check local server chat availability (hosted editable builds read chatEnabled from site-config.json)
+  useEffect(() => {
+    if (!data || isHostedBuild) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('./api/chat/status', { cache: 'no-cache' });
+        if (!res.ok) return;
+        const json = (await res.json()) as { enabled?: boolean };
+        if (!cancelled) setChatEnabled(Boolean(json.enabled));
+      } catch {
+        // Ignore chat status failures
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [data !== null, isHostedBuild]);
 
   // Check admin status once the tree is loaded (local server or editable Cloudflare Worker)
   useEffect(() => {
@@ -1146,6 +1175,44 @@ export function App() {
     [navigateFocus, selectPerson, closeHistory],
   );
 
+  const handleChatNavAction = useCallback(
+    (action: ChatNavAction) => {
+      if (action.kind === 'focus' && action.personId && data?.people[action.personId]) {
+        handleFocusInTree(action.personId);
+      } else if (action.kind === 'history' && action.personId && data?.people[action.personId]) {
+        openHistory(action.personId);
+      } else if (action.kind === 'section' && action.section) {
+        closeHistory();
+        handleNavigateSection(action.section);
+      } else if (action.kind === 'data-tab' && action.dataTab) {
+        closeHistory();
+        setSection('data');
+        handleNavigateDataTab(action.dataTab);
+      } else if (action.kind === 'view' && action.viewMode) {
+        closeHistory();
+        setSection('tree');
+        setViewMode(action.viewMode);
+      } else if (action.kind === 'search') {
+        setSearchOpen(true);
+      } else if (action.kind === 'people-filter') {
+        closeHistory();
+        setSection('people');
+        selectPerson(null);
+        setPeopleSearch(action.query || '');
+        setPeopleSurname(action.surname || '');
+      }
+    },
+    [
+      data,
+      handleFocusInTree,
+      openHistory,
+      closeHistory,
+      handleNavigateSection,
+      handleNavigateDataTab,
+      selectPerson,
+    ],
+  );
+
   const mediaBacklinks = useMemo(
     () => (data ? getMediaBacklinks(data) : new Map<string, Person[]>()),
     [data],
@@ -1498,6 +1565,27 @@ export function App() {
               Ctrl K
             </kbd>
           </button>
+
+          {/* Navigation Chat Guide Trigger */}
+          {chatEnabled && (
+            <>
+              <div className="mx-0.5 h-4 w-px bg-white/20" />
+              <button
+                type="button"
+                onClick={() => setChatOpen((v) => !v)}
+                aria-pressed={chatOpen}
+                title="Ask the Tree Guide to help navigate"
+                className={`flex h-full items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold whitespace-nowrap transition ${
+                  chatOpen
+                    ? 'bg-white/20 text-white shadow-2xs ring-1 ring-inset ring-white/15'
+                    : 'text-white/80 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                <MessageCircle className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden md:inline">Ask</span>
+              </button>
+            </>
+          )}
         </nav>
 
         {/* Right Utilities */}
@@ -1856,6 +1944,37 @@ export function App() {
               next = addChildToPerson(next, anchorId, existingId, extra.familyId);
             }
             commitChange(next);
+          }}
+        />
+      )}
+
+      {/* Session-only Navigation Chat Dialog */}
+      {chatEnabled && chatOpen && (
+        <TreeChatDialog
+          data={data}
+          uiContext={{
+            section,
+            dataTab,
+            viewMode,
+            focusPersonId,
+            selectedPersonId,
+            historyPersonId,
+          }}
+          messages={chatMessages}
+          onChangeMessages={setChatMessages}
+          onClose={() => setChatOpen(false)}
+          onSelectPerson={(id) => {
+            selectPerson(id);
+          }}
+          onFocusPerson={handleFocusInTree}
+          onOpenHistory={openHistory}
+          onOpenMedia={(item) => setLightboxState({ item })}
+          onNavAction={handleChatNavAction}
+          onUnauthorized={() => {
+            if (siteConfig?.protected) {
+              setChatOpen(false);
+              setNeedsPassword(true);
+            }
           }}
         />
       )}

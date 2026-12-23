@@ -144,6 +144,21 @@ import {
   linkWikipediaTopicsInMarkdown,
   parseWikipediaSlug,
 } from '../src/lib/wikiLinks.ts';
+import {
+  buildChatStarterPrompts,
+  buildTreeChatContext,
+  MAX_CHAT_CONTEXT_CHARS,
+} from '../src/lib/treeChatContext.ts';
+import {
+  callGeminiTreeChat,
+  DEFAULT_GEMINI_MODEL,
+  sanitizeChatRequest,
+} from '../src/lib/geminiChat.ts';
+import {
+  computeYearsBetween,
+  executeTreeChatTool,
+  TREE_CHAT_TOOL_DECLARATIONS,
+} from '../src/lib/treeChatTools.ts';
 import { loadFamilyContentFromDisk } from '../src/server/familyContentLoader.ts';
 import {
   createTreeMiddleware,
@@ -3420,5 +3435,399 @@ test('researchArchives persist on disk, attach to getPersonResearchLinks, and me
     assert.ok(merged.researchArchives?.['https://example.org/extra']);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('treeChatContext grounds people, computes exact kinship, stays compact, and generates starter prompts', () => {
+  resetActiveFamilyContent();
+  const tree = makeSyntheticTree();
+  const context = buildTreeChatContext(
+    tree,
+    {
+      section: 'tree',
+      dataTab: 'overview',
+      viewMode: 'horizontal',
+      focusPersonId: 'I1',
+      selectedPersonId: null,
+      historyPersonId: null,
+    },
+    [{ role: 'user', text: 'How is Giovanni Orlandi related to Elena Orlandi?' }],
+  );
+
+  assert.ok(context.length <= MAX_CHAT_CONTEXT_CHARS);
+  assert.match(context, /\[Giovanni Orlandi\]\(person:I4\)/);
+  assert.match(context, /\[Elena Orlandi\]\(person:I1\)/);
+  assert.match(context, /COMPUTED KINSHIP/);
+  assert.match(context, /Grandfather/);
+
+  const prompts = buildChatStarterPrompts(tree, 'I1');
+  assert.ok(prompts.length >= 3);
+  assert.ok(prompts.some((p) => p.includes('Elena Orlandi')));
+});
+
+test('geminiChat defaults to inexpensive flash-lite model, validates input, and falls back cleanly on 404/503', async () => {
+  assert.equal(DEFAULT_GEMINI_MODEL, 'gemini-3.5-flash-lite');
+  assert.ok(sanitizeChatRequest({}).error);
+  assert.ok(sanitizeChatRequest({ messages: [{ role: 'assistant', text: 'Hi' }] }).error);
+
+  const sanitized = sanitizeChatRequest({
+    messages: [
+      { role: 'user', text: '  Who is Giovanni?  ' },
+      { role: 'assistant', text: 'He is [Giovanni Orlandi](person:I4).' },
+      { role: 'user', text: 'Where was he born?' },
+    ],
+    context: 'ARCHIVE OVERVIEW',
+  });
+  assert.equal(sanitized.error, undefined);
+  assert.equal(sanitized.messages.length, 3);
+
+  const calledUrls: string[] = [];
+  const res = await callGeminiTreeChat({
+    apiKey: 'test-key',
+    messages: sanitized.messages,
+    context: sanitized.context,
+    fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
+      calledUrls.push(String(url));
+      const headers = init?.headers as Record<string, string>;
+      assert.equal(headers['x-goog-api-key'], 'test-key');
+      if (calledUrls.length === 1) {
+        return new Response('not found', { status: 404 });
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: '[Giovanni Orlandi](person:I4) was born in Bologna.' }] } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch,
+  });
+
+  assert.equal(calledUrls.length, 2);
+  assert.match(calledUrls[0]!, /gemini-3\.5-flash-lite:generateContent$/);
+  assert.match(calledUrls[1]!, /gemini-3\.1-flash-lite:generateContent$/);
+  assert.equal(res.done, true);
+  if (res.done) {
+    assert.equal(res.model, 'gemini-3.1-flash-lite');
+    assert.match(res.reply, /Bologna/);
+  }
+});
+
+test('local treeApi /api/chat is stateless, respects GEMINI_API_KEY, and writes no history files', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-chat-api-'));
+  try {
+    fs.writeFileSync(
+      path.join(tmpDir, 'family.config.json'),
+      JSON.stringify({ slug: 'sample-tree', title: 'Sample Tree' }),
+    );
+    saveTreeToDisk(tmpDir, makeSyntheticTree());
+
+    // Without key: disabled & 503
+    const disabledMw = createTreeMiddleware(tmpDir, { geminiApiKey: '' });
+    const disabledServer = http.createServer((req, res) => {
+      void disabledMw(req, res, () => {
+        res.statusCode = 404;
+        res.end();
+      });
+    });
+    await new Promise<void>((resolve) => disabledServer.listen(0, '127.0.0.1', resolve));
+    const disabledAddr = disabledServer.address() as { port: number };
+    try {
+      const statusRes = await fetch(`http://127.0.0.1:${disabledAddr.port}/api/chat/status`);
+      assert.deepEqual(await statusRes.json(), { enabled: false });
+      const postRes = await fetch(`http://127.0.0.1:${disabledAddr.port}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: [{ role: 'user', text: 'Hello' }] }),
+      });
+      assert.equal(postRes.status, 503);
+    } finally {
+      await new Promise<void>((resolve) => disabledServer.close(() => resolve()));
+    }
+
+    // With key: enabled & stateless
+    const enabledMw = createTreeMiddleware(tmpDir, {
+      geminiApiKey: 'fake-gemini-key',
+      geminiFetch: (async () =>
+        new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: 'Try [Elena Orlandi](person:I1).' }] } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )) as typeof fetch,
+    });
+    const enabledServer = http.createServer((req, res) => {
+      void enabledMw(req, res, () => {
+        res.statusCode = 404;
+        res.end();
+      });
+    });
+    await new Promise<void>((resolve) => enabledServer.listen(0, '127.0.0.1', resolve));
+    const enabledAddr = enabledServer.address() as { port: number };
+    try {
+      const statusRes = await fetch(`http://127.0.0.1:${enabledAddr.port}/api/chat/status`);
+      assert.deepEqual(await statusRes.json(), { enabled: true });
+
+      const postRes = await fetch(`http://127.0.0.1:${enabledAddr.port}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: [{ role: 'user', text: 'Find Elena' }],
+          context: 'ARCHIVE OVERVIEW',
+        }),
+      });
+      assert.equal(postRes.status, 200);
+      const body = (await postRes.json()) as { reply: string; model: string };
+      assert.match(body.reply, /Elena Orlandi/);
+      assert.equal(body.model, 'gemini-3.5-flash-lite');
+
+      // Assert no chat log or history files were persisted anywhere in the archive
+      assert.equal(fs.existsSync(path.join(tmpDir, '.cache', 'chat.json')), false);
+      assert.equal(fs.existsSync(path.join(tmpDir, 'data', 'chat.json')), false);
+    } finally {
+      await new Promise<void>((resolve) => enabledServer.close(() => resolve()));
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Cloudflare Worker refuses Gemini chat unless site is password protected and request is authenticated', async () => {
+  const workerMod = (await import('../cloudflare/worker.js')) as {
+    default: { fetch: (req: Request, env: Record<string, unknown>) => Promise<Response> };
+  };
+  const r2Puts: string[] = [];
+  const fakeBucket = {
+    get: async () => null,
+    head: async () => null,
+    put: async (key: string) => {
+      r2Puts.push(key);
+      return { etag: 'e1', httpEtag: '"e1"', size: 1 };
+    },
+  };
+
+  // 1. Unprotected site (no AUTH_HASH) MUST disable chat even if GEMINI_API_KEY is present
+  const unprotectedEnv = {
+    BUCKET: fakeBucket,
+    GEMINI_API_KEY: 'secret-key',
+    SITE_TITLE: 'Test Tree',
+  };
+  const cfgUnprotected = await workerMod.default.fetch(
+    new Request('https://example.test/site-config.json'),
+    unprotectedEnv,
+  );
+  const cfgUnprotectedJson = (await cfgUnprotected.json()) as { protected: boolean; chatEnabled: boolean };
+  assert.equal(cfgUnprotectedJson.protected, false);
+  assert.equal(cfgUnprotectedJson.chatEnabled, false);
+
+  const chatUnprotected = await workerMod.default.fetch(
+    new Request('https://example.test/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', text: 'Hello' }] }),
+    }),
+    unprotectedEnv,
+  );
+  assert.equal(chatUnprotected.status, 403);
+
+  // 2. Protected site with unauthenticated request MUST return 401
+  const validToken = '0123456789abcdef0123456789abcdef';
+  const authHash = crypto.createHash('sha256').update(validToken).digest('hex');
+  const protectedEnv = {
+    BUCKET: fakeBucket,
+    AUTH_HASH: authHash,
+    AUTH_SALT: 'abcdef0123456789abcdef0123456789',
+    GEMINI_API_KEY: 'secret-key',
+    SITE_TITLE: 'Test Tree',
+  };
+
+  const cfgProtected = await workerMod.default.fetch(
+    new Request('https://example.test/site-config.json'),
+    protectedEnv,
+  );
+  const cfgProtectedJson = (await cfgProtected.json()) as { protected: boolean; chatEnabled: boolean };
+  assert.equal(cfgProtectedJson.protected, true);
+  assert.equal(cfgProtectedJson.chatEnabled, true);
+
+  const chatNoAuth = await workerMod.default.fetch(
+    new Request('https://example.test/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', text: 'Hello' }] }),
+    }),
+    protectedEnv,
+  );
+  assert.equal(chatNoAuth.status, 401);
+
+  // 3. Protected site + authenticated request succeeds statelessly without writing to R2
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    assert.match(String(input), /generativelanguage\.googleapis\.com\/v1beta\/models\/gemini-3\.5-flash-lite:generateContent$/);
+    return new Response(
+      JSON.stringify({
+        candidates: [{ content: { parts: [{ text: 'Welcome to the tree.' }] } }],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+  try {
+    const chatAuthed = await workerMod.default.fetch(
+      new Request('https://example.test/api/chat', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${validToken}`,
+        },
+        body: JSON.stringify({
+          messages: [{ role: 'user', text: 'Help me navigate' }],
+          context: 'ARCHIVE OVERVIEW',
+        }),
+      }),
+      protectedEnv,
+    );
+    assert.equal(chatAuthed.status, 200);
+    const chatJson = (await chatAuthed.json()) as { reply: string; model: string };
+    assert.equal(chatJson.reply, 'Welcome to the tree.');
+    assert.equal(chatJson.model, 'gemini-3.5-flash-lite');
+    assert.equal(r2Puts.length, 0);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('treeChatTools computes exact couple age gaps, searches death.cause and full notes, and traces relationships', () => {
+  const tree = makeSyntheticTree();
+  // Add a wider-gap couple, an explicit death.cause, and a long note with a late-note keyword
+  tree.people.I4.death = {
+    deceased: true,
+    date: '1980',
+    place: 'Chicago, Illinois, USA',
+    cause: 'Heart disease',
+  };
+  tree.people.I6.notes = [
+    `${'Filler biography paragraph. '.repeat(80)}Later in life he worked on the Pennsylvania Railroad and suffered from chronic heart disease.`,
+  ];
+  tree.people.I6.birth = { date: '10 JAN 1900', place: 'Pittsburgh, Pennsylvania, USA' };
+  tree.people.I7.birth = { date: '15 JUN 1922', place: 'Buffalo, New York, USA' };
+
+  assert.equal(TREE_CHAT_TOOL_DECLARATIONS.length, 6);
+  assert.equal(computeYearsBetween('1899', '1903')?.years, 4);
+
+  // 1. Widest couple age difference
+  const famRes = executeTreeChatTool(tree, 'query_families', {
+    sortBy: 'age_gap_desc',
+    limit: 5,
+  }) as { results: Array<{ familyId: string; ageGapYears: number; olderSpouse: string }> };
+  assert.equal(famRes.results[0]?.familyId, 'F3');
+  assert.ok((famRes.results[0]?.ageGapYears ?? 0) >= 22);
+  assert.equal(famRes.results[0]?.olderSpouse, 'Arthur Mercer');
+
+  // 2. Full-text & death.cause search for "heart disease" finds BOTH I4 (death.cause) and I6 (late note)
+  const heartRes = executeTreeChatTool(tree, 'search_people', {
+    query: 'heart disease',
+  }) as { totalMatches: number; results: Array<{ id: string; deathCause?: string; matchSnippet?: string }> };
+  assert.equal(heartRes.totalMatches, 2);
+  assert.ok(heartRes.results.some((r) => r.id === 'I4' && r.deathCause === 'Heart disease'));
+  assert.ok(heartRes.results.some((r) => r.id === 'I6' && /heart disease/i.test(r.matchSnippet || '')));
+
+  // 3. Causes of death analytics
+  const codRes = executeTreeChatTool(tree, 'query_tree_analytics', {
+    metric: 'causes_of_death',
+    filter: 'heart',
+  }) as { totalPeopleMatched: number };
+  assert.equal(codRes.totalPeopleMatched, 2);
+
+  // 4. Shortest kinship path
+  const relRes = executeTreeChatTool(tree, 'compute_relationship', {
+    personA: 'I1',
+    personB: 'I4',
+  }) as { relativeToPersonA_personBIs: string; shortestPath: string };
+  assert.equal(relRes.relativeToPersonA_personBIs, 'Grandfather');
+  assert.match(relRes.shortestPath, /Giovanni Orlandi/);
+});
+
+test('callGeminiTreeChat and Cloudflare Worker support multi-turn tool calling with thoughtSignature preservation', async () => {
+  const sig = 'sig_test_abc123';
+  let callNum = 0;
+  const mockFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    callNum += 1;
+    const reqBody = JSON.parse(String(init?.body || '{}')) as {
+      tools?: unknown[];
+      contents?: Array<{ role: string; parts: Array<{ thoughtSignature?: string; functionResponse?: { name: string } }> }>;
+    };
+    if (callNum === 1) {
+      assert.ok(Array.isArray(reqBody.tools) && reqBody.tools.length === 1);
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                role: 'model',
+                parts: [
+                  {
+                    functionCall: { id: 'fc_1', name: 'query_families', args: { sortBy: 'age_gap_desc', limit: 3 } },
+                    thoughtSignature: sig,
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    // Second turn must preserve thoughtSignature on the modelContent part and include functionResponse
+    assert.equal(reqBody.contents?.[1]?.parts?.[0]?.thoughtSignature, sig);
+    assert.equal(reqBody.contents?.[2]?.parts?.[0]?.functionResponse?.name, 'query_families');
+    return new Response(
+      JSON.stringify({
+        candidates: [
+          {
+            content: {
+              role: 'model',
+              parts: [{ text: 'The widest age gap is 22.4 years.' }],
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+
+  const turn1 = await callGeminiTreeChat({
+    apiKey: 'key',
+    contents: [{ role: 'user', parts: [{ text: 'Widest age gap?' }] }],
+    context: 'ARCHIVE OVERVIEW',
+    enableTools: true,
+    fetchImpl: mockFetch,
+  });
+  assert.equal(turn1.done, false);
+  if (!turn1.done) {
+    assert.equal(turn1.functionCalls[0]?.name, 'query_families');
+    const turn2 = await callGeminiTreeChat({
+      apiKey: 'key',
+      contents: [
+        { role: 'user', parts: [{ text: 'Widest age gap?' }] },
+        turn1.modelContent,
+        {
+          role: 'user',
+          parts: [
+            {
+              functionResponse: {
+                id: turn1.functionCalls[0]?.id,
+                name: 'query_families',
+                response: { results: [{ ageGapYears: 22.4 }] },
+              },
+            },
+          ],
+        },
+      ],
+      context: 'ARCHIVE OVERVIEW',
+      enableTools: true,
+      fetchImpl: mockFetch,
+    });
+    assert.equal(turn2.done, true);
+    if (turn2.done) {
+      assert.match(turn2.reply, /22\.4/);
+    }
   }
 });

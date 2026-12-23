@@ -6,6 +6,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createMediaUploadLogEntry } from '../lib/changeLog.ts';
 import { decodeContributorHeader, normalizeContributorName } from '../lib/contributor.ts';
 import { packGedcom, unpackGedcom } from '../lib/gedcom.ts';
+import { callGeminiTreeChat, sanitizeChatRequest } from '../lib/geminiChat.ts';
 import { buildSeedBaseline, type SeedBaseline } from '../lib/seedDiff.ts';
 import {
   createEmptyVisitorStore,
@@ -345,15 +346,61 @@ function extractClientIp(req: IncomingMessage): string | undefined {
   return raw.replace(/^::ffff:/, '');
 }
 
+function loadLocalEnvVar(rootDir: string, names: readonly string[]): string {
+  for (const name of names) {
+    const val = (process.env[name] || '').trim();
+    if (val) return val;
+  }
+  for (const fileName of ['.env.local', '.env']) {
+    const envPath = path.join(rootDir, fileName);
+    if (!fs.existsSync(envPath)) continue;
+    try {
+      const raw = fs.readFileSync(envPath, 'utf-8');
+      for (const line of raw.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        const cleaned = trimmed.startsWith('export ') ? trimmed.slice(7).trim() : trimmed;
+        const eq = cleaned.indexOf('=');
+        if (eq <= 0) continue;
+        const key = cleaned.slice(0, eq).trim();
+        if (!names.includes(key)) continue;
+        let val = cleaned.slice(eq + 1).trim();
+        if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+          val = val.slice(1, -1);
+        }
+        if (val.trim()) return val.trim();
+      }
+    } catch {
+      // Ignore unreadable .env files
+    }
+  }
+  return '';
+}
+
 export function createTreeMiddleware(
   rootDir: string,
-  options: { adminPassword?: string } = {},
+  options: {
+    adminPassword?: string;
+    geminiApiKey?: string;
+    geminiModel?: string;
+    geminiFetch?: typeof fetch;
+  } = {},
 ) {
   const mediaDir = path.join(rootDir, 'media');
   const cacheDir = path.join(rootDir, '.cache', 'media');
   const visitorsPath = path.join(rootDir, '.cache', 'visitors.json');
   const localAdminPassword = (options.adminPassword ?? process.env.ADMIN_PASSWORD ?? '').trim();
   const localAdminHash = localAdminPassword ? sha256Hex(localAdminPassword) : '';
+  const resolveGeminiApiKey = () =>
+    (options.geminiApiKey !== undefined
+      ? options.geminiApiKey
+      : loadLocalEnvVar(rootDir, ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GEMENI_API_KEY'])
+    ).trim();
+  const resolveGeminiModel = () =>
+    (options.geminiModel !== undefined
+      ? options.geminiModel
+      : loadLocalEnvVar(rootDir, ['GEMINI_MODEL'])
+    ).trim();
   let uploadCommitQueue: Promise<void> = Promise.resolve();
   let visitorWriteQueue: Promise<void> = Promise.resolve();
 
@@ -638,6 +685,48 @@ export function createTreeMiddleware(
           saveVisitorStoreToDisk(visitorsPath, createEmptyVisitorStore());
         });
         sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (pathname === '/api/chat/status' && req.method === 'GET') {
+        sendJson(res, 200, { enabled: Boolean(resolveGeminiApiKey()) });
+        return;
+      }
+
+      if (pathname === '/api/chat' && req.method === 'POST') {
+        const apiKey = resolveGeminiApiKey();
+        if (!apiKey) {
+          sendJson(res, 503, { error: 'Chat assistant is not configured (set GEMINI_API_KEY).' });
+          return;
+        }
+        const buf = await readBodyBuffer(req, 256 * 1024);
+        let rawBody: unknown;
+        try {
+          rawBody = JSON.parse(buf.toString('utf-8'));
+        } catch {
+          sendJson(res, 400, { error: 'Invalid JSON payload' });
+          return;
+        }
+        const sanitized = sanitizeChatRequest(rawBody);
+        if (sanitized.error) {
+          sendJson(res, 400, { error: sanitized.error });
+          return;
+        }
+        try {
+          const result = await callGeminiTreeChat({
+            apiKey,
+            contents: sanitized.contents,
+            context: sanitized.context,
+            enableTools: sanitized.enableTools,
+            model: resolveGeminiModel() || undefined,
+            fetchImpl: options.geminiFetch,
+          });
+          sendJson(res, 200, result);
+        } catch (chatErr) {
+          const msg = chatErr instanceof Error ? chatErr.message : String(chatErr);
+          const status = msg.includes('busy right now') ? 429 : 502;
+          sendJson(res, status, { error: msg });
+        }
         return;
       }
 

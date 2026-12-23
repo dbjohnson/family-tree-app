@@ -13,7 +13,7 @@ export interface HoverCardTarget {
   anchorRect: { left: number; top: number; right: number; bottom: number; width: number; height: number };
 }
 
-export function usePersonHoverCard() {
+export function usePersonHoverCard(delayMs = 1500) {
   const [target, setTarget] = useState<HoverCardTarget | null>(null);
   const openTimerRef = useRef<number | null>(null);
   const closeTimerRef = useRef<number | null>(null);
@@ -60,9 +60,9 @@ export function usePersonHoverCard() {
       openTimerRef.current = window.setTimeout(() => {
         openTimerRef.current = null;
         setTarget(next);
-      }, 1500);
+      }, delayMs);
     },
-    [],
+    [delayMs],
   );
 
   const scheduleHideHoverCard = useCallback(() => {

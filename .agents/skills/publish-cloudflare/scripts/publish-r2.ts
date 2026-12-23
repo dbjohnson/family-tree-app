@@ -23,6 +23,7 @@
  *   --clear-password      Remove password protection on next publish
  *   --admin-password <pw> Admin password for viewing visitor logs (env: ADMIN_PASSWORD)
  *   --clear-admin-password Remove admin password on next publish
+ *   --disable-chat        Deploy without the Gemini navigation chat assistant (clears GEMINI_API_KEY)
  *   --visitors            Print remote visitor log from Cloudflare R2
  *   --label-visitor <id>=<name> Label a visitor (full ID or 6-char prefix) in R2 visitor log
  *   --as-admin            With --label-visitor, also mark the visitor and their visits as admin
@@ -157,6 +158,9 @@ interface CliOptions {
   clearPassword: boolean;
   adminPassword?: string;
   clearAdminPassword: boolean;
+  geminiApiKey?: string;
+  geminiModel?: string;
+  disableChat: boolean;
   visitors: boolean;
   labelVisitor?: { query: string; name: string };
   asAdmin: boolean;
@@ -181,6 +185,10 @@ function parseArgs(argv: string[], prevState: PublishState | null): CliOptions {
     clearPassword: false,
     adminPassword: process.env.ADMIN_PASSWORD || undefined,
     clearAdminPassword: false,
+    geminiApiKey:
+      process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.GEMENI_API_KEY || undefined,
+    geminiModel: process.env.GEMINI_MODEL || undefined,
+    disableChat: false,
     visitors: false,
     asAdmin: false,
     editable: process.env.R2_EDITABLE === '1' || Boolean(prevState?.editable),
@@ -204,6 +212,7 @@ function parseArgs(argv: string[], prevState: PublishState | null): CliOptions {
     else if (arg === '--clear-password') opts.clearPassword = true;
     else if (arg === '--admin-password' && argv[i + 1] !== undefined) opts.adminPassword = argv[++i];
     else if (arg === '--clear-admin-password') opts.clearAdminPassword = true;
+    else if (arg === '--disable-chat') opts.disableChat = true;
     else if (arg === '--visitors') opts.visitors = true;
     else if (arg === '--label-visitor' && argv[i + 1]) {
       const raw = argv[++i];
@@ -370,10 +379,19 @@ function buildStaticBundle(opts: CliOptions, prevState: PublishState | null) {
     }
   }
 
+  const wantsChat = Boolean(opts.editable && !opts.disableChat && opts.geminiApiKey);
+  if (wantsChat && (!isProtected || !authHash)) {
+    throw new Error(
+      `Refusing to enable Gemini chat on "${opts.bucket}" because password protection is not enabled. Set --password / PASSWORD / PUBLISH_PASSWORD first, or pass --disable-chat.`,
+    );
+  }
+  const chatEnabled = Boolean(wantsChat && isProtected && authHash);
+
   const siteConfig = {
     protected: isProtected,
     editable: opts.editable,
     ...(opts.editable ? { adminConfigured: Boolean(adminHash) } : {}),
+    ...(opts.editable ? { chatEnabled } : {}),
     ...(salt ? { salt, iterations: PASSWORD_ITERATIONS } : {}),
     title: tree.meta.title || FAMILY_CONFIG.title || 'Family Tree',
   };
@@ -458,6 +476,7 @@ function buildStaticBundle(opts: CliOptions, prevState: PublishState | null) {
     salt,
     authHash,
     adminHash,
+    chatEnabled,
     secretPrefix,
     slugPrefix,
     skippedVideos,
@@ -892,9 +911,16 @@ async function deployCloudflareWorker(
     salt?: string;
     authHash?: string;
     adminHash?: string;
+    geminiApiKey?: string;
+    geminiModel?: string;
     customPublicUrl: string;
   },
 ): Promise<string> {
+  if (params.geminiApiKey && !params.authHash) {
+    throw new Error(
+      `Refusing to deploy GEMINI_API_KEY to Worker "${params.workerName}" without AUTH_HASH password protection.`,
+    );
+  }
   const workerSource = fs.readFileSync(WORKER_SCRIPT_PATH, 'utf8');
   const bindings: Array<Record<string, unknown>> = [
     { type: 'r2_bucket', name: 'BUCKET', bucket_name: params.bucket },
@@ -910,6 +936,12 @@ async function deployCloudflareWorker(
   }
   if (params.adminHash) {
     bindings.push({ type: 'secret_text', name: 'ADMIN_HASH', text: params.adminHash });
+  }
+  if (params.authHash && params.geminiApiKey) {
+    bindings.push({ type: 'secret_text', name: 'GEMINI_API_KEY', text: params.geminiApiKey });
+    if (params.geminiModel) {
+      bindings.push({ type: 'plain_text', name: 'GEMINI_MODEL', text: params.geminiModel });
+    }
   }
 
   const metadata = {
@@ -945,6 +977,7 @@ async function deployCloudflareWorker(
   const secretsToDelete: string[] = [];
   if (!params.authHash) secretsToDelete.push('AUTH_HASH');
   if (!params.adminHash) secretsToDelete.push('ADMIN_HASH');
+  if (!params.authHash || !params.geminiApiKey) secretsToDelete.push('GEMINI_API_KEY');
   for (const secretName of secretsToDelete) {
     // Cloudflare Workers retains existing secret_text bindings across uploads unless deleted.
     const deleteSecretRes = await fetch(
@@ -1368,6 +1401,7 @@ async function main() {
           bucket: opts.bucket,
           slug: opts.slug || '(bucket root)',
           protected: built.isProtected,
+          chatEnabled: built.chatEnabled,
           secretFolder: built.secretPrefix ? `${built.secretPrefix.slice(0, 8)}...` : null,
           totalFiles: built.entries.length,
           totalSize: formatMB(totalBytes),
@@ -1510,6 +1544,8 @@ async function main() {
       salt: built.salt,
       authHash: built.authHash,
       adminHash: built.adminHash,
+      geminiApiKey: built.chatEnabled ? opts.geminiApiKey : undefined,
+      geminiModel: built.chatEnabled ? opts.geminiModel : undefined,
       customPublicUrl: opts.publicUrl,
     });
   }
@@ -1550,6 +1586,7 @@ async function main() {
         url: liveUrl,
         bucket: opts.bucket,
         protected: built.isProtected,
+        chatEnabled: built.chatEnabled,
         remoteTreeEtag: treeEtag,
         unchanged: unchangedCount,
         copiedOnR2: toCopy.length,

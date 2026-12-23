@@ -14,12 +14,8 @@ import os
 from pathlib import Path
 from typing import Any
 
-NE_DIR = Path(
-    os.environ.get(
-        "NE_10M_DIR",
-        "/home/bryan/code/family-history-review/prototypes/ne_10m",
-    )
-)
+NE_10M_DIR_ENV = os.environ.get("NE_10M_DIR")
+NE_DIR = Path(NE_10M_DIR_ENV) if NE_10M_DIR_ENV else None
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GEO_OUT_DIR = REPO_ROOT / "scripts" / "geo"
 LIB_OUT_DIR = REPO_ROOT / "src" / "lib"
@@ -425,6 +421,12 @@ def file_size_report(path: Path) -> str:
 
 
 def build_tier_a() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    if NE_DIR is None or not NE_DIR.is_dir():
+        raise SystemExit(
+            "Set NE_10M_DIR to a directory containing Natural Earth 1:10m GeoJSON files "
+            "(ne_10m_admin_1_states_provinces_lakes.geojson, ne_10m_lakes.geojson, "
+            "ne_10m_rivers_lake_centerlines.geojson, ne_10m_admin_0_countries_lakes.geojson)."
+        )
     GEO_OUT_DIR.mkdir(parents=True, exist_ok=True)
 
     # 1. na_10m_admin1_lakes.json

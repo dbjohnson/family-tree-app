@@ -11,6 +11,8 @@
  *   - BUCKET (R2Bucket)
  *   - AUTH_HASH (secret: SHA-256 hex of the PBKDF2-derived 32-char hex token)
  *   - ADMIN_HASH (secret, optional: SHA-256 hex of the admin PBKDF2 token for visitor analytics)
+ *   - GEMINI_API_KEY (secret, optional: Google Gemini API key; only active when AUTH_HASH is also set)
+ *   - GEMINI_MODEL (text, optional, default "gemini-3.5-flash-lite")
  *   - AUTH_SALT (text: hex salt used by the client for PBKDF2-SHA256)
  *   - AUTH_ITERATIONS (text, optional, default "100000")
  *   - SITE_TITLE (text, optional, default "Family Tree")
@@ -22,6 +24,351 @@ const ADMIN_COOKIE = 'ft_admin';
 const MAX_STORED_VISITS = 500;
 const MAX_STORED_VISITORS = 500;
 const MAX_SESSION_PAGES = 12;
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const FALLBACK_GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+const MAX_CHAT_HISTORY_MESSAGES = 10;
+const MAX_CHAT_MESSAGE_CHARS = 1200;
+const MAX_CHAT_CONTEXT_CHARS = 16000;
+const MAX_CHAT_CONTENTS_TURNS = 24;
+const MAX_CHAT_CONTENTS_BYTES = 90000;
+const CHAT_RATE_WINDOW_MS = 60_000;
+const CHAT_RATE_MAX_REQUESTS = 60;
+const chatRateBuckets = new Map();
+
+const TREE_CHAT_TOOL_DECLARATIONS = [
+  {
+    name: 'search_people',
+    description:
+      'Search and filter every person in the full family tree across names, nicknames, causes of death, ALL biographical notes, citations, residences, events, and dates. Use this to find people by keyword (e.g. heart disease, occupation, regiment, town), date range, surname, place, or to rank people by birth year, lifespan, children, or marriages.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        query: { type: 'STRING', description: 'Free-text keywords across names, nicknames, death.cause, all notes, citations, events, and places.' },
+        causeOfDeath: { type: 'STRING', description: 'Filter for cause of death keywords (searches death.cause plus notes/citations).' },
+        place: { type: 'STRING', description: 'Filter by birth, death, burial, or residence place substring.' },
+        surname: { type: 'STRING', description: 'Filter by surname substring.' },
+        living: { type: 'BOOLEAN', description: 'True for living people only, false for deceased people only.' },
+        sex: { type: 'STRING', enum: ['M', 'F'], description: 'Optional sex filter.' },
+        birthYearMin: { type: 'INTEGER', description: 'Minimum birth year (inclusive).' },
+        birthYearMax: { type: 'INTEGER', description: 'Maximum birth year (inclusive).' },
+        deathYearMin: { type: 'INTEGER', description: 'Minimum death year (inclusive).' },
+        deathYearMax: { type: 'INTEGER', description: 'Maximum death year (inclusive).' },
+        sortBy: {
+          type: 'STRING',
+          enum: ['relevance', 'birth_asc', 'birth_desc', 'death_asc', 'death_desc', 'lifespan_desc', 'lifespan_asc', 'children_desc', 'marriages_desc'],
+          description: 'Sort order for results.',
+        },
+        limit: { type: 'INTEGER', description: 'Maximum results to return (default 15, max 30).' },
+      },
+    },
+  },
+  {
+    name: 'query_families',
+    description:
+      'Query and rank all married couples / family units in the entire tree. Use this for couple age differences (widest or closest), most children, earliest or latest marriages, longest marriages, divorces, or marriages in a given place/surname.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        sortBy: {
+          type: 'STRING',
+          enum: ['age_gap_desc', 'age_gap_asc', 'children_desc', 'marriage_asc', 'marriage_desc', 'marriage_duration_desc'],
+          description: 'How to rank matching couples.',
+        },
+        surname: { type: 'STRING', description: 'Optional surname substring matching either spouse.' },
+        place: { type: 'STRING', description: 'Optional marriage place substring.' },
+        divorcedOnly: { type: 'BOOLEAN', description: 'If true, only return divorced couples.' },
+        minChildren: { type: 'INTEGER', description: 'Minimum number of children in the family.' },
+        limit: { type: 'INTEGER', description: 'Maximum couples to return (default 10, max 25).' },
+      },
+      required: ['sortBy'],
+    },
+  },
+  {
+    name: 'query_tree_analytics',
+    description:
+      'Compute exact whole-tree statistics, rankings, and groupings across every person and family in the archive (causes of death breakdown, widest couple age gap, longest/shortest lived, youngest/oldest parents at child birth, most children, most marriages, surnames, places, birth centuries, military service, immigrants).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        metric: {
+          type: 'STRING',
+          enum: [
+            'causes_of_death',
+            'widest_couple_age_gap',
+            'longest_lived',
+            'shortest_lived',
+            'youngest_parent',
+            'oldest_parent',
+            'most_children',
+            'most_marriages',
+            'surnames',
+            'places',
+            'birth_centuries',
+            'military_service',
+            'immigrants',
+            'overview',
+          ],
+          description: 'The exact whole-tree metric to compute.',
+        },
+        filter: { type: 'STRING', description: 'Optional keyword filter.' },
+        limit: { type: 'INTEGER', description: 'Maximum rows to return (default 12, max 25).' },
+      },
+      required: ['metric'],
+    },
+  },
+  {
+    name: 'get_person_details',
+    description:
+      'Read the full profile of one person including all vitals, cause of death, burial, residences, custom events, full biographical notes, citations, immediate family links, and attached media.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        personId: { type: 'STRING', description: 'Person ID (e.g. "I12") or exact/partial full name.' },
+      },
+      required: ['personId'],
+    },
+  },
+  {
+    name: 'compute_relationship',
+    description:
+      'Compute the exact genealogical relationship and shortest family path between any two people in the tree.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        personA: { type: 'STRING', description: 'First person ID (e.g. "I1") or name.' },
+        personB: { type: 'STRING', description: 'Second person ID (e.g. "I42") or name.' },
+      },
+      required: ['personA', 'personB'],
+    },
+  },
+  {
+    name: 'search_media_and_history',
+    description:
+      'Search all photos, videos, historical documents, and authored family history narratives by keyword or media type.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        query: { type: 'STRING', description: 'Keywords to search across media titles, notes, linked people, and history narrative prose.' },
+        mediaType: { type: 'STRING', enum: ['all', 'photo', 'video', 'document'], description: 'Optional media type filter.' },
+        limit: { type: 'INTEGER', description: 'Maximum media items to return (default 10, max 20).' },
+      },
+    },
+  },
+];
+
+const TREE_CHAT_SYSTEM_PROMPT = `You are a friendly, concise navigation guide and research assistant for a private family tree archive.
+Help family members find relatives, answer questions about the family, compute exact tree statistics, discover stories/media, and navigate the app.
+
+Rules:
+1. Ground every genealogical fact strictly in the provided archive context or tool outputs. Never guess or fabricate dates, causes of death, or relationships.
+2. You have read-only tools that query the entire family tree archive accurately (every person, family, cause of death, full biographical notes, citations, media items, and history narratives). ALWAYS call the appropriate tool when asked for:
+   - Whole-tree rankings, extremes, or statistics (widest couple age difference, longest-lived, most children, youngest/oldest parents, causes of death, surnames, places, immigrants, military service).
+   - Full-text searches across causes of death, notes, occupations, events, or stories (such as "who died of heart disease?").
+   - Detailed biographies or exact kinship paths between people.
+   Do not say the archive lacks data until you have checked with a relevant tool.
+3. Whenever you mention a person, ALWAYS format them as a clickable markdown link using their exact ID: [Full Name](person:ID). Never display raw IDs like I12 or F5 in plain text.
+4. Whenever you reference a media item, link it as [Title](media:ID).
+5. Include clickable app navigation links when helpful:
+   - [Focus Name in Tree](nav:focus:ID) to center the chart on that person
+   - [Read Ancestor History](nav:history:ID) to open the history reader for that person
+   - [Open People Directory](nav:section:people) or [Filter People](nav:people:q=TERM)
+   - [Open Search](nav:search)
+   - [Open Migration & Overview](nav:data:overview)
+   - [Open Media Gallery](nav:data:media)
+   - [Open Sources](nav:data:sources)
+   - [Switch to Outline View](nav:view:outline) (also horizontal, vertical, icicle)
+6. Keep answers concise, warm, and scannable (short paragraphs or bullet lists). Do not use em dashes; use commas or periods instead.
+7. App UI overview for how-to questions: Top bar switches between Tree, People, Data, Search (Ctrl+K), and Ask. On the Tree canvas, click any card to open a person's profile, double-click or click Focus to re-center, use top controls to switch Horizontal/Vertical/Icicle/Outline views or adjust ancestor/descendant generations, and open a person's History from their profile drawer.`;
+
+function isChatEnabled(env) {
+  return Boolean(env.AUTH_HASH && env.GEMINI_API_KEY);
+}
+
+function checkChatRateLimit(key) {
+  const now = Date.now();
+  const bucketKey = key || 'anon';
+  const entry = chatRateBuckets.get(bucketKey);
+  if (!entry || now - entry.windowStart >= CHAT_RATE_WINDOW_MS) {
+    chatRateBuckets.set(bucketKey, { windowStart: now, count: 1 });
+    if (chatRateBuckets.size > 500) {
+      for (const [k, v] of chatRateBuckets.entries()) {
+        if (now - v.windowStart >= CHAT_RATE_WINDOW_MS) chatRateBuckets.delete(k);
+      }
+    }
+    return true;
+  }
+  if (entry.count >= CHAT_RATE_MAX_REQUESTS) {
+    return false;
+  }
+  entry.count += 1;
+  return true;
+}
+
+function sanitizeContentPart(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const part = {};
+  if (typeof raw.thoughtSignature === 'string' && raw.thoughtSignature.length <= 4096) {
+    part.thoughtSignature = raw.thoughtSignature;
+  }
+  if (typeof raw.text === 'string') {
+    const t = raw.text.slice(0, 8000);
+    if (t.trim()) part.text = t;
+  }
+  if (raw.functionCall && typeof raw.functionCall === 'object') {
+    const fc = raw.functionCall;
+    if (typeof fc.name === 'string' && fc.name.trim()) {
+      part.functionCall = {
+        ...(typeof fc.id === 'string' ? { id: fc.id.slice(0, 128) } : {}),
+        name: fc.name.trim().slice(0, 64),
+        args: fc.args && typeof fc.args === 'object' && !Array.isArray(fc.args) ? fc.args : {},
+      };
+    }
+  }
+  if (raw.functionResponse && typeof raw.functionResponse === 'object') {
+    const fr = raw.functionResponse;
+    if (typeof fr.name === 'string' && fr.name.trim()) {
+      part.functionResponse = {
+        ...(typeof fr.id === 'string' ? { id: fr.id.slice(0, 128) } : {}),
+        name: fr.name.trim().slice(0, 64),
+        response: fr.response && typeof fr.response === 'object' && !Array.isArray(fr.response)
+          ? fr.response
+          : { result: fr.response ?? null },
+      };
+    }
+  }
+  if (!part.text && !part.functionCall && !part.functionResponse) return null;
+  return part;
+}
+
+function sanitizeChatPayload(raw) {
+  if (!raw || typeof raw !== 'object') {
+    return { error: 'Invalid chat payload' };
+  }
+  const enableTools = raw.enableTools === true;
+  const context = typeof raw.context === 'string' ? raw.context.trim().slice(0, MAX_CHAT_CONTEXT_CHARS) : '';
+
+  if (Array.isArray(raw.contents) && raw.contents.length > 0) {
+    const contents = [];
+    for (const item of raw.contents.slice(-MAX_CHAT_CONTENTS_TURNS)) {
+      if (!item || typeof item !== 'object') continue;
+      const role = item.role === 'model' ? 'model' : item.role === 'user' ? 'user' : null;
+      if (!role || !Array.isArray(item.parts)) continue;
+      const parts = item.parts.map(sanitizeContentPart).filter(Boolean);
+      if (parts.length > 0) contents.push({ role, parts });
+    }
+    if (contents.length === 0 || contents[contents.length - 1].role !== 'user') {
+      return { error: 'The latest turn in contents must be a user or tool-response turn' };
+    }
+    if (JSON.stringify(contents).length > MAX_CHAT_CONTENTS_BYTES) {
+      return { error: 'Chat payload exceeds size limit' };
+    }
+    return { contents, context, enableTools };
+  }
+
+  if (!Array.isArray(raw.messages) || raw.messages.length === 0) {
+    return { error: 'At least one message is required' };
+  }
+  const messages = [];
+  for (const item of raw.messages.slice(-MAX_CHAT_HISTORY_MESSAGES)) {
+    if (!item || typeof item !== 'object') continue;
+    const role = item.role === 'assistant' ? 'assistant' : item.role === 'user' ? 'user' : null;
+    const text = typeof item.text === 'string' ? item.text.trim().slice(0, MAX_CHAT_MESSAGE_CHARS) : '';
+    if (!role || !text) continue;
+    messages.push({ role, text });
+  }
+  if (messages.length === 0 || messages[messages.length - 1].role !== 'user') {
+    return { error: 'The latest message must be a non-empty user message' };
+  }
+  const contents = messages.map((m) => ({
+    role: m.role === 'assistant' ? 'model' : 'user',
+    parts: [{ text: m.text }],
+  }));
+  return { contents, context, enableTools };
+}
+
+async function callGeminiChat(env, contents, context, enableTools) {
+  const preferred = String(env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL;
+  const candidates = [...new Set([preferred, ...FALLBACK_GEMINI_MODELS])];
+  const systemText = context
+    ? `${TREE_CHAT_SYSTEM_PROMPT}\n\nACTIVE ARCHIVE CONTEXT:\n${context}`
+    : TREE_CHAT_SYSTEM_PROMPT;
+
+  const bodyObj = {
+    system_instruction: { parts: [{ text: systemText }] },
+    contents,
+    generationConfig: {
+      temperature: 0.25,
+      maxOutputTokens: 900,
+    },
+  };
+  if (enableTools) {
+    bodyObj.tools = [{ functionDeclarations: TREE_CHAT_TOOL_DECLARATIONS }];
+  }
+  const payload = JSON.stringify(bodyObj);
+
+  let lastErr = 'Gemini request failed';
+  for (const modelName of candidates) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
+    const upstream = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': env.GEMINI_API_KEY,
+      },
+      body: payload,
+    });
+    if (upstream.status === 404 || upstream.status === 503) {
+      lastErr = `Model ${modelName} unavailable (HTTP ${upstream.status})`;
+      continue;
+    }
+    if (!upstream.ok) {
+      let detail = `HTTP ${upstream.status}`;
+      try {
+        const errBody = await upstream.json();
+        if (errBody?.error?.message) detail = errBody.error.message;
+      } catch {
+        // Ignore non-JSON error body
+      }
+      if (upstream.status === 429) {
+        return { error: 'The chat assistant is busy right now. Please try again in a moment.', status: 429 };
+      }
+      return { error: `Gemini API error: ${detail}`, status: 502 };
+    }
+    const data = await upstream.json();
+    const modelContent = data?.candidates?.[0]?.content;
+    const parts = modelContent?.parts || [];
+    if (enableTools) {
+      const functionCalls = [];
+      for (const p of parts) {
+        if (p?.functionCall?.name) {
+          functionCalls.push({
+            ...(p.functionCall.id ? { id: p.functionCall.id } : {}),
+            name: p.functionCall.name,
+            args: p.functionCall.args && typeof p.functionCall.args === 'object' ? p.functionCall.args : {},
+          });
+        }
+      }
+      if (functionCalls.length > 0 && modelContent) {
+        return {
+          done: false,
+          model: modelName,
+          modelContent: { role: 'model', parts },
+          functionCalls,
+        };
+      }
+    }
+    const reply = parts
+      .map((p) => (typeof p?.text === 'string' ? p.text : ''))
+      .join('')
+      .trim();
+    if (!reply) {
+      lastErr = 'Gemini returned an empty response';
+      continue;
+    }
+    return { done: true, reply, model: modelName };
+  }
+  return { error: lastErr, status: 502 };
+}
 const VIDEO_EXTS = new Set(['mp4', 'm4v', 'mov', 'webm', 'ogv', 'ogg', 'mkv', 'avi']);
 const DOC_EXTS = new Set(['htm', 'html', 'pdf', 'txt']);
 
@@ -1240,6 +1587,7 @@ export default {
         protected: Boolean(env.AUTH_HASH),
         editable: true,
         adminConfigured: Boolean(env.ADMIN_HASH),
+        chatEnabled: isChatEnabled(env),
         salt: env.AUTH_SALT || undefined,
         iterations: Number(env.AUTH_ITERATIONS || 100_000),
         title: env.SITE_TITLE || 'Family Tree',
@@ -1312,6 +1660,45 @@ export default {
     // 4. Everything below requires valid password authentication
     const authErr = await requireAuth(request, env, pathname, mount);
     if (authErr) return authErr;
+
+    // Stateless navigation chat assistant (requires BOTH password protection AND GEMINI_API_KEY)
+    if (pathname === '/api/chat/status' && request.method === 'GET') {
+      return jsonResponse({ enabled: isChatEnabled(env) });
+    }
+
+    if (pathname === '/api/chat' && request.method === 'POST') {
+      if (!env.AUTH_HASH) {
+        return jsonResponse(
+          { error: 'Chat assistant requires password protection to be enabled on this site.' },
+          403,
+        );
+      }
+      if (!env.GEMINI_API_KEY) {
+        return jsonResponse({ error: 'Chat assistant is not configured on this site.' }, 503);
+      }
+      const clientIp = request.headers.get('CF-Connecting-IP') || 'unknown';
+      if (!checkChatRateLimit(clientIp)) {
+        return jsonResponse(
+          { error: 'Too many chat messages in a short time. Please wait a moment and try again.' },
+          429,
+        );
+      }
+      let rawBody;
+      try {
+        rawBody = await request.json();
+      } catch {
+        return jsonResponse({ error: 'Invalid JSON payload' }, 400);
+      }
+      const sanitized = sanitizeChatPayload(rawBody);
+      if (sanitized.error) {
+        return jsonResponse({ error: sanitized.error }, 400);
+      }
+      const result = await callGeminiChat(env, sanitized.contents, sanitized.context, sanitized.enableTools);
+      if (result.error) {
+        return jsonResponse({ error: result.error }, result.status || 502);
+      }
+      return jsonResponse(result);
+    }
 
     // POST /api/visit (record page visit / session update in R2)
     if (pathname === '/api/visit' && request.method === 'POST') {

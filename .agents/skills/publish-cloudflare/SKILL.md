@@ -44,6 +44,8 @@ Collect credentials securely before running a live publish or pull. If `CLOUDFLA
 | `R2_PUBLIC_URL` | No | Custom domain URL (defaults to `workers.dev` in editable mode or `r2.dev` in read-only mode) |
 | `PUBLISH_PASSWORD` | No | Shared family password (or pass `--password`) |
 | `ADMIN_PASSWORD` | No | Admin-only password for viewing visitor logs in the web UI (or pass `--admin-password`) |
+| `GEMINI_API_KEY` | No | Google Gemini API key for the session-only navigation chat dialog (only enabled when password protection is active) |
+| `GEMINI_MODEL` | No | Optional Gemini model override (defaults to `gemini-3.5-flash-lite`) |
 
 ## Workflow
 
@@ -72,5 +74,6 @@ Useful flags:
 - `--prefer=remote` or `--prefer=local`: Resolve field-level conflicts during `--pull`.
 - `--force`: Intentionally overwrite remote edits without pulling first.
 - `--clear-password`: Remove password protection on next publish.
+- `--disable-chat`: Deploy without the Gemini navigation chat assistant (and delete any `GEMINI_API_KEY` secret from the Worker).
 - `--admin-password <pw>` / `--clear-admin-password`: Configure or remove the admin password for viewing visitor logs (`--visitors` also prints them from the CLI).
 - `--unpublish`: Delete published objects from R2 (and Worker in editable mode) and clear `.cache/r2-publish.json` and `.cache/r2-base-tree.json`.

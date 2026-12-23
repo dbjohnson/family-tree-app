@@ -2,6 +2,7 @@ export interface StaticSiteConfig {
   protected: boolean;
   editable?: boolean;
   adminConfigured?: boolean;
+  chatEnabled?: boolean;
   salt?: string;
   iterations?: number;
   title?: string;
