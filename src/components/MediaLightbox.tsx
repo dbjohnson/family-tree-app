@@ -98,7 +98,7 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const [isInteracting, setIsInteracting] = useState(false);
   const [showHighlights, setShowHighlights] = useState(true);
-  const [showTags, setShowTags] = useState(true);
+  const [showTags, setShowTags] = useState(false);
   const [markingRow, setMarkingRow] = useState(false);
   const [markDraft, setMarkDraft] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
   const [taggingPerson, setTaggingPerson] = useState(false);
@@ -850,12 +850,13 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
                     type="button"
                     onClick={() => {
                       const toggle = () => {
-                        setTaggingPerson((v) => !v);
+                        const entering = !taggingPerson;
+                        setTaggingPerson(entering);
                         setPendingTag(null);
                         setTagQuery('');
                         setMarkingRow(false);
                         setMarkDraft(null);
-                        setShowTags(true);
+                        if (entering) setShowTags(true);
                       };
                       if (!taggingPerson && onRequireContributor) {
                         onRequireContributor(() => toggle());
