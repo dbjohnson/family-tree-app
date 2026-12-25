@@ -12,7 +12,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "start": "node server.ts",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/tsc/app.tsbuildinfo",
     "test": "node --test tests/engine.test.ts",
     "archive-research": "node --experimental-strip-types scripts/archive-research-links.ts"
   },
