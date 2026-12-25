@@ -230,7 +230,7 @@ async function main() {
     const browser = await pw.chromium.launch({
       headless: true,
       ...(executablePath ? { executablePath } : {}),
-      args: ['--no-sandbox', '--disable-gpu'],
+      args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--disable-extensions', '--disable-background-networking'],
       env: { ...process.env, TMPDIR: shortTmp },
     });
 
