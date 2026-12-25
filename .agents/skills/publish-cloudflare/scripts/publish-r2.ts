@@ -1498,14 +1498,15 @@ async function main() {
   }
 
   // 1. Server-side copies (e.g. password folder move)
-  await runPool(toCopy, 6, async ({ sourceKey, entry }) => {
+  const r2Concurrency = Math.max(1, Number(process.env.R2_PUBLISH_CONCURRENCY || 12));
+  await runPool(toCopy, r2Concurrency, async ({ sourceKey, entry }) => {
     await r2.copyObject(sourceKey, entry);
   });
 
   // 2. Upload content and media files first
   let uploadedBytes = 0;
   let treeEtag = prevState?.remoteTreeEtag || '';
-  await runPool(toUpload, 4, async (entry) => {
+  await runPool(toUpload, r2Concurrency, async (entry) => {
     const etag = await r2.uploadFile(entry);
     if (entry.key === built.treeKey && etag) {
       treeEtag = etag;
