@@ -130,11 +130,6 @@ interface IdMaps {
   media: Map<string, string>;
 }
 
-function mapId(map: Map<string, string>, id: string | undefined): string | undefined {
-  if (!id) return id;
-  return map.get(id) ?? id;
-}
-
 function remapMediaRefs(refs: MediaRef[] | undefined, maps: IdMaps): MediaRef[] | undefined {
   if (!refs) return refs;
   return refs.map((r) => ({ ...r, mediaId: maps.media.get(r.mediaId) ?? r.mediaId }));
@@ -199,8 +194,8 @@ function applyRemapToTree(tree: FamilyTreeData, maps: IdMaps): FamilyTreeData {
     families[nextId] = {
       ...f,
       id: nextId,
-      ...(f.husbandId ? { husbandId: mapId(maps.people, f.husbandId) } : {}),
-      ...(f.wifeId ? { wifeId: mapId(maps.people, f.wifeId) } : {}),
+      ...(f.husbandId ? { husbandId: maps.people.get(f.husbandId) ?? f.husbandId } : {}),
+      ...(f.wifeId ? { wifeId: maps.people.get(f.wifeId) ?? f.wifeId } : {}),
       childIds: f.childIds.map((cid) => maps.people.get(cid) ?? cid),
       marriage: remapEvent(f.marriage, maps),
       ...(f.divorce ? { divorce: remapEvent(f.divorce, maps) } : {}),
@@ -213,7 +208,7 @@ function applyRemapToTree(tree: FamilyTreeData, maps: IdMaps): FamilyTreeData {
     sources[nextId] = {
       ...s,
       id: nextId,
-      ...(s.repositoryId ? { repositoryId: mapId(maps.repositories, s.repositoryId) } : {}),
+      ...(s.repositoryId ? { repositoryId: maps.repositories.get(s.repositoryId) ?? s.repositoryId } : {}),
     };
   }
 
@@ -233,7 +228,7 @@ function applyRemapToTree(tree: FamilyTreeData, maps: IdMaps): FamilyTreeData {
         ? {
             highlights: m.highlights.map((h) => ({
               ...h,
-              ...(h.personId ? { personId: mapId(maps.people, h.personId) } : {}),
+              ...(h.personId ? { personId: maps.people.get(h.personId) ?? h.personId } : {}),
               ...(h.personIds
                 ? { personIds: h.personIds.map((pid) => maps.people.get(pid) ?? pid) }
                 : {}),
@@ -244,7 +239,7 @@ function applyRemapToTree(tree: FamilyTreeData, maps: IdMaps): FamilyTreeData {
         ? {
             tags: m.tags.map((t) => ({
               ...t,
-              ...(t.personId ? { personId: mapId(maps.people, t.personId) } : {}),
+              ...(t.personId ? { personId: maps.people.get(t.personId) ?? t.personId } : {}),
             })),
           }
         : {}),
@@ -331,13 +326,11 @@ function mergeStringArray(base: string[] | undefined, local: string[], remote: s
   };
 
   for (const item of local) {
-    // Keep if still present on remote OR newly added locally
     if (remoteSet.has(item) || !baseSet.has(item)) {
       push(item);
     }
   }
   for (const item of remote) {
-    // Append items newly added remotely
     if (!baseSet.has(item) && !localSet.has(item)) {
       push(item);
     }
@@ -654,7 +647,6 @@ export function mergeTrees(
   const remapped: RemappedId[] = [];
   const details: string[] = [];
 
-  // Step 1: Detect colliding newly-added IDs (not in base, present in both local and remote with different content)
   const maps: IdMaps = {
     people: new Map(),
     families: new Map(),
@@ -860,7 +852,6 @@ export function mergeTrees(
     remote.media as unknown as Record<string, Record<string, unknown>>,
   ) as unknown as Record<string, MediaItem>;
 
-  // Preserve rootPersonId cleanly
   let rootPersonId = local.meta.rootPersonId;
   if (
     base &&
@@ -933,9 +924,9 @@ export function mergeTrees(
     ...(mergedResearchArchives ? { researchArchives: mergedResearchArchives } : {}),
   };
 
-  // If there was no base snapshot, mark remoteChanged based on whether anything differed
   if (!base) {
     remoteChanged =
+      remoteChanged ||
       Object.values(added).some((a) => a.length > 0) ||
       Object.values(updated).some((a) => a.length > 0) ||
       Object.values(deleted).some((a) => a.length > 0) ||

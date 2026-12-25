@@ -141,7 +141,6 @@ interface AncestorNode {
   minGen: number;
   ahns: number[];
   branches: Set<'paternal' | 'maternal' | 'self'>;
-  paths: string[];
 }
 
 /** Format a clickable in-app link to a person without displaying any record ID. */
@@ -211,8 +210,7 @@ function collectPedigree(
     ahn: number;
     gen: number;
     branch: 'paternal' | 'maternal' | 'self';
-    path: string;
-  }> = [{ id: rootId, ahn: 1, gen: 0, branch: 'self', path: 'Self' }];
+  }> = [{ id: rootId, ahn: 1, gen: 0, branch: 'self' }];
 
   const MAX_GEN = 16;
 
@@ -229,14 +227,11 @@ function collectPedigree(
         minGen: cur.gen,
         ahns: [cur.ahn],
         branches: new Set([cur.branch]),
-        paths: [cur.path],
       };
       map.set(cur.id, node);
     } else {
-      if (cur.gen < node.minGen) node.minGen = cur.gen;
       if (!node.ahns.includes(cur.ahn)) node.ahns.push(cur.ahn);
       node.branches.add(cur.branch);
-      if (!node.paths.includes(cur.path) && node.paths.length < 4) node.paths.push(cur.path);
       if (node.ahns.length > 8) continue;
     }
 
@@ -255,7 +250,6 @@ function collectPedigree(
           ahn: cur.ahn * 2,
           gen: cur.gen + 1,
           branch: nextBranch,
-          path: cur.gen === 0 ? 'Father' : `${cur.path} > Father`,
         });
       }
     }
@@ -267,7 +261,6 @@ function collectPedigree(
           ahn: cur.ahn * 2 + 1,
           gen: cur.gen + 1,
           branch: nextBranch,
-          path: cur.gen === 0 ? 'Mother' : `${cur.path} > Mother`,
         });
       }
     }

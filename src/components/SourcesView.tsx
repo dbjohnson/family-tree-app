@@ -105,7 +105,6 @@ export const SourcesView: React.FC<SourcesViewProps> = ({
     }
   }, [controlledSourceId]);
 
-  // Reset expanded links when switching sources
   useEffect(() => {
     setShowAllLinks(false);
   }, [selectedSourceId]);
@@ -136,15 +135,14 @@ export const SourcesView: React.FC<SourcesViewProps> = ({
       return entry;
     };
 
-    const addUrl = (sourceId: string, rawUrl: string, rawLabel?: string, personName?: string) => {
+    const addUrl = (sourceId: string, rawUrl: string, rawLabel?: string, personNames?: string[]) => {
       const safeUrl = sanitizeLinkUrl(rawUrl.trim());
       if (!safeUrl) return;
       const entry = ensure(sourceId);
       const existing = entry.links.get(safeUrl);
       const cleanLabel = rawLabel?.trim() || '';
       if (!existing) {
-        const people = new Set<string>();
-        if (personName) people.add(personName);
+        const people = new Set<string>(personNames);
         entry.links.set(safeUrl, {
           label: cleanLabel || extractUrlHost(safeUrl),
           people,
@@ -153,7 +151,9 @@ export const SourcesView: React.FC<SourcesViewProps> = ({
         if (cleanLabel && cleanLabel.length > existing.label.length) {
           existing.label = cleanLabel;
         }
-        if (personName) existing.people.add(personName);
+        if (personNames) {
+          for (const pn of personNames) existing.people.add(pn);
+        }
       }
     };
 
@@ -165,11 +165,7 @@ export const SourcesView: React.FC<SourcesViewProps> = ({
 
       for (const wt of c.webTags || []) {
         if (!wt.url) continue;
-        if (labelNames.length > 0) {
-          for (const pn of labelNames) addUrl(c.sourceId, wt.url, wt.name, pn);
-        } else {
-          addUrl(c.sourceId, wt.url, wt.name);
-        }
+        addUrl(c.sourceId, wt.url, wt.name, labelNames);
       }
 
       for (const mr of c.mediaRefs || []) {
@@ -182,13 +178,7 @@ export const SourcesView: React.FC<SourcesViewProps> = ({
         }
         for (const pn of labelNames) medEntry.people.add(pn);
         if (item.sourceUrl) {
-          if (labelNames.length > 0) {
-            for (const pn of labelNames) {
-              addUrl(c.sourceId, item.sourceUrl, item.sourceLabel || item.title, pn);
-            }
-          } else {
-            addUrl(c.sourceId, item.sourceUrl, item.sourceLabel || item.title);
-          }
+          addUrl(c.sourceId, item.sourceUrl, item.sourceLabel || item.title, labelNames);
         }
       }
     };

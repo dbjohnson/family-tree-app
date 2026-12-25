@@ -434,13 +434,34 @@ export function createTreeMiddleware(
     return a.length === b.length && crypto.timingSafeEqual(a, b);
   };
 
+  const pipeFileToResponse = (
+    filePath: string,
+    res: ServerResponse,
+    options?: { start?: number; end?: number },
+  ) => {
+    const stream = fs.createReadStream(filePath, options);
+    res.on('close', () => stream.destroy());
+    stream.on('error', () => {
+      if (!res.headersSent) res.statusCode = 500;
+      res.end();
+    });
+    stream.pipe(res);
+  };
+
   return async function treeMiddleware(
     req: IncomingMessage,
     res: ServerResponse,
     next: () => void,
   ): Promise<void> {
     const rawUrl = req.url || '/';
-    const urlObj = new URL(rawUrl, 'http://localhost');
+    let urlObj: URL;
+    try {
+      urlObj = new URL(rawUrl, 'http://localhost');
+    } catch {
+      res.statusCode = 400;
+      res.end('Bad Request');
+      return;
+    }
     const pathname = urlObj.pathname;
 
     try {
@@ -463,7 +484,7 @@ export function createTreeMiddleware(
             res.statusCode = 200;
             res.setHeader('Content-Type', MIME_TYPES[ext] || 'application/octet-stream');
             res.setHeader('Cache-Control', 'public, max-age=86400');
-            fs.createReadStream(localPath).pipe(res);
+            pipeFileToResponse(localPath, res);
             return;
           }
           res.statusCode = 404;
@@ -494,7 +515,7 @@ export function createTreeMiddleware(
         res.statusCode = 200;
         res.setHeader('Content-Type', MIME_TYPES[`.${ext}`] || 'image/jpeg');
         res.setHeader('Cache-Control', 'public, max-age=86400');
-        fs.createReadStream(cachePath).pipe(res);
+        pipeFileToResponse(cachePath, res);
         return;
       }
 
@@ -537,8 +558,22 @@ export function createTreeMiddleware(
 
         if (rangeHeader && /^bytes=/.test(rangeHeader)) {
           const [startStr, endStr] = rangeHeader.replace(/^bytes=/, '').split('-');
-          const start = startStr ? Number.parseInt(startStr, 10) : Math.max(0, total - Number.parseInt(endStr || '0', 10));
-          const end = endStr ? Math.min(total - 1, Number.parseInt(endStr, 10)) : total - 1;
+          let start: number;
+          let end: number;
+          if (!startStr) {
+            const suffixLen = Number.parseInt(endStr || '', 10);
+            if (!Number.isFinite(suffixLen) || suffixLen <= 0) {
+              res.statusCode = 416;
+              res.setHeader('Content-Range', `bytes */${total}`);
+              res.end();
+              return;
+            }
+            start = Math.max(0, total - suffixLen);
+            end = total - 1;
+          } else {
+            start = Number.parseInt(startStr, 10);
+            end = endStr ? Math.min(total - 1, Number.parseInt(endStr, 10)) : total - 1;
+          }
           if (Number.isNaN(start) || Number.isNaN(end) || start < 0 || start > end || start >= total) {
             res.statusCode = 416;
             res.setHeader('Content-Range', `bytes */${total}`);
@@ -913,8 +948,15 @@ export function createTreeMiddleware(
             `.upload-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`,
           );
           const ws = fs.createWriteStream(tmpPath);
+          let wsError: Error | null = null;
+          let rejectPendingWrite: ((err: Error) => void) | null = null;
+          ws.on('error', (err) => {
+            wsError = err;
+            rejectPendingWrite?.(err);
+          });
           try {
             for await (const chunk of req) {
+              if (wsError) throw wsError;
               const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
               sizeBytes += buf.length;
               if (sizeBytes > MAX_UPLOAD_BYTES) {
@@ -924,12 +966,35 @@ export function createTreeMiddleware(
                 return;
               }
               if (!ws.write(buf)) {
-                await new Promise<void>((resolve) => ws.once('drain', resolve));
+                await new Promise<void>((resolve, reject) => {
+                  if (wsError) {
+                    reject(wsError);
+                    return;
+                  }
+                  const onDrain = () => {
+                    rejectPendingWrite = null;
+                    resolve();
+                  };
+                  rejectPendingWrite = (err) => {
+                    ws.off('drain', onDrain);
+                    rejectPendingWrite = null;
+                    reject(err);
+                  };
+                  ws.once('drain', onDrain);
+                });
               }
             }
+            if (wsError) throw wsError;
             await new Promise<void>((resolve, reject) => {
-              ws.once('error', reject);
-              ws.end(() => resolve());
+              rejectPendingWrite = (err) => {
+                rejectPendingWrite = null;
+                reject(err);
+              };
+              ws.end(() => {
+                rejectPendingWrite = null;
+                if (wsError) reject(wsError);
+                else resolve();
+              });
             });
           } catch (uploadErr) {
             ws.destroy();

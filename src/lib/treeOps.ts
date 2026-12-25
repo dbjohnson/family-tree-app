@@ -230,8 +230,9 @@ export function mergeDuplicateFamilies(data: FamilyTreeData): FamilyTreeData {
   for (let i = 0; i < famIds.length; i++) {
     const keepId = famIds[i];
     if (mergedInto.has(keepId)) continue;
-    const keepFam = families[keepId];
+    let keepFam = families[keepId];
     if (!keepFam?.husbandId || !keepFam?.wifeId) continue;
+    const { husbandId, wifeId } = keepFam;
 
     for (let j = i + 1; j < famIds.length; j++) {
       const dupId = famIds[j];
@@ -246,12 +247,13 @@ export function mergeDuplicateFamilies(data: FamilyTreeData): FamilyTreeData {
       for (const cid of dupFam.childIds) {
         if (!mergedChildren.includes(cid)) mergedChildren.push(cid);
       }
-      families[keepId] = {
+      keepFam = {
         ...keepFam,
         childIds: mergedChildren,
         marriage: keepFam.marriage || dupFam.marriage,
         ...(keepFam.divorce || dupFam.divorce ? { divorce: keepFam.divorce || dupFam.divorce } : {}),
       };
+      families[keepId] = keepFam;
       delete families[dupId];
 
       // Update children's FAMC references
@@ -265,7 +267,7 @@ export function mergeDuplicateFamilies(data: FamilyTreeData): FamilyTreeData {
       }
 
       // Update both spouses' FAMS references
-      for (const sid of [keepFam.husbandId, keepFam.wifeId]) {
+      for (const sid of [husbandId, wifeId]) {
         const sp = people[sid];
         if (!sp) continue;
         const nextFams = sp.familyAsSpouseIds
@@ -960,19 +962,15 @@ export function getResearchArchiveForUrl(
 }
 
 function getLinkProvider(url: string): string {
-  try {
-    const host = new URL(url).hostname.replace(/^www\./i, '').toLowerCase();
-    if (host.includes('familysearch.org')) return 'FamilySearch';
-    if (host.includes('ancestry.com')) return 'Ancestry';
-    if (host.includes('archives.gov')) return 'NARA';
-    if (host.includes('archive.org')) return 'Internet Archive';
-    if (host.includes('findagrave.com')) return 'Find a Grave';
-    if (host.includes('usgwarchives.net') || host.includes('tngenweb.org')) return 'USGenWeb';
-    if (host.includes('wikipedia.org')) return 'Wikipedia';
-    return host;
-  } catch {
-    return 'Web';
-  }
+  const host = new URL(url).hostname.replace(/^www\./i, '').toLowerCase();
+  if (host.includes('familysearch.org')) return 'FamilySearch';
+  if (host.includes('ancestry.com')) return 'Ancestry';
+  if (host.includes('archives.gov')) return 'NARA';
+  if (host.includes('archive.org')) return 'Internet Archive';
+  if (host.includes('findagrave.com')) return 'Find a Grave';
+  if (host.includes('usgwarchives.net') || host.includes('tngenweb.org')) return 'USGenWeb';
+  if (host.includes('wikipedia.org')) return 'Wikipedia';
+  return host;
 }
 
 function isSafeHttpUrl(url?: string): url is string {
@@ -989,23 +987,16 @@ function isPrivateOrPhotoLibraryLink(url: string, label?: string): boolean {
   if (label && /^family photo library\b/i.test(label.trim())) {
     return true;
   }
-  try {
-    const host = new URL(url.trim()).hostname.toLowerCase();
-    if (
-      host.endsWith('.ts.net') ||
-      host.endsWith('.local') ||
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      /^10\./.test(host) ||
-      /^192\.168\./.test(host) ||
-      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
-    ) {
-      return true;
-    }
-  } catch {
-    return false;
-  }
-  return false;
+  const host = new URL(url.trim()).hostname.toLowerCase();
+  return (
+    host.endsWith('.ts.net') ||
+    host.endsWith('.local') ||
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+  );
 }
 
 export function getPersonResearchLinks(

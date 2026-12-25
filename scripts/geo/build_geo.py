@@ -191,14 +191,6 @@ def dedup_ring(ring: list[list[float]]) -> list[list[float]]:
     return out
 
 
-def round_coords_recursive(coords: Any, decimals: int) -> Any:
-    if not coords:
-        return coords
-    if isinstance(coords[0], (int, float)):
-        return [round(float(coords[0]), decimals), round(float(coords[1]), decimals)]
-    return [round_coords_recursive(c, decimals) for c in coords]
-
-
 def clean_polygon_coords(polys: list[list[list[Any]]], decimals: int, keep_holes: bool = True) -> list[list[list[list[float]]]]:
     out_polys = []
     for poly in polys:

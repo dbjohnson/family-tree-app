@@ -66,8 +66,7 @@ function hasWikiTopic(topics: Record<string, { slug: string }>, slug: string): b
 function stripLinksAndQuotes(line: string): string {
   return line
     .replace(/\[[^\]]+\]\([^()\s]+(?:\([^()\s]*\)[^()\s]*)*\)/g, ' ')
-    .replace(/"[^"]*"/g, ' ')
-    .replace(/\*[^*]+\*/g, (m) => m);
+    .replace(/"[^"]*"/g, ' ');
 }
 
 /**
@@ -274,6 +273,10 @@ export function auditHistoryLinks(
         rule.re.lastIndex = 0;
         let match: RegExpExecArray | null;
         while ((match = rule.re.exec(clean)) !== null) {
+          if (match[0].length === 0) {
+            rule.re.lastIndex += 1;
+            continue;
+          }
           unlinkedWikiRuleMatches.push({
             trackId,
             line: lineNum,

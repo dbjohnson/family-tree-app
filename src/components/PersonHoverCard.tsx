@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FileText, Focus, Image as ImageIcon, User } from 'lucide-react';
 import type { FamilyTreeData, Person } from '../types/familyTree.ts';
-import { formatLifespan, formatShortPlace } from '../lib/dates.ts';
+import { formatLifespan, formatShortPlace, isDocumentMedia } from '../lib/dates.ts';
 import { formatDisplayName } from '../lib/gedcom.ts';
 import { getParents, getSpouseFamilies } from '../lib/treeLayout.ts';
 import { getAllMediaForPerson, getPrimaryPortrait } from '../lib/treeOps.ts';
@@ -143,7 +143,7 @@ export const PersonHoverCard: React.FC<PersonHoverCardProps> = ({
     let photos = 0;
     let docs = 0;
     for (const m of media) {
-      if (m.media.format === 'htm' || m.media.format === 'html' || m.media.type === 'DOCUMENT') {
+      if (isDocumentMedia(m.media)) {
         docs++;
       } else {
         photos++;

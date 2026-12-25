@@ -1033,16 +1033,26 @@ async function recordVisitInR2(bucket, prefix, input) {
     const currentObj = await bucket.get(key);
     let current = null;
     if (currentObj) {
+      let rawText;
       try {
-        current = JSON.parse(await currentObj.text());
+        rawText = await currentObj.text();
       } catch {
-        current = null;
+        // Transient read failure; retry instead of wiping existing visitor history.
+        continue;
+      }
+      try {
+        const parsed = JSON.parse(rawText);
+        if (!parsed || typeof parsed !== 'object') return;
+        current = parsed;
+      } catch {
+        // Existing visitor log is unparseable; do not overwrite and wipe stored history.
+        return;
       }
     }
     const nextStore = applyVisitToStore(current, input);
     const putOptions = {
       httpMetadata: { contentType: 'application/json; charset=utf-8' },
-      ...(currentObj ? { onlyIf: { etagMatches: currentObj.etag } } : {}),
+      onlyIf: currentObj ? { etagMatches: currentObj.etag } : { etagDoesNotMatch: '*' },
     };
     const putRes = await bucket.put(key, JSON.stringify(nextStore), putOptions);
     if (putRes) return;
@@ -1400,6 +1410,7 @@ function serializeGedcom(data, mediaPathPrefix) {
     lines.push(`1 NAME ${`${p.givenName || ''} /${p.surname || ''}/`.trim()}`);
     if (p.givenName) lines.push(`2 GIVN ${p.givenName}`);
     if (p.surname) lines.push(`2 SURN ${p.surname}`);
+    if (p.nickname) lines.push(`2 NICK ${p.nickname}`);
     pushGedCitations(lines, 2, p.nameCitations, media, mediaPathPrefix);
     if (p.sex && p.sex !== 'U') lines.push(`1 SEX ${p.sex}`);
     if (p.uid) lines.push(`1 _UID ${p.uid}`);
@@ -1413,13 +1424,22 @@ function serializeGedcom(data, mediaPathPrefix) {
     if (p.burial) pushGedEvent(lines, 'BURI', p.burial, media, false, mediaPathPrefix);
     for (const resi of p.residences || []) pushGedEvent(lines, 'RESI', resi, media, false, mediaPathPrefix);
     for (const ev of p.events || []) {
-      lines.push(ev.description ? `1 EVEN ${ev.description}` : '1 EVEN');
+      if (ev.description) {
+        pushGedMultiline(lines, 1, 'EVEN', ev.description);
+      } else {
+        lines.push('1 EVEN');
+      }
       if (ev.type) lines.push(`2 TYPE ${ev.type}`);
       if (ev.date) lines.push(`2 DATE ${ev.date}`);
       if (ev.place) lines.push(`2 PLAC ${ev.place}`);
       pushGedCitations(lines, 2, ev.citations, media, mediaPathPrefix);
     }
-    for (const note of p.notes || []) pushGedMultiline(lines, 1, 'NOTE', note);
+    for (const note of p.notes || []) {
+      const title = typeof note === 'object' && note !== null ? String(note.title || '').trim() : '';
+      const body = typeof note === 'object' && note !== null ? String(note.body || '') : String(note ?? '');
+      pushGedMultiline(lines, 1, 'NOTE', body);
+      if (title) lines.push(`2 _TITL ${title}`);
+    }
     pushGedCitations(lines, 1, p.citations, media, mediaPathPrefix);
     for (const m of p.media || []) pushGedMediaRef(lines, 1, m, media, mediaPathPrefix);
     for (const fid of p.familyAsSpouseIds || []) lines.push(`1 FAMS @${fid}@`);
@@ -1433,6 +1453,7 @@ function serializeGedcom(data, mediaPathPrefix) {
     if (f.wifeId) lines.push(`1 WIFE @${f.wifeId}@`);
     for (const cid of f.childIds || []) lines.push(`1 CHIL @${cid}@`);
     if (f.marriage) pushGedEvent(lines, 'MARR', f.marriage, media, false, mediaPathPrefix);
+    if (f.divorce) pushGedEvent(lines, 'DIV', f.divorce, media, true, mediaPathPrefix);
   }
 
   for (const id of Object.keys(data.sources || {}).sort(sortNumericIds)) {
@@ -1452,8 +1473,8 @@ function serializeGedcom(data, mediaPathPrefix) {
     lines.push(`0 @${r.id}@ REPO`);
     lines.push(`1 NAME ${r.name}`);
     if (r.address) {
-      lines.push(`1 ADDR ${r.address}`);
-      if (r.note) lines.push(`2 NOTE ${r.note}`);
+      pushGedMultiline(lines, 1, 'ADDR', r.address);
+      if (r.note) pushGedMultiline(lines, 2, 'NOTE', r.note);
     }
   }
 
@@ -2046,7 +2067,7 @@ export default {
       if (!item) return new Response('Media not found', { status: 404 });
 
       if (!item.remoteUrl) {
-        const rel = String(item.file || '').replace(/^\.\/media\//, '');
+        const rel = String(item.file || '').replace(/^\.\/media\//, '').replace(/^media\//, '');
         if (!isSafeRelativeMediaPath(rel)) return new Response('Forbidden', { status: 403 });
         return serveR2File(bucket, `${prefix}media/${rel}`, request, 'private, no-cache');
       }

@@ -775,11 +775,6 @@ const DOM_EXTRACT_FN = ({
         el.remove();
       }
     }
-  } else {
-    // Still remove forms/inputs that are pure search widgets
-    for (const el of target.querySelectorAll('script, style, noscript, iframe')) {
-      el.remove();
-    }
   }
 
   // Resolve relative href and src attributes and strip inline event handlers / styles / classes bloat

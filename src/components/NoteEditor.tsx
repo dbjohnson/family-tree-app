@@ -119,7 +119,6 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
 
   return (
     <div className="overflow-hidden rounded-lg border border-[#D8D0C2] bg-white focus-within:border-[#2C5B46]">
-      {/* Formatting Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-1 border-b border-[#E7E0D3] bg-[#FAF6EE] px-2 py-1">
         <div className="flex items-center gap-0.5">
           <button
@@ -193,7 +192,6 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
         </button>
       </div>
 
-      {/* Inline Link Inserter */}
       {linkOpen && (
         <div className="flex flex-wrap items-center gap-1.5 border-b border-[#E7E0D3] bg-[#FCF9F3] px-2 py-1.5">
           <input
@@ -230,7 +228,6 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
         </div>
       )}
 
-      {/* Optional Note Title */}
       {onTitleChange && !preview && (
         <input
           type="text"
@@ -247,7 +244,6 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
         />
       )}
 
-      {/* Body: Editor or Live Preview */}
       {preview ? (
         <div className="min-h-[82px] p-2.5">
           {title.trim() && (
@@ -277,7 +273,6 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
         />
       )}
 
-      {/* Optional Save / Cancel Footer for Inline Mode */}
       {(onSubmit || onCancel) && (
         <div className="flex items-center justify-between gap-2 border-t border-[#E7E0D3] bg-[#FAF6EE] px-2.5 py-1.5">
           <span className="text-[10px] text-[#7D847E]">

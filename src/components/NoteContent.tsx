@@ -32,7 +32,7 @@ import {
   type WikiSummaryData,
 } from '../lib/wikiLinks.ts';
 import { GrandparentLineChips } from './GrandparentLineChip.tsx';
-import { PersonAvatar } from './PersonAvatar.tsx';
+import { getAvatarInitialsTone, PersonAvatar } from './PersonAvatar.tsx';
 import { HistoryInsetMap } from './HistoryInsetMap.tsx';
 import {
   getHistoryInsetMaps,
@@ -171,13 +171,7 @@ const PersonHoverCard: React.FC<{
           </div>
         ) : (
           <div
-            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full font-display text-base font-bold ${
-              person.sex === 'M'
-                ? 'bg-[#E8F0F4] text-[#35566B]'
-                : person.sex === 'F'
-                  ? 'bg-[#F6E9E7] text-[#8E4740]'
-                  : 'bg-[#ECEAE4] text-[#5D5850]'
-            }`}
+            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full font-display text-base font-bold ${getAvatarInitialsTone(person.sex)}`}
           >
             {(person.givenName[0] || '') + (person.surname[0] || '') || '?'}
           </div>
@@ -826,6 +820,42 @@ export const NoteContent: React.FC<NoteContentProps> = ({
     return platesMap;
   }, [blocks, showDocuments, treeData, text]);
 
+  const renderParagraphNode = (
+    lines: InlineToken[][],
+    opts: Parameters<typeof renderTokens>[1],
+  ) => (
+    <p className="break-words">
+      {lines.map((line, j) => (
+        <React.Fragment key={j}>
+          {j > 0 && <br />}
+          {renderTokens(line, opts)}
+        </React.Fragment>
+      ))}
+    </p>
+  );
+
+  const renderQuoteNode = (
+    lines: InlineToken[][],
+    opts: Parameters<typeof renderTokens>[1],
+  ) => (
+    <blockquote className="border-l-2 border-[#C7BEB0] pl-2.5 italic text-[#59625C]">
+      {lines.map((line, j) => (
+        <div key={j}>{renderTokens(line, opts)}</div>
+      ))}
+    </blockquote>
+  );
+
+  const getHeadingMeta = (idx: number, level: 1 | 2 | 3, tokens: InlineToken[]) => {
+    const headingLines = sectionLinesByHeadingIdx.get(idx) || [];
+    const totalLines = lineIndex?.lines.length ?? 0;
+    const showHeadingChips =
+      headingLines.length > 0 && !(totalLines >= 2 && headingLines.length >= totalLines);
+    const sectionNum = level === 2 ? sectionNumberByBlockIdx.get(idx) : undefined;
+    const headingTokens =
+      sectionNum !== undefined ? applySectionNumberToTokens(tokens, sectionNum) : tokens;
+    return { headingLines, totalLines, showHeadingChips, headingTokens };
+  };
+
   const letterFlowUnits = useMemo<PrintFlowUnit[]>(() => {
     if (
       !isPaginatedLetter ||
@@ -853,16 +883,9 @@ export const NoteContent: React.FC<NoteContentProps> = ({
     const coverTitleNode = coverIntro?.titleBlock
       ? renderTokens(coverIntro.titleBlock.tokens, printTokenOpts)
       : letterPagination.coverTitle || letterPagination.footerLabel;
-    const coverIntroNode = coverIntro?.introParagraph ? (
-      <p className="break-words">
-        {coverIntro.introParagraph.lines.map((line, j) => (
-          <React.Fragment key={j}>
-            {j > 0 && <br />}
-            {renderTokens(line, printProseOpts)}
-          </React.Fragment>
-        ))}
-      </p>
-    ) : undefined;
+    const coverIntroNode = coverIntro?.introParagraph
+      ? renderParagraphNode(coverIntro.introParagraph.lines, printProseOpts)
+      : undefined;
 
     if (coverTitleNode || coverIntroNode) {
       units.push({
@@ -885,22 +908,20 @@ export const NoteContent: React.FC<NoteContentProps> = ({
       for (const aEntry of appendixTocEntries) {
         entries.push(aEntry);
       }
-      if (entries.length > 0) {
+      units.push({
+        kind: 'toc-heading',
+        id: 'table-of-contents-heading',
+        title: 'Contents',
+      });
+      entries.forEach((entry, eIdx) => {
         units.push({
-          kind: 'toc-heading',
-          id: 'table-of-contents-heading',
-          title: 'Contents',
+          kind: 'toc-entry',
+          id: `toc-entry-${entry.key}`,
+          entry,
+          sectionGroupBreak: eIdx === appendixStartIdx && appendixStartIdx > 0,
+          pageBreakAfter: eIdx === entries.length - 1,
         });
-        entries.forEach((entry, eIdx) => {
-          units.push({
-            kind: 'toc-entry',
-            id: `toc-entry-${entry.key}`,
-            entry,
-            sectionGroupBreak: eIdx === appendixStartIdx && appendixStartIdx > 0,
-            pageBreakAfter: eIdx === entries.length - 1,
-          });
-        });
-      }
+      });
     }
 
     const pushPlatesAfter = (blockIdx: number) => {
@@ -942,15 +963,11 @@ export const NoteContent: React.FC<NoteContentProps> = ({
               : block.level === 2
                 ? 'history-print-heading font-display text-[20px] font-bold leading-snug tracking-tight text-[#1E2420]'
                 : 'history-print-heading font-display text-[16px] font-semibold leading-snug text-[#2C5B46]';
-          const headingLines = sectionLinesByHeadingIdx.get(idx) || [];
-          const totalLines = lineIndex?.lines.length ?? 0;
-          const showHeadingChips =
-            headingLines.length > 0 && !(totalLines >= 2 && headingLines.length >= totalLines);
-          const sectionNum = block.level === 2 ? sectionNumberByBlockIdx.get(idx) : undefined;
-          const headingTokens =
-            sectionNum !== undefined
-              ? applySectionNumberToTokens(block.tokens, sectionNum)
-              : block.tokens;
+          const { headingLines, totalLines, showHeadingChips, headingTokens } = getHeadingMeta(
+            idx,
+            block.level,
+            block.tokens,
+          );
           units.push({
             kind: 'node',
             id: `heading-${idx}`,
@@ -1027,13 +1044,7 @@ export const NoteContent: React.FC<NoteContentProps> = ({
             kind: 'node',
             id: `quote-${idx}`,
             gapBefore: 8,
-            node: (
-              <blockquote className="border-l-2 border-[#C7BEB0] pl-2.5 italic text-[#59625C]">
-                {block.lines.map((line, j) => (
-                  <div key={j}>{renderTokens(line, printProseOpts)}</div>
-                ))}
-              </blockquote>
-            ),
+            node: renderQuoteNode(block.lines, printProseOpts),
           });
           pushPlatesAfter(idx);
           break;
@@ -1043,16 +1054,7 @@ export const NoteContent: React.FC<NoteContentProps> = ({
             kind: 'node',
             id: `para-${idx}`,
             gapBefore: 8,
-            node: (
-              <p className="break-words">
-                {block.lines.map((line, j) => (
-                  <React.Fragment key={j}>
-                    {j > 0 && <br />}
-                    {renderTokens(line, printProseOpts)}
-                  </React.Fragment>
-                ))}
-              </p>
-            ),
+            node: renderParagraphNode(block.lines, printProseOpts),
           });
           pushPlatesAfter(idx);
           break;
@@ -1293,15 +1295,11 @@ export const NoteContent: React.FC<NoteContentProps> = ({
                   : block.level === 2
                     ? 'history-print-heading font-display text-xl sm:text-[22px] font-bold leading-snug tracking-tight text-[#1E2420] pt-3 scroll-mt-3'
                     : 'history-print-heading font-display text-base sm:text-[17px] font-semibold leading-snug text-[#2C5B46] pt-2 scroll-mt-3';
-              const headingLines = sectionLinesByHeadingIdx.get(idx) || [];
-              const totalLines = lineIndex?.lines.length ?? 0;
-              const showHeadingChips =
-                headingLines.length > 0 && !(totalLines >= 2 && headingLines.length >= totalLines);
-              const sectionNum = block.level === 2 ? sectionNumberByBlockIdx.get(idx) : undefined;
-              const headingTokens =
-                sectionNum !== undefined
-                  ? applySectionNumberToTokens(block.tokens, sectionNum)
-                  : block.tokens;
+              const { headingLines, totalLines, showHeadingChips, headingTokens } = getHeadingMeta(
+                idx,
+                block.level,
+                block.tokens,
+              );
               const headingAnchorId = !printable && showToc ? headingAnchorByBlockIdx.get(idx) : undefined;
               return (
                 <React.Fragment key={idx}>
@@ -1424,25 +1422,14 @@ export const NoteContent: React.FC<NoteContentProps> = ({
             case 'quote':
               return (
                 <React.Fragment key={idx}>
-                  <blockquote className="border-l-2 border-[#C7BEB0] pl-2.5 italic text-[#59625C]">
-                    {block.lines.map((line, j) => (
-                      <div key={j}>{renderTokens(line, proseTokenOpts)}</div>
-                    ))}
-                  </blockquote>
+                  {renderQuoteNode(block.lines, proseTokenOpts)}
                   {renderPlatesAfter(idx)}
                 </React.Fragment>
               );
             case 'paragraph':
               return (
                 <React.Fragment key={idx}>
-                  <p className="break-words">
-                    {block.lines.map((line, j) => (
-                      <React.Fragment key={j}>
-                        {j > 0 && <br />}
-                        {renderTokens(line, proseTokenOpts)}
-                      </React.Fragment>
-                    ))}
-                  </p>
+                  {renderParagraphNode(block.lines, proseTokenOpts)}
                   {renderPlatesAfter(idx)}
                 </React.Fragment>
               );

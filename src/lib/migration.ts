@@ -441,8 +441,6 @@ export function buildMigrationData(
 
   const gpIndex = buildGrandparentalLineIndex(data, effectiveRootId);
   const allLineSlots = gpIndex.lines.map((l) => l.slot);
-  const paternalSlots = gpIndex.lines.filter((l) => l.side === 'paternal').map((l) => l.slot);
-  const maternalSlots = gpIndex.lines.filter((l) => l.side === 'maternal').map((l) => l.slot);
 
   // Resolve effective grandparental slots for people excluded from single-line badges
   // (root's parents, grandparent-couple children like aunts/uncles, spouses, and root/descendants)
@@ -501,8 +499,6 @@ export function buildMigrationData(
       return allLineSlots;
     }
 
-    void paternalSlots;
-    void maternalSlots;
     effectiveSlotsCache.set(pid, []);
     return [];
   };

@@ -103,9 +103,6 @@ const PED_SPOUSE_GAP = 14;
 
 const MAX_BRANCH_EXPAND_DEPTH = 10;
 
-// ============================================================================
-// Shared Family Traversal & Labeling Helpers
-// ============================================================================
 export function getParents(
   data: FamilyTreeData,
   personId: string,
@@ -536,9 +533,6 @@ export function formatDescendantRelation(gen: number, sex?: 'M' | 'F' | 'U'): st
   return `${gen - 2}x Great-${grandWord}`;
 }
 
-// ============================================================================
-// Sizing Metrics (Classic vs Generation-Scaled)
-// ============================================================================
 interface VertMetrics {
   w: number;
   h: number;
@@ -626,9 +620,6 @@ function getVertDescRowTopY(gen: number, scaled: boolean): number {
   return y;
 }
 
-// ============================================================================
-// Ancestor Subtree (Vertical - Upward)
-// ============================================================================
 interface AncBox {
   personId: string;
   depth: number;
@@ -902,9 +893,6 @@ function placeAncestorsAbove(
   }
 }
 
-// ============================================================================
-// Descendant Subtree (Vertical - Downward)
-// ============================================================================
 interface DescFamilyBox {
   familyId: string;
   spouseId?: string;
@@ -1024,10 +1012,6 @@ function measureDescendants(
           for (let lvl = 0; lvl < shared; lvl++) {
             const gap = getVertMetrics(depth + 1 + lvl, scaled).hGap + (lvl === 0 ? extraGroupGap : 0);
             offset = Math.max(offset, accRight[lvl] - box.leftContour[lvl] + gap);
-          }
-          if (!Number.isFinite(offset)) {
-            offset =
-              accRight[0] - box.leftContour[0] + getVertMetrics(depth + 1, scaled).hGap + extraGroupGap;
           }
         } else {
           const gap = getVertMetrics(depth + 1, scaled).hGap + extraGroupGap;
@@ -1305,9 +1289,6 @@ function placeDescendants(
   return { personCenterX };
 }
 
-// ============================================================================
-// Horizontal Layout (Descendants Left <- Focus -> Ancestors Right)
-// ============================================================================
 interface HorizAncBox {
   personId?: string;
   childId?: string;
@@ -1723,10 +1704,6 @@ function measureHorizDescendants(
           for (let lvl = 0; lvl < shared; lvl++) {
             const gap = getHorizMetrics(depth + 1 + lvl, scaled).rowGap + (lvl === 0 ? extraGroupGap : 0);
             offset = Math.max(offset, accBot[lvl] - box.topContour[lvl] + gap);
-          }
-          if (!Number.isFinite(offset)) {
-            offset =
-              accBot[0] - box.topContour[0] + getHorizMetrics(depth + 1, scaled).rowGap + extraGroupGap;
           }
         } else {
           const gap = getHorizMetrics(depth + 1, scaled).rowGap + extraGroupGap;
@@ -2240,9 +2217,6 @@ function layoutHorizontal(
   });
 }
 
-// ============================================================================
-// Main Layout Entrypoint
-// ============================================================================
 export function computeTreeLayout(
   data: FamilyTreeData,
   focusId: string,

@@ -273,7 +273,8 @@ function getCompiledAutoLinkRules(): Array<[RegExp, string]> {
   for (const rule of rules) {
     if (isDisallowedStateOrCountryWikiSlug(rule.slug)) continue;
     try {
-      compiledRules.push([new RegExp(rule.pattern, rule.flags || ''), rule.slug]);
+      const flags = (rule.flags || '').replace(/[gy]/g, '');
+      compiledRules.push([new RegExp(rule.pattern, flags), rule.slug]);
     } catch {
       // Skip invalid regex rule
     }
@@ -283,8 +284,9 @@ function getCompiledAutoLinkRules(): Array<[RegExp, string]> {
 
 function applyWikiRulesToPlainText(segment: string, rules: Array<[RegExp, string]>): string {
   for (const [re, slug] of rules) {
+    re.lastIndex = 0;
     const match = re.exec(segment);
-    if (!match) continue;
+    if (!match || match[0].length === 0) continue;
     const matchedText = match[0];
     const before = segment.slice(0, match.index);
     const after = segment.slice(match.index + matchedText.length);

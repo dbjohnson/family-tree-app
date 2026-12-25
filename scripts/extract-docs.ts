@@ -127,8 +127,6 @@ function formatLayoutTableBlock(lines: string[]): string | null {
   if (lines.length < 2) return null;
 
   const lineSegs = lines.map((l) => splitLayoutSegments(l)).filter((s) => s.length > 0);
-  if (lineSegs.length < 2) return null;
-
   const multiColLines = lineSegs.filter((s) => s.length >= 2);
   if (multiColLines.length < 3) return null;
   // Require majority of lines in the block to be multi-column (allowing wrapped cell lines)
@@ -218,8 +216,6 @@ function formatLayoutTableBlock(lines: string[]): string | null {
     rows.push(row);
   }
 
-  if (rows.length < 2) return null;
-
   // Verify the table actually uses at least 2 distinct columns cleanly
   const usedCols = new Set<number>();
   for (const r of rows) {
@@ -245,7 +241,6 @@ function formatLayoutTableBlock(lines: string[]): string | null {
 
   const headerRow = isTwoColKeyValue ? ['Item', 'Details'] : firstRow;
   const bodyRows = isTwoColKeyValue ? rows : rows.slice(1);
-  if (bodyRows.length === 0) return null;
 
   const sepRow = `| ${Array.from({ length: colCount }, () => '---').join(' | ')} |`;
   return [formatRow(headerRow), sepRow, ...bodyRows.map(formatRow)].join('\n');

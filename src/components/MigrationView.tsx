@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Compass,
@@ -21,10 +21,37 @@ import {
   type MapLabelInput,
   type MigrationHubNode,
   type MigrationLineKey,
-  type MigrationRegion,
   type MigrationRoute,
   type MigrationScope,
 } from '../lib/migration.ts';
+
+const US_STATE_PATHS = US_STATES_GEO.map((st) => ({
+  abbr: st.abbr,
+  d: st.rings
+    .map(
+      (ring) =>
+        ring
+          .map((pt, i) => `${i === 0 ? 'M' : 'L'}${projectLonLat(pt[0], pt[1]).join(',')}`)
+          .join(' ') + ' Z',
+    )
+    .join(' '),
+  labelPos: st.label ? projectLonLat(st.label[0], st.label[1]) : null,
+}));
+
+function computeRouteMaxT(
+  fromHub: MigrationHubNode,
+  toHub: MigrationHubNode,
+  defaultHubId: string,
+): number {
+  const pFrom = projectLonLat(fromHub.spec.lon, fromHub.spec.lat);
+  const pTo = projectLonLat(toHub.spec.lon, toHub.spec.lat);
+  const segDist = Math.hypot(pTo[0] - pFrom[0], pTo[1] - pFrom[1]) || 1;
+  const toHubRadius =
+    toHub.spec.id === defaultHubId
+      ? 9
+      : Math.min(7.5, 3.8 + Math.sqrt(toHub.people.length) * 0.7);
+  return Math.max(0.62, Math.min(0.96, 1 - (toHubRadius + 4.5) / segDist));
+}
 
 interface MigrationViewProps {
   data: FamilyTreeData;
@@ -141,6 +168,8 @@ export const MigrationView: React.FC<MigrationViewProps> = ({
 
   const defaultHubId = getMigrationDefaultHubId();
   const [playYear, setPlayYear] = useState<number>(dataset.maxYear);
+  const playYearRef = useRef(playYear);
+  playYearRef.current = playYear;
   const currentYear = Math.min(dataset.maxYear, Math.round(playYear));
   const [playing, setPlaying] = useState(false);
   const [disabledLines, setDisabledLines] = useState<Set<GrandparentSlot>>(() => new Set());
@@ -170,31 +199,30 @@ export const MigrationView: React.FC<MigrationViewProps> = ({
     if (!playing) return;
     let rafId = 0;
     let lastTs: number | null = null;
+    let current = playYearRef.current;
     const step = (ts: number) => {
       if (lastTs === null) lastTs = ts;
       const dt = Math.min(0.08, (ts - lastTs) / 1000);
       lastTs = ts;
-      let done = false;
-      setPlayYear((prev) => {
-        // Slow down gently during the 1640-1670 colonial arrival and post-1964 modern moves
-        // so Knoxville -> Champaign -> Columbus -> Chelsea visibly unfold one leg at a time
-        const rate =
-          prev >= 1962
-            ? 10.5
-            : prev <= 1672
-              ? 14
-              : 28;
-        const next = prev + rate * dt;
-        if (next >= dataset.maxYear) {
-          done = true;
-          return dataset.maxYear;
-        }
-        return next;
-      });
-      if (done) {
+      // Slow down gently during the 1640-1670 colonial arrival and post-1964 modern moves
+      // so Knoxville -> Champaign -> Columbus -> Chelsea visibly unfold one leg at a time
+      const rate =
+        current >= 1962
+          ? 10.5
+          : current <= 1672
+            ? 14
+            : 28;
+      const next = current + rate * dt;
+      if (next >= dataset.maxYear) {
+        current = dataset.maxYear;
+        playYearRef.current = dataset.maxYear;
+        setPlayYear(dataset.maxYear);
         setPlaying(false);
         return;
       }
+      current = next;
+      playYearRef.current = next;
+      setPlayYear(next);
       rafId = window.requestAnimationFrame(step);
     };
     rafId = window.requestAnimationFrame(step);
@@ -244,22 +272,7 @@ export const MigrationView: React.FC<MigrationViewProps> = ({
   }, [dataset.routes, visibleHubIds, playYear, activeLineSlots, hasLineFilter]);
 
   // Static SVG paths for real Census Bureau state boundaries
-  const statePaths = useMemo(
-    () =>
-      US_STATES_GEO.map((st) => ({
-        abbr: st.abbr,
-        d: st.rings
-          .map(
-            (ring) =>
-              ring
-                .map((pt, i) => `${i === 0 ? 'M' : 'L'}${projectLonLat(pt[0], pt[1]).join(',')}`)
-                .join(' ') + ' Z',
-          )
-          .join(' '),
-        labelPos: st.label ? projectLonLat(st.label[0], st.label[1]) : null,
-      })),
-    [],
-  );
+  const statePaths = US_STATE_PATHS;
 
   const eraPresets = useMemo(() => {
     const candidates = getMigrationEraPresets();
@@ -324,6 +337,7 @@ export const MigrationView: React.FC<MigrationViewProps> = ({
       return;
     }
     if (playYear >= dataset.maxYear - 0.1) {
+      playYearRef.current = dataset.minYear;
       setPlayYear(dataset.minYear);
     }
     setPlaying(true);
@@ -625,15 +639,7 @@ export const MigrationView: React.FC<MigrationViewProps> = ({
                       : Math.max(0.02, Math.min(1, (playYear - route.earliestYear) / drawWindow));
                   const progress = rawProgress >= 1 ? 1 : easeInOut(rawProgress);
 
-                  const pFrom = projectLonLat(fromHub.spec.lon, fromHub.spec.lat);
-                  const pTo = projectLonLat(toHub.spec.lon, toHub.spec.lat);
-                  const segDist = Math.hypot(pTo[0] - pFrom[0], pTo[1] - pFrom[1]) || 1;
-                  const toHubRadius =
-                    toHub.spec.id === defaultHubId
-                      ? 9
-                      : Math.min(7.5, 3.8 + Math.sqrt(toHub.people.length) * 0.7);
-                  // Stop the completed arrow tip cleanly outside the destination hub dot
-                  const maxT = Math.max(0.62, Math.min(0.96, 1 - (toHubRadius + 4.5) / segDist));
+                  const maxT = computeRouteMaxT(fromHub, toHub, defaultHubId);
                   const effectiveT = progress * maxT;
 
                   const fullPath = buildQuadPath(
@@ -1028,22 +1034,7 @@ export const StaticMigrationMap: React.FC<{
 
   const dataset = useMemo(() => buildMigrationData(data, rootId, 'ancestors'), [data, rootId]);
 
-  const statePaths = useMemo(
-    () =>
-      US_STATES_GEO.map((st) => ({
-        abbr: st.abbr,
-        d: st.rings
-          .map(
-            (ring) =>
-              ring
-                .map((pt, i) => `${i === 0 ? 'M' : 'L'}${projectLonLat(pt[0], pt[1]).join(',')}`)
-                .join(' ') + ' Z',
-          )
-          .join(' '),
-        labelPos: st.label ? projectLonLat(st.label[0], st.label[1]) : null,
-      })),
-    [],
-  );
+  const statePaths = US_STATE_PATHS;
 
   const defaultHubId = getMigrationDefaultHubId();
 
@@ -1149,14 +1140,7 @@ export const StaticMigrationMap: React.FC<{
                 const toHub = dataset.hubById[route.toHubId];
                 if (!fromHub || !toHub) return null;
 
-                const pFrom = projectLonLat(fromHub.spec.lon, fromHub.spec.lat);
-                const pTo = projectLonLat(toHub.spec.lon, toHub.spec.lat);
-                const segDist = Math.hypot(pTo[0] - pFrom[0], pTo[1] - pFrom[1]) || 1;
-                const toHubRadius =
-                  toHub.spec.id === defaultHubId
-                    ? 9
-                    : Math.min(7.5, 3.8 + Math.sqrt(toHub.people.length) * 0.7);
-                const maxT = Math.max(0.62, Math.min(0.96, 1 - (toHubRadius + 4.5) / segDist));
+                const maxT = computeRouteMaxT(fromHub, toHub, defaultHubId);
                 const partial = buildPartialQuadPath(
                   fromHub.spec.lon,
                   fromHub.spec.lat,

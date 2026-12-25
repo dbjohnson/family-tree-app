@@ -95,7 +95,7 @@ export const AddRelativeModal: React.FC<AddRelativeModalProps> = ({
   const [familyId, setFamilyId] = useState(preferredFamilyId || anchor?.familyAsSpouseIds[0] || '');
 
   // Optional parent/family linking when using the top-bar "Add New Person"
-  const [linkMode, setLinkMode] = useState<'none' | 'child_of_family' | 'child_of_person' | 'spouse_of'>('none');
+  const [linkMode, setLinkMode] = useState<'none' | 'child_of_family' | 'spouse_of'>('none');
   const [linkTargetId, setLinkTargetId] = useState('');
   const [linkQuery, setLinkQuery] = useState('');
 
@@ -128,7 +128,6 @@ export const AddRelativeModal: React.FC<AddRelativeModalProps> = ({
           id: fam.id,
           label: label || fam.id,
           surname: h?.surname || w?.surname || '',
-          childrenCount: fam.childIds.length,
         };
       })
       .filter((f) => (q ? `${f.label} ${f.id}`.toLowerCase().includes(q) : true))
@@ -184,9 +183,7 @@ export const AddRelativeModal: React.FC<AddRelativeModalProps> = ({
       kind === 'standalone' && linkMode !== 'none' && linkTargetId
         ? linkMode === 'child_of_family'
           ? { childOfFamilyId: linkTargetId }
-          : linkMode === 'child_of_person'
-            ? { childOfPersonId: linkTargetId }
-            : { spouseOfPersonId: linkTargetId }
+          : { spouseOfPersonId: linkTargetId }
         : undefined;
 
     onCreateNew(
@@ -262,7 +259,6 @@ export const AddRelativeModal: React.FC<AddRelativeModalProps> = ({
           </div>
         )}
 
-        {/* Family selector if adding child to someone with multiple spouse families */}
         {kind === 'child' && anchor && anchor.familyAsSpouseIds.length > 1 && (
           <div className="shrink-0 border-b border-[#EFE8DC] bg-[#FCF9F3] px-5 py-2.5">
             <label className="block text-[11px] font-semibold text-[#5E6761]">Add to union</label>
@@ -651,13 +647,6 @@ export const AddRelativeModal: React.FC<AddRelativeModalProps> = ({
                           (divorced && !isDateFieldValid(divorceDate)))
                       }
                       onClick={() => {
-                        if (
-                          kind === 'spouse' &&
-                          (!isDateFieldValid(marriageDate) ||
-                            (divorced && !isDateFieldValid(divorceDate)))
-                        ) {
-                          return;
-                        }
                         onLinkExisting(p.id, {
                           marriageDate,
                           marriagePlace,

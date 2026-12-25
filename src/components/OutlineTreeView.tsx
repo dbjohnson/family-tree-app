@@ -45,7 +45,6 @@ interface OutlineRow {
   depth: number;
   kind: 'ancestor' | 'descendant';
   relation: string;
-  ahnen?: number;
   lineSlot?: AncestorLineSlot;
   spouseNames?: string[];
   hasChildren: boolean;
@@ -186,7 +185,6 @@ export const OutlineTreeView: React.FC<OutlineTreeViewProps> = ({
         depth,
         kind: 'ancestor',
         relation: formatAncestorRelation(depth, ahnen, p.sex),
-        ahnen,
         lineSlot: getAncestorLineSlot(ahnen),
         hasChildren: hasParents,
         isExpanded: hasParents && isExpanded,

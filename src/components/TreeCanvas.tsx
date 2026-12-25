@@ -68,7 +68,6 @@ interface TreeCanvasProps {
   onChangeDescendantDepth: (d: number) => void;
   onToggleShowSiblings: (show: boolean) => void;
   onAddMissingParent: (childId: string, role: 'father' | 'mother') => void;
-  onEditFamilyMarriage?: (familyId: string) => void;
 }
 
 function initials(person: Person): string {
@@ -722,7 +721,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
           : ''
       }`}
     >
-      {/* Top Floating Canvas Bar (Shared Across All 5 Views) */}
+      {/* Top Floating Canvas Bar */}
       <div
         data-canvas-ui="true"
         className="pointer-events-none absolute top-2 right-2 left-2 z-30 flex flex-wrap items-center justify-between gap-1.5 sm:top-3 sm:right-3 sm:left-3 sm:gap-2"

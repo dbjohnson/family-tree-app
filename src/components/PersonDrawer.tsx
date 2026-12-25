@@ -1101,26 +1101,28 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                 <h3 className="text-[11px] font-semibold tracking-wider text-[#6B736D] uppercase">
                   Parents
                 </h3>
-                <div className="flex gap-1.5">
-                  {!relatives.parents.father && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenAddRelative(person.id, 'father')}
-                      className="inline-flex items-center gap-1 rounded-md bg-[#EFE9DC] px-2 py-0.5 text-[11px] font-medium text-[#2C5B46] hover:bg-[#E4DCCB]"
-                    >
-                      <Plus className="h-3 w-3" /> Father
-                    </button>
-                  )}
-                  {!relatives.parents.mother && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenAddRelative(person.id, 'mother')}
-                      className="inline-flex items-center gap-1 rounded-md bg-[#EFE9DC] px-2 py-0.5 text-[11px] font-medium text-[#2C5B46] hover:bg-[#E4DCCB]"
-                    >
-                      <Plus className="h-3 w-3" /> Mother
-                    </button>
-                  )}
-                </div>
+                {!readOnly && (
+                  <div className="flex gap-1.5">
+                    {!relatives.parents.father && (
+                      <button
+                        type="button"
+                        onClick={() => guardEdit(() => onOpenAddRelative(person.id, 'father'))}
+                        className="inline-flex items-center gap-1 rounded-md bg-[#EFE9DC] px-2 py-0.5 text-[11px] font-medium text-[#2C5B46] hover:bg-[#E4DCCB]"
+                      >
+                        <Plus className="h-3 w-3" /> Father
+                      </button>
+                    )}
+                    {!relatives.parents.mother && (
+                      <button
+                        type="button"
+                        onClick={() => guardEdit(() => onOpenAddRelative(person.id, 'mother'))}
+                        className="inline-flex items-center gap-1 rounded-md bg-[#EFE9DC] px-2 py-0.5 text-[11px] font-medium text-[#2C5B46] hover:bg-[#E4DCCB]"
+                      >
+                        <Plus className="h-3 w-3" /> Mother
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
               <div className="space-y-1.5">
                 {relatives.parents.father && (
@@ -1151,22 +1153,24 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                 <h3 className="text-[11px] font-semibold tracking-wider text-[#6B736D] uppercase">
                   Spouses & Children
                 </h3>
-                <div className="flex gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => onOpenAddRelative(person.id, 'spouse')}
-                    className="inline-flex items-center gap-1 rounded-md bg-[#EFE9DC] px-2 py-0.5 text-[11px] font-medium text-[#2C5B46] hover:bg-[#E4DCCB]"
-                  >
-                    <Heart className="h-3 w-3" /> Add Spouse
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onOpenAddRelative(person.id, 'child')}
-                    className="inline-flex items-center gap-1 rounded-md bg-[#EFE9DC] px-2 py-0.5 text-[11px] font-medium text-[#2C5B46] hover:bg-[#E4DCCB]"
-                  >
-                    <UserPlus className="h-3 w-3" /> Add Child
-                  </button>
-                </div>
+                {!readOnly && (
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => guardEdit(() => onOpenAddRelative(person.id, 'spouse'))}
+                      className="inline-flex items-center gap-1 rounded-md bg-[#EFE9DC] px-2 py-0.5 text-[11px] font-medium text-[#2C5B46] hover:bg-[#E4DCCB]"
+                    >
+                      <Heart className="h-3 w-3" /> Add Spouse
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => guardEdit(() => onOpenAddRelative(person.id, 'child'))}
+                      className="inline-flex items-center gap-1 rounded-md bg-[#EFE9DC] px-2 py-0.5 text-[11px] font-medium text-[#2C5B46] hover:bg-[#E4DCCB]"
+                    >
+                      <UserPlus className="h-3 w-3" /> Add Child
+                    </button>
+                  </div>
+                )}
               </div>
 
               {relatives.spouses.length === 0 ? (
@@ -1328,13 +1332,15 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                           <span className="text-[10px] font-semibold tracking-wider text-[#7A827C] uppercase">
                             Children ({sp.children.length})
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => onOpenAddRelative(person.id, 'child', sp.familyId)}
-                            className="text-[11px] font-medium text-[#2C5B46] hover:underline"
-                          >
-                            + Add child
-                          </button>
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              onClick={() => guardEdit(() => onOpenAddRelative(person.id, 'child', sp.familyId))}
+                              className="text-[11px] font-medium text-[#2C5B46] hover:underline"
+                            >
+                              + Add child
+                            </button>
+                          )}
                         </div>
                         <div className="space-y-1">
                           {sp.children.map((ch) => (
@@ -1346,14 +1352,16 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
                                   onClick={() => onSelectPerson(ch.id)}
                                 />
                               </div>
-                              <button
-                                type="button"
-                                title="Unlink child from this family"
-                                onClick={() => guardEdit(() => onUnlinkChild(sp.familyId, ch.id))}
-                                className="rounded p-1 text-[#999F9A] opacity-0 transition group-hover:opacity-100 hover:bg-red-50 hover:text-red-600"
-                              >
-                                <X className="h-3.5 w-3.5" />
-                              </button>
+                              {!readOnly && (
+                                <button
+                                  type="button"
+                                  title="Unlink child from this family"
+                                  onClick={() => guardEdit(() => onUnlinkChild(sp.familyId, ch.id))}
+                                  className="rounded p-1 text-[#999F9A] opacity-0 transition group-hover:opacity-100 hover:bg-red-50 hover:text-red-600"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              )}
                             </div>
                           ))}
                         </div>
@@ -1656,7 +1664,6 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
               </div>
             )}
 
-            {/* Name Citations if present */}
             {person.nameCitations.length > 0 && (
               <div className="rounded-xl border border-[#E7E0D3] bg-[#FCF9F3] p-3">
                 <button
@@ -1725,7 +1732,6 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
           </div>
         )}
 
-        {/* ================= MEDIA TAB ================= */}
         {tab === 'media' && (
           <div
             onDragEnter={handleMediaDragEnter}
@@ -1913,7 +1919,6 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
           </div>
         )}
 
-        {/* ================= MIGRATION TAB ================= */}
         {tab === 'migration' && (
           <div className="mx-auto max-w-5xl">
             <MigrationView
@@ -1928,7 +1933,6 @@ export const PersonDrawer: React.FC<PersonDrawerProps> = ({
           </div>
         )}
 
-        {/* ================= EDIT TAB ================= */}
         {tab === 'edit' && (
           <form onSubmit={handleSaveEdit} className="mx-auto max-w-4xl space-y-4">
             <div className="grid grid-cols-2 gap-2.5">

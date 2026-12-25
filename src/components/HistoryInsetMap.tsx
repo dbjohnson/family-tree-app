@@ -89,6 +89,19 @@ export const HistoryInsetMap: React.FC<HistoryInsetMapProps> = ({ spec }) => {
       Number((HEADER_H + MAP_H / 2 - (lat - cy) * scale).toFixed(1)),
     ];
 
+    const ringsToPath = (rings: ReadonlyArray<ReadonlyArray<readonly [number, number]>>): string =>
+      rings
+        .map(
+          (ring) =>
+            ring
+              .map(([lo, la], i) => {
+                const [px, py] = proj(lo, la);
+                return `${i === 0 ? 'M' : 'L'}${px},${py}`;
+              })
+              .join(' ') + ' Z',
+        )
+        .join(' ');
+
     let polygons: Array<{ key: string; d: string; focal: boolean; strokeW: number }> = [];
     let labels: Array<{ key: string; x: number; y: number; text: string; italic?: boolean; ocean?: boolean }> = [];
 
@@ -99,17 +112,7 @@ export const HistoryInsetMap: React.FC<HistoryInsetMapProps> = ({ spec }) => {
           : null;
       polygons = EUROPE_COUNTRIES_GEO.map((p, idx) => ({
         key: `${p.id}-${idx}`,
-        d: p.rings
-          .map(
-            (ring) =>
-              ring
-                .map(([lo, la], i) => {
-                  const [px, py] = proj(lo, la);
-                  return `${i === 0 ? 'M' : 'L'}${px},${py}`;
-                })
-                .join(' ') + ' Z',
-          )
-          .join(' '),
+        d: ringsToPath(p.rings),
         focal: focalCountrySet ? focalCountrySet.has(p.id) : Boolean(p.focal),
         strokeW: 1.15,
       }));
@@ -135,17 +138,7 @@ export const HistoryInsetMap: React.FC<HistoryInsetMapProps> = ({ spec }) => {
       const showLabels = new Set(spec.stateLabels ?? []);
       polygons = US_STATES_GEO.map((st) => ({
         key: st.abbr,
-        d: st.rings
-          .map(
-            (ring) =>
-              ring
-                .map(([lo, la], i) => {
-                  const [px, py] = proj(lo, la);
-                  return `${i === 0 ? 'M' : 'L'}${px},${py}`;
-                })
-                .join(' ') + ' Z',
-          )
-          .join(' '),
+        d: ringsToPath(st.rings),
         focal: focal.has(st.abbr),
         strokeW: 1.3,
       }));
@@ -172,13 +165,31 @@ export const HistoryInsetMap: React.FC<HistoryInsetMapProps> = ({ spec }) => {
       };
     });
 
-    // Pre-compute projected pin radii so arrowheads stop cleanly right outside each marker
-    const projectedPins = spec.pins.map((pin) => {
+    const pins = spec.pins.map((pin, idx) => {
       const [px, py] = proj(pin.lon, pin.lat);
-      const colCount = pin.colors?.length ?? (pin.color2 ? 2 : 1);
-      const r = pin.r ?? (colCount >= 3 ? 7 : pin.muted ? 4.2 : 6);
-      const extra = pin.shape === 'diamond' ? 1.28 : 1;
-      return { px, py, clearR: r * extra + 3.5 };
+      const cols =
+        pin.colors && pin.colors.length > 0
+          ? pin.colors
+          : pin.color2
+            ? [pin.color ?? '#2C5B46', pin.color2]
+            : [pin.color ?? '#2C5B46'];
+      const r = pin.r ?? (cols.length >= 3 ? 7 : pin.muted ? 4.2 : 6);
+      const shape = pin.shape ?? 'circle';
+      return {
+        key: `pin-${idx}`,
+        px,
+        py,
+        cols,
+        r,
+        clearR: r * (shape === 'diamond' ? 1.28 : 1) + 3.5,
+        shape,
+        dx: pin.dx ?? 12,
+        dy: pin.dy ?? 4,
+        anchor: pin.anchor ?? 'start',
+        label: pin.label,
+        sub: pin.sub,
+        muted: Boolean(pin.muted),
+      };
     });
 
     const arcs = (spec.arcs ?? []).map((a, idx) => {
@@ -194,7 +205,7 @@ export const HistoryInsetMap: React.FC<HistoryInsetMapProps> = ({ spec }) => {
       const cyp = my + (dx / dist) * curve * dist;
 
       // Check destination pin ring clearance
-      const destPin = projectedPins.find((pp) => Math.hypot(pp.px - p2[0], pp.py - p2[1]) < 6);
+      const destPin = pins.find((pp) => Math.hypot(pp.px - p2[0], pp.py - p2[1]) < 6);
       const destClear = destPin ? destPin.clearR + 3 : 4;
 
       // Exact quadratic Bezier point & tangent at parameter t
@@ -255,31 +266,6 @@ export const HistoryInsetMap: React.FC<HistoryInsetMapProps> = ({ spec }) => {
         labelX: Number((midX + (a.labelDx ?? 0)).toFixed(1)),
         labelY: Number((midY + (a.labelDy ?? -8)).toFixed(1)),
         labelAnchor: a.labelAnchor ?? 'middle',
-      };
-    });
-
-    const pins = spec.pins.map((pin, idx) => {
-      const [px, py] = proj(pin.lon, pin.lat);
-      const cols =
-        pin.colors && pin.colors.length > 0
-          ? pin.colors
-          : pin.color2
-            ? [pin.color ?? '#2C5B46', pin.color2]
-            : [pin.color ?? '#2C5B46'];
-      const r = pin.r ?? (cols.length >= 3 ? 7 : pin.muted ? 4.2 : 6);
-      return {
-        key: `pin-${idx}`,
-        px,
-        py,
-        cols,
-        r,
-        shape: pin.shape ?? 'circle',
-        dx: pin.dx ?? 12,
-        dy: pin.dy ?? 4,
-        anchor: pin.anchor ?? 'start',
-        label: pin.label,
-        sub: pin.sub,
-        muted: Boolean(pin.muted),
       };
     });
 

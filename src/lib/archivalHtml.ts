@@ -41,10 +41,14 @@ export function sanitizeArchivalHtml(raw: string): string {
   html = html
     .replace(/<script[\s\S]*?<\/script>/gi, '')
     .replace(/<style[\s\S]*?<\/style>/gi, '')
-    .replace(/<(?:meta|link|title|head|iframe|object|embed)[^>]*>[\s\S]*?<\/(?:title|head|iframe|object|embed)>/gi, '')
-    .replace(/<(?:meta|link|base)[^>]*>/gi, '')
-    .replace(/\son\w+="[^"]*"/gi, '')
-    .replace(/\son\w+='[^']*'/gi, '')
+    .replace(/<head\b[^>]*>[\s\S]*?<\/head\s*>/gi, '')
+    .replace(/<(title|iframe|object|embed)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+    .replace(/<(?:meta|link|base|embed)\b[^>]*>/gi, '')
+    .replace(/\son\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(
+      /\s(?:href|src|action|formaction|xlink:href)\s*=\s*(?:"\s*(?:(?:javascript|vbscript)\s*:|data\s*:\s*text\/html)[^"]*"|'\s*(?:(?:javascript|vbscript)\s*:|data\s*:\s*text\/html)[^']*'|(?:(?:javascript|vbscript)\s*:|data\s*:\s*text\/html)[^\s>]*)/gi,
+      '',
+    )
     // Strip broken Ancestry placeholder images such as src="http://null/191.GIF"
     .replace(/<img\b[^>]*\bsrc\s*=\s*(?:"https?:\/\/null\/[^"]*"|'https?:\/\/null\/[^']*')[^>]*>/gi, '')
     // Strip legacy HTML presentational color/background attributes (<font color="blue">, bgcolor, etc.)
@@ -192,11 +196,11 @@ export function decodeHtmlEntities(input: string): string {
     const lower = ent.toLowerCase();
     if (lower.startsWith('#x')) {
       const code = Number.parseInt(lower.slice(2), 16);
-      return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : '';
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
     }
     if (lower.startsWith('#')) {
       const code = Number.parseInt(lower.slice(1), 10);
-      return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : '';
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
     }
     if (Object.prototype.hasOwnProperty.call(NAMED_ENTITIES, ent)) {
       return NAMED_ENTITIES[ent];
@@ -227,9 +231,7 @@ function sanitizeHref(raw: string): string | undefined {
 function isSafeImageSrc(raw: string): boolean {
   const trimmed = raw.trim();
   if (!trimmed) return false;
-  if (/^data:image\/(?:jpeg|jpg|png|gif|webp);base64,/i.test(trimmed)) return true;
-  if (/^https?:\/\/null\b/i.test(trimmed)) return false;
-  return false;
+  return /^data:image\/(?:jpeg|jpg|png|gif|webp);base64,/i.test(trimmed);
 }
 
 function extractAttr(tag: string, name: string): string | undefined {
@@ -515,17 +517,9 @@ function parseTableHtml(tableHtml: string): StoryContentBlock | null {
     return null;
   }
 
-  let headers: string[];
-  let dataRows: string[][];
-  if (parsedRows[0].isHeader && parsedRows.length > 1) {
-    headers = parsedRows[0].cells;
-    dataRows = parsedRows.slice(1).map((r) => r.cells);
-  } else {
-    headers = parsedRows[0].cells;
-    dataRows = parsedRows.slice(1).map((r) => r.cells);
-  }
+  const headers = parsedRows[0].cells;
+  const dataRows = parsedRows.slice(1).map((r) => r.cells);
 
-  // Pad rows to uniform width
   const colCount = Math.max(headers.length, ...dataRows.map((r) => r.length));
   const pad = (row: string[]) => {
     const next = [...row];
@@ -656,7 +650,6 @@ export function parseArchivalHtmlToBlocks(raw: string, format?: string): StoryCo
     if (trailing) pushFragmentParagraphs(blocks, trailing);
   }
 
-  // Trim trailing horizontal rules
   while (blocks.length > 0 && blocks[blocks.length - 1].kind === 'hr') {
     blocks.pop();
   }

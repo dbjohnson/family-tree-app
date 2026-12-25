@@ -432,7 +432,6 @@ export function buildUiStateUrl(
   const url = new URL(baseHref);
   const p = url.searchParams;
 
-  // Clear managed params and aliases first
   for (const key of MANAGED_QUERY_PARAMS) {
     p.delete(key);
   }

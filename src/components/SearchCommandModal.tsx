@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FileText, Image as ImageIcon, Search, User, X } from 'lucide-react';
 import type { FamilyTreeData, MediaItem, Person } from '../types/familyTree.ts';
-import { formatLifespan, formatShortPlace } from '../lib/dates.ts';
+import { formatLifespan, formatShortPlace, isDocumentMedia } from '../lib/dates.ts';
 import { getGrandparentalLinesForPerson } from '../lib/relationships.ts';
 import { GrandparentLineChips } from './GrandparentLineChip.tsx';
 
@@ -181,7 +181,7 @@ export const SearchCommandModal: React.FC<SearchCommandModalProps> = ({
               {results.media.map((item, mIdx) => {
                 const flatIdx = results.people.length + mIdx;
                 const active = flatIdx === activeIdx;
-                const isDoc = item.format === 'htm' || item.type === 'DOCUMENT';
+                const isDoc = isDocumentMedia(item);
                 return (
                   <button
                     key={item.id}

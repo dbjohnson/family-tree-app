@@ -737,46 +737,15 @@ export const HistoryReaderView: React.FC<HistoryReaderViewProps> = ({
                   : 'history-print-sheet-wrap'
               }
             >
-              {printLayout === 'letter' ? (
-                <NoteContent
-                  text={activeHistoryMarkdown}
-                  className="space-y-3 text-[13px] leading-[1.62]"
-                  treeData={data}
-                  showToc={printIncludeToc}
-                  numberSections
-                  showInsetMaps={printIncludeMaps}
-                  showLineChips
-                  showDocuments={printIncludeDocs}
-                  lineRootPersonId={person.id}
-                  bottomLabel={printIncludeMaps ? 'Ancestral migration map' : undefined}
-                  bottomSlot={printBottomSlot}
-                  storiesAppendix={
-                    hasStoriesAppendix && printIncludeStories ? storiesAppendix : undefined
-                  }
-                  loadedStories={
-                    hasStoriesAppendix && printIncludeStories ? loadedStories : undefined
-                  }
-                  printable
-                  letterPagination={letterPaginationConfig}
-                />
-              ) : (
-                <article className="history-print-document mx-auto rounded-lg border border-[#D8D0C2] bg-white px-8 py-10 shadow-lg sm:px-12 sm:py-12">
-                  <header className="mb-6 border-b-2 border-[#D8D0C2] pb-4">
-                    <div className="flex flex-wrap items-baseline justify-between gap-2">
-                      <span className="text-[10px] font-bold tracking-[0.18em] text-[#234B39] uppercase">
-                        Family Archive · Ancestor History
-                      </span>
-                      <span className="text-[10.5px] text-[#5C655F]">{printDateLabel}</span>
-                    </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-[#4A4338]">
-                      <span>{historySubject.headerSubtitle}</span>
-                      <GrandparentLineChips lines={grandparentalLines} compact forceLight />
-                    </div>
-                  </header>
-
+              {(() => {
+                const printNoteContent = (
                   <NoteContent
                     text={activeHistoryMarkdown}
-                    className="space-y-3 text-[13.5px] leading-[1.68]"
+                    className={
+                      printLayout === 'letter'
+                        ? 'space-y-3 text-[13px] leading-[1.62]'
+                        : 'space-y-3 text-[13.5px] leading-[1.68]'
+                    }
                     treeData={data}
                     showToc={printIncludeToc}
                     numberSections
@@ -793,9 +762,29 @@ export const HistoryReaderView: React.FC<HistoryReaderViewProps> = ({
                       hasStoriesAppendix && printIncludeStories ? loadedStories : undefined
                     }
                     printable
+                    letterPagination={letterPaginationConfig}
                   />
-                </article>
-              )}
+                );
+                if (printLayout === 'letter') return printNoteContent;
+                return (
+                  <article className="history-print-document mx-auto rounded-lg border border-[#D8D0C2] bg-white px-8 py-10 shadow-lg sm:px-12 sm:py-12">
+                    <header className="mb-6 border-b-2 border-[#D8D0C2] pb-4">
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <span className="text-[10px] font-bold tracking-[0.18em] text-[#234B39] uppercase">
+                          Family Archive · Ancestor History
+                        </span>
+                        <span className="text-[10.5px] text-[#5C655F]">{printDateLabel}</span>
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-[#4A4338]">
+                        <span>{historySubject.headerSubtitle}</span>
+                        <GrandparentLineChips lines={grandparentalLines} compact forceLight />
+                      </div>
+                    </header>
+
+                    {printNoteContent}
+                  </article>
+                );
+              })()}
             </div>
           </div>,
           document.body,

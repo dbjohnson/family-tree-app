@@ -170,6 +170,35 @@ export const EditHistoryView: React.FC<EditHistoryViewProps> = ({
     });
   }, [changeLog, selectedAuthor, activityAction, editQuery]);
 
+  const getSeedEntryAuthors = (entry: { entityKind: string; personId?: string; familyId?: string }) => {
+    const entityKey =
+      entry.entityKind === 'person' && entry.personId
+        ? `person:${entry.personId}`
+        : entry.familyId
+          ? `family:${entry.familyId}`
+          : '';
+    return entityKey ? contributorsByEntity.get(entityKey) || [] : [];
+  };
+
+  const renderPersonJumpButtons = (personId: string) => (
+    <div className="flex shrink-0 items-center gap-1.5">
+      <button
+        type="button"
+        onClick={() => onSelectPerson(personId)}
+        className="rounded-md border border-[#DDD5C7] bg-[#FFFDF9] px-2 py-0.5 text-[11px] font-medium text-[#4A534D] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
+      >
+        Inspect
+      </button>
+      <button
+        type="button"
+        onClick={() => onFocusInTree(personId)}
+        className="rounded-md border border-[#DDD5C7] bg-[#FFFDF9] px-2 py-0.5 text-[11px] font-medium text-[#4A534D] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
+      >
+        Tree
+      </button>
+    </div>
+  );
+
   const filteredSeedEdits = useMemo(() => {
     if (!seedEdits) return [];
     const q = editQuery.trim().toLowerCase();
@@ -177,13 +206,7 @@ export const EditHistoryView: React.FC<EditHistoryViewProps> = ({
       if (editCategory !== 'all' && entry.category !== editCategory) return false;
       if (!q) return true;
       if (entry.title.toLowerCase().includes(q)) return true;
-      const entityKey =
-        entry.entityKind === 'person' && entry.personId
-          ? `person:${entry.personId}`
-          : entry.familyId
-            ? `family:${entry.familyId}`
-            : '';
-      const authors = entityKey ? contributorsByEntity.get(entityKey) || [] : [];
+      const authors = getSeedEntryAuthors(entry);
       if (authors.some((a) => a.toLowerCase().includes(q))) return true;
       return entry.changes.some(
         (c) =>
@@ -268,7 +291,6 @@ export const EditHistoryView: React.FC<EditHistoryViewProps> = ({
           </div>
         </div>
 
-        {/* ================= ACTIVITY LOG VIEW ================= */}
         {effectiveView === 'activity' && (
           <section className="rounded-2xl border border-[#DFD7C8] bg-[#FFFDF9] p-5 shadow-xs">
             {changeLog.length === 0 ? (
@@ -427,24 +449,7 @@ export const EditHistoryView: React.FC<EditHistoryViewProps> = ({
                               </span>
                             </div>
 
-                            {canJumpPerson && (
-                              <div className="flex shrink-0 items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => onSelectPerson(entry.personId!)}
-                                  className="rounded-md border border-[#DDD5C7] bg-[#FFFDF9] px-2 py-0.5 text-[11px] font-medium text-[#4A534D] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
-                                >
-                                  Inspect
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => onFocusInTree(entry.personId!)}
-                                  className="rounded-md border border-[#DDD5C7] bg-[#FFFDF9] px-2 py-0.5 text-[11px] font-medium text-[#4A534D] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
-                                >
-                                  Tree
-                                </button>
-                              </div>
-                            )}
+                            {canJumpPerson && renderPersonJumpButtons(entry.personId!)}
                           </div>
 
                           <div className="mt-1 text-[11px] text-[#5B645E]">{entry.summary}</div>
@@ -466,7 +471,6 @@ export const EditHistoryView: React.FC<EditHistoryViewProps> = ({
           </section>
         )}
 
-        {/* ================= SEED BASELINE DIFF VIEW ================= */}
         {effectiveView === 'seed' && (
           <section className="rounded-2xl border border-[#DFD7C8] bg-[#FFFDF9] p-5 shadow-xs">
             {seedBaselineLoading ? (
@@ -525,13 +529,7 @@ export const EditHistoryView: React.FC<EditHistoryViewProps> = ({
                   <div className="mt-4 space-y-2">
                     {filteredSeedEdits.map((entry) => {
                       const badge = SEED_CATEGORY_META[entry.category];
-                      const entityKey =
-                        entry.entityKind === 'person' && entry.personId
-                          ? `person:${entry.personId}`
-                          : entry.familyId
-                            ? `family:${entry.familyId}`
-                            : '';
-                      const authors = entityKey ? contributorsByEntity.get(entityKey) || [] : [];
+                      const authors = getSeedEntryAuthors(entry);
                       return (
                         <div
                           key={entry.id}
@@ -571,24 +569,7 @@ export const EditHistoryView: React.FC<EditHistoryViewProps> = ({
                               ))}
                             </div>
 
-                            {entry.personId && (
-                              <div className="flex shrink-0 items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => onSelectPerson(entry.personId!)}
-                                  className="rounded-md border border-[#DDD5C7] bg-[#FFFDF9] px-2 py-0.5 text-[11px] font-medium text-[#4A534D] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
-                                >
-                                  Inspect
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => onFocusInTree(entry.personId!)}
-                                  className="rounded-md border border-[#DDD5C7] bg-[#FFFDF9] px-2 py-0.5 text-[11px] font-medium text-[#4A534D] transition hover:border-[#2C5B46] hover:text-[#2C5B46]"
-                                >
-                                  Tree
-                                </button>
-                              </div>
-                            )}
+                            {entry.personId && renderPersonJumpButtons(entry.personId)}
                           </div>
 
                           <ul className="mt-1.5 space-y-1 text-[11px] leading-relaxed text-[#4A534D]">

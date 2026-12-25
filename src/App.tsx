@@ -127,6 +127,41 @@ async function readUploadErrorMessage(res: Response, fallback: string): Promise<
   return fallback;
 }
 
+function linkRelativeToAnchor(
+  baseData: FamilyTreeData,
+  anchorId: string,
+  targetPersonId: string,
+  kind: RelativeKind,
+  extra: {
+    marriageDate?: string;
+    marriagePlace?: string;
+    divorced?: boolean;
+    divorceDate?: string;
+    divorcePlace?: string;
+    familyId?: string;
+  },
+): FamilyTreeData {
+  if (kind === 'father' || kind === 'mother') {
+    return addParentToPerson(baseData, anchorId, targetPersonId, kind);
+  }
+  if (kind === 'spouse') {
+    return addSpouseToPerson(
+      baseData,
+      anchorId,
+      targetPersonId,
+      extra.marriageDate,
+      extra.marriagePlace,
+      extra.divorced
+        ? { divorced: true, date: extra.divorceDate, place: extra.divorcePlace }
+        : undefined,
+    ).data;
+  }
+  if (kind === 'child') {
+    return addChildToPerson(baseData, anchorId, targetPersonId, extra.familyId);
+  }
+  return baseData;
+}
+
 export function App() {
   const isHostedBuild = isStaticMode();
   const [data, setData] = useState<FamilyTreeData | null>(null);
@@ -807,8 +842,7 @@ export function App() {
             body: JSON.stringify({ token }),
           });
           if (!res.ok) {
-            const json = (await res.json().catch(() => ({}))) as { error?: string };
-            return json.error || 'Incorrect admin password.';
+            return await readUploadErrorMessage(res, 'Incorrect admin password.');
           }
           setAdminToken(token);
           storeAdminToken(siteConfig.salt, token);
@@ -823,8 +857,7 @@ export function App() {
           body: JSON.stringify({ password }),
         });
         if (!res.ok) {
-          const json = (await res.json().catch(() => ({}))) as { error?: string };
-          return json.error || 'Incorrect admin password.';
+          return await readUploadErrorMessage(res, 'Incorrect admin password.');
         }
         setIsAdmin(true);
         return null;
@@ -862,8 +895,9 @@ export function App() {
       throw new Error('Admin authentication required');
     }
     if (!res.ok) {
-      const json = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new Error(json.error || `Failed to load visitor log (HTTP ${res.status})`);
+      throw new Error(
+        await readUploadErrorMessage(res, `Failed to load visitor log (HTTP ${res.status})`),
+      );
     }
     return (await res.json()) as VisitorAdminResponse;
   }, []);
@@ -1052,13 +1086,11 @@ export function App() {
           ? recordTreeChanges(prevSnapshot, nextData, author)
           : nextData;
       dataRef.current = recorded;
-      setData((prev) => {
-        if (prev) {
-          setPast((p) => [...p.slice(-29), prev]);
-          setFuture([]);
-        }
-        return recorded;
-      });
+      if (prevSnapshot) {
+        setPast((p) => [...p.slice(-29), prevSnapshot]);
+        setFuture([]);
+      }
+      setData(recorded);
       return persistToDisk(recorded, author);
     },
     [persistToDisk],
@@ -1852,11 +1884,12 @@ export function App() {
           onUnlinkChild={(familyId, childId) =>
             commitChange(unlinkChildFromFamily(data, familyId, childId))
           }
-          onOpenAddRelative={(anchorPersonId, kind, preferredFamilyId) =>
+          onOpenAddRelative={(anchorPersonId, kind, preferredFamilyId) => {
+            if (readOnly) return;
             requireContributor(() =>
               setAddRelativeState({ anchorPersonId, kind, preferredFamilyId }),
-            )
-          }
+            );
+          }}
           onOpenMedia={(item, contextNote, gallery) =>
             setLightboxState({ item, contextNote, gallery })
           }
@@ -1882,25 +1915,10 @@ export function App() {
           onClose={() => setAddRelativeState(null)}
           onCreateNew={(draft: NewPersonDraft, extra) => {
             const { data: withPerson, personId } = createPerson(data, draft);
-            let next = withPerson;
             const anchorId = addRelativeState.anchorPersonId;
+            let next = withPerson;
             if (anchorId) {
-              if (addRelativeState.kind === 'father' || addRelativeState.kind === 'mother') {
-                next = addParentToPerson(next, anchorId, personId, addRelativeState.kind);
-              } else if (addRelativeState.kind === 'spouse') {
-                next = addSpouseToPerson(
-                  next,
-                  anchorId,
-                  personId,
-                  extra.marriageDate,
-                  extra.marriagePlace,
-                  extra.divorced
-                    ? { divorced: true, date: extra.divorceDate, place: extra.divorcePlace }
-                    : undefined,
-                ).data;
-              } else if (addRelativeState.kind === 'child') {
-                next = addChildToPerson(next, anchorId, personId, extra.familyId);
-              }
+              next = linkRelativeToAnchor(next, anchorId, personId, addRelativeState.kind, extra);
             } else if (extra.standaloneLink) {
               const link = extra.standaloneLink;
               if (link.childOfFamilyId) {
@@ -1926,24 +1944,9 @@ export function App() {
           onLinkExisting={(existingId, extra) => {
             const anchorId = addRelativeState.anchorPersonId;
             if (!anchorId) return;
-            let next = data;
-            if (addRelativeState.kind === 'father' || addRelativeState.kind === 'mother') {
-              next = addParentToPerson(next, anchorId, existingId, addRelativeState.kind);
-            } else if (addRelativeState.kind === 'spouse') {
-              next = addSpouseToPerson(
-                next,
-                anchorId,
-                existingId,
-                extra.marriageDate,
-                extra.marriagePlace,
-                extra.divorced
-                  ? { divorced: true, date: extra.divorceDate, place: extra.divorcePlace }
-                  : undefined,
-              ).data;
-            } else if (addRelativeState.kind === 'child') {
-              next = addChildToPerson(next, anchorId, existingId, extra.familyId);
-            }
-            commitChange(next);
+            commitChange(
+              linkRelativeToAnchor(data, anchorId, existingId, addRelativeState.kind, extra),
+            );
           }}
         />
       )}

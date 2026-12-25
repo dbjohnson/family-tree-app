@@ -40,9 +40,6 @@ interface PeopleDirectoryProps {
   onAddNewPerson: () => void;
 }
 
-type FilterKind = PeopleFilterKind;
-type SortKey = PeopleSortKey;
-
 export const PeopleDirectory: React.FC<PeopleDirectoryProps> = ({
   data,
   selectedPersonId,
@@ -62,10 +59,10 @@ export const PeopleDirectory: React.FC<PeopleDirectoryProps> = ({
   onAddNewPerson,
 }) => {
   const [localSearch, setLocalSearch] = useState('');
-  const [localFilter, setLocalFilter] = useState<FilterKind>('all');
+  const [localFilter, setLocalFilter] = useState<PeopleFilterKind>('all');
   const [localSurnameFilter, setLocalSurnameFilter] = useState('');
   const [localLineFilter, setLocalLineFilter] = useState<GrandparentSlot | ''>('');
-  const [localSortKey, setLocalSortKey] = useState<SortKey>('name');
+  const [localSortKey, setLocalSortKey] = useState<PeopleSortKey>('name');
   const [localSortAsc, setLocalSortAsc] = useState(true);
 
   const search = controlledSearch ?? localSearch;
@@ -170,7 +167,7 @@ export const PeopleDirectory: React.FC<PeopleDirectoryProps> = ({
     mediaCounts,
   ]);
 
-  const toggleSort = (key: SortKey) => {
+  const toggleSort = (key: PeopleSortKey) => {
     const nextAsc = sortKey === key ? !sortAsc : true;
     if (onChangeSort) {
       onChangeSort(key, nextAsc);

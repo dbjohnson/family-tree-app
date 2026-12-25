@@ -142,6 +142,38 @@ function extractFactualNotes(notes?: PersonNote[]): SeedNoteSnapshot[] {
   return out;
 }
 
+function normalizeResidences(residences: Person['residences']): SeedFactEvent[] {
+  return (residences || [])
+    .map((r) => stripFactEvent(r))
+    .filter((r): r is SeedFactEvent => Boolean(r));
+}
+
+function normalizeEvents(events: Person['events']): SeedTypedEvent[] {
+  return (events || []).map((e) => ({
+    type: trimOrUndef(e.type) || 'Event',
+    ...(stripFactEvent(e) || {}),
+  }));
+}
+
+function pushCanonicalFieldDiff(
+  changes: SeedFieldChange[],
+  field: string,
+  seedRaw: string | undefined,
+  curRaw: string | undefined,
+  canonicalize: (v?: string) => string,
+): boolean {
+  const before = trimOrUndef(seedRaw);
+  const after = trimOrUndef(curRaw);
+  if (canonicalize(before) === canonicalize(after)) return false;
+  changes.push({
+    field,
+    kind: !before ? 'added' : !after ? 'removed' : 'changed',
+    before,
+    after,
+  });
+  return true;
+}
+
 /**
  * Build a compact, media-free factual baseline snapshot from an unpacked seed GEDCOM.
  * Runs `cleanupTreeData` first so automatic GEDCOM formatting normalization is excluded
@@ -155,16 +187,8 @@ export function buildSeedBaseline(seedData: FamilyTreeData): SeedBaseline {
     const birth = stripFactEvent(p.birth);
     const death = stripDeathEvent(p.death);
     const burial = stripFactEvent(p.burial);
-    const residences = (p.residences || [])
-      .map((r) => stripFactEvent(r))
-      .filter((r): r is SeedFactEvent => Boolean(r));
-    const events: SeedTypedEvent[] = (p.events || [])
-      .map((e) => {
-        const type = trimOrUndef(e.type) || 'Event';
-        const base = stripFactEvent(e) || {};
-        return { type, ...base };
-      })
-      .filter((e) => Boolean(e.type || e.date || e.place || e.description));
+    const residences = normalizeResidences(p.residences);
+    const events = normalizeEvents(p.events);
     const notes = extractFactualNotes(p.notes);
 
     people[id] = {
@@ -587,50 +611,24 @@ export function computeSeedEdits(
     }
 
     // Birth date & place
-    const seedBirthDate = trimOrUndef(seed.birth?.date);
-    const curBirthDate = trimOrUndef(cur.birth?.date);
-    if (canonicalDateKey(seedBirthDate) !== canonicalDateKey(curBirthDate)) {
-      changes.push({
-        field: 'Birth date',
-        kind: !seedBirthDate ? 'added' : !curBirthDate ? 'removed' : 'changed',
-        before: seedBirthDate,
-        after: curBirthDate,
-      });
-    }
-    const seedBirthPlace = trimOrUndef(seed.birth?.place);
-    const curBirthPlace = trimOrUndef(cur.birth?.place);
-    if (canonicalPlaceKey(seedBirthPlace) !== canonicalPlaceKey(curBirthPlace)) {
-      changes.push({
-        field: 'Birth place',
-        kind: !seedBirthPlace ? 'added' : !curBirthPlace ? 'removed' : 'changed',
-        before: seedBirthPlace,
-        after: curBirthPlace,
-      });
-    }
+    pushCanonicalFieldDiff(changes, 'Birth date', seed.birth?.date, cur.birth?.date, canonicalDateKey);
+    pushCanonicalFieldDiff(changes, 'Birth place', seed.birth?.place, cur.birth?.place, canonicalPlaceKey);
 
     // Death date, place, deceased status
-    const seedDeathDate = trimOrUndef(seed.death?.date);
-    const curDeathDate = trimOrUndef(cur.death?.date);
-    const deathDateChanged = canonicalDateKey(seedDeathDate) !== canonicalDateKey(curDeathDate);
-    if (deathDateChanged) {
-      changes.push({
-        field: 'Death date',
-        kind: !seedDeathDate ? 'added' : !curDeathDate ? 'removed' : 'changed',
-        before: seedDeathDate,
-        after: curDeathDate,
-      });
-    }
-    const seedDeathPlace = trimOrUndef(seed.death?.place);
-    const curDeathPlace = trimOrUndef(cur.death?.place);
-    const deathPlaceChanged = canonicalPlaceKey(seedDeathPlace) !== canonicalPlaceKey(curDeathPlace);
-    if (deathPlaceChanged) {
-      changes.push({
-        field: 'Death place',
-        kind: !seedDeathPlace ? 'added' : !curDeathPlace ? 'removed' : 'changed',
-        before: seedDeathPlace,
-        after: curDeathPlace,
-      });
-    }
+    const deathDateChanged = pushCanonicalFieldDiff(
+      changes,
+      'Death date',
+      seed.death?.date,
+      cur.death?.date,
+      canonicalDateKey,
+    );
+    const deathPlaceChanged = pushCanonicalFieldDiff(
+      changes,
+      'Death place',
+      seed.death?.place,
+      cur.death?.place,
+      canonicalPlaceKey,
+    );
     const seedDeceased = Boolean(seed.death?.deceased);
     const curDeceased = Boolean(cur.death?.deceased);
     if (seedDeceased !== curDeceased && !deathDateChanged && !deathPlaceChanged) {
@@ -641,50 +639,17 @@ export function computeSeedEdits(
         after: curDeceased ? 'Deceased' : 'Living',
       });
     }
-    const seedCause = trimOrUndef(seed.death?.cause);
-    const curCause = trimOrUndef(cur.death?.cause);
-    if (canonicalTextKey(seedCause) !== canonicalTextKey(curCause)) {
-      changes.push({
-        field: 'Cause of death',
-        kind: !seedCause ? 'added' : !curCause ? 'removed' : 'changed',
-        before: seedCause,
-        after: curCause,
-      });
-    }
+    pushCanonicalFieldDiff(changes, 'Cause of death', seed.death?.cause, cur.death?.cause, canonicalTextKey);
 
     // Burial date & place
-    const seedBurialDate = trimOrUndef(seed.burial?.date);
-    const curBurialDate = trimOrUndef(cur.burial?.date);
-    if (canonicalDateKey(seedBurialDate) !== canonicalDateKey(curBurialDate)) {
-      changes.push({
-        field: 'Burial date',
-        kind: !seedBurialDate ? 'added' : !curBurialDate ? 'removed' : 'changed',
-        before: seedBurialDate,
-        after: curBurialDate,
-      });
-    }
-    const seedBurialPlace = trimOrUndef(seed.burial?.place);
-    const curBurialPlace = trimOrUndef(cur.burial?.place);
-    if (canonicalPlaceKey(seedBurialPlace) !== canonicalPlaceKey(curBurialPlace)) {
-      changes.push({
-        field: 'Burial place',
-        kind: !seedBurialPlace ? 'added' : !curBurialPlace ? 'removed' : 'changed',
-        before: seedBurialPlace,
-        after: curBurialPlace,
-      });
-    }
+    pushCanonicalFieldDiff(changes, 'Burial date', seed.burial?.date, cur.burial?.date, canonicalDateKey);
+    pushCanonicalFieldDiff(changes, 'Burial place', seed.burial?.place, cur.burial?.place, canonicalPlaceKey);
 
     // Residences
-    const curRes = (cur.residences || [])
-      .map((r) => stripFactEvent(r))
-      .filter((r): r is SeedFactEvent => Boolean(r));
-    changes.push(...diffResidences(seed.residences || [], curRes));
+    changes.push(...diffResidences(seed.residences || [], normalizeResidences(cur.residences)));
 
     // Events
-    const curEvs: SeedTypedEvent[] = (cur.events || [])
-      .map((e) => ({ type: trimOrUndef(e.type) || 'Event', ...(stripFactEvent(e) || {}) }))
-      .filter((e) => Boolean(e.type || e.date || e.place || e.description));
-    changes.push(...diffEvents(seed.events || [], curEvs));
+    changes.push(...diffEvents(seed.events || [], normalizeEvents(cur.events)));
 
     // Non-Summary Notes
     changes.push(...diffNotes(seed.notes || [], extractFactualNotes(cur.notes)));
@@ -764,26 +729,8 @@ export function computeSeedEdits(
     const changes: SeedFieldChange[] = [];
 
     // Marriage date & place
-    const sMarDate = trimOrUndef(seedFam.marriage?.date);
-    const cMarDate = trimOrUndef(curFam.marriage?.date);
-    if (canonicalDateKey(sMarDate) !== canonicalDateKey(cMarDate)) {
-      changes.push({
-        field: 'Marriage date',
-        kind: !sMarDate ? 'added' : !cMarDate ? 'removed' : 'changed',
-        before: sMarDate,
-        after: cMarDate,
-      });
-    }
-    const sMarPlace = trimOrUndef(seedFam.marriage?.place);
-    const cMarPlace = trimOrUndef(curFam.marriage?.place);
-    if (canonicalPlaceKey(sMarPlace) !== canonicalPlaceKey(cMarPlace)) {
-      changes.push({
-        field: 'Marriage place',
-        kind: !sMarPlace ? 'added' : !cMarPlace ? 'removed' : 'changed',
-        before: sMarPlace,
-        after: cMarPlace,
-      });
-    }
+    pushCanonicalFieldDiff(changes, 'Marriage date', seedFam.marriage?.date, curFam.marriage?.date, canonicalDateKey);
+    pushCanonicalFieldDiff(changes, 'Marriage place', seedFam.marriage?.place, curFam.marriage?.place, canonicalPlaceKey);
 
     // Divorce status, date & place
     if (Boolean(seedFam.divorce) !== Boolean(curFam.divorce)) {

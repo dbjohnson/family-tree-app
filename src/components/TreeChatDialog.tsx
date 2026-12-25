@@ -500,11 +500,6 @@ export const TreeChatDialog: React.FC<TreeChatDialogProps> = ({
         return;
       }
 
-      if (!finalReply) {
-        setError('Unable to complete the query. Please try rephrasing your question.');
-        return;
-      }
-
       onChangeMessages((cur) => [
         ...cur,
         {

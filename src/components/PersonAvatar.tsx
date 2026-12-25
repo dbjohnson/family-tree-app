@@ -1,6 +1,12 @@
 import React, { useState } from 'react';
-import type { MediaCrop, MediaItem } from '../types/familyTree.ts';
+import type { MediaCrop, MediaItem, Sex } from '../types/familyTree.ts';
 import { getMediaAssetUrl, getMediaIconUrl } from '../lib/dates.ts';
+
+export function getAvatarInitialsTone(sex?: Sex): string {
+  if (sex === 'M') return 'bg-[#E8F0F4] text-[#35566B]';
+  if (sex === 'F') return 'bg-[#F6E9E7] text-[#8E4740]';
+  return 'bg-[#ECEAE4] text-[#5D5850]';
+}
 
 export function clampMediaCrop(
   x: number,

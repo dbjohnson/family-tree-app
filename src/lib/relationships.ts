@@ -223,7 +223,7 @@ export function describeRelationship(
       const spouseId = fam.husbandId === toId ? fam.wifeId : fam.husbandId;
       if (spouseId && spouseId !== fromId) {
         const rel = describeRelationship(data, fromId, spouseId, false);
-        if (rel && !rel.startsWith('Spouse of')) {
+        if (rel) {
           return `Spouse of ${rel.toLowerCase()}`;
         }
       }

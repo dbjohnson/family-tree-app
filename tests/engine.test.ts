@@ -123,6 +123,7 @@ import {
   deletePerson,
   getPersonResearchLinks,
   getResearchArchiveForUrl,
+  mergeDuplicateFamilies,
   updateFamilyMarriage,
   updatePerson,
   upsertMediaPersonTag,
@@ -3919,6 +3920,289 @@ test('auditHistoryLinks and linkWikipediaTopicsInMarkdown reject state and count
     const linked = linkWikipediaTopicsInMarkdown('Moved to Detroit, Michigan.');
     assert.match(linked, /\[Detroit\]\(https:\/\/en\.wikipedia\.org\/wiki\/Detroit\)/);
     assert.doesNotMatch(linked, /wikipedia\.org\/wiki\/Michigan/);
+  } finally {
+    resetActiveFamilyContent();
+  }
+});
+
+test('sanitizeArchivalHtml strips unquoted on* handlers, javascript URIs, preserves meta-adjacent HTML, and decodeHtmlEntities guards out-of-range entities', () => {
+  const dirty = [
+    '<meta charset="utf-8"><p>Important genealogy paragraph.</p><title>Drop Me</title>',
+    '<img src=x onerror=alert(1) onclick = "evil()">',
+    '<a href="javascript:alert(1)">Bad1</a>',
+    "<a href='  JAVASCRIPT:alert(2)'>Bad2</a>",
+    '<a href=javascript:alert(3)>Bad3</a>',
+    '<a href="https://example.org/?q=javascript:ok">Good</a>',
+  ].join('');
+  const clean = sanitizeArchivalHtml(dirty);
+  assert.match(clean, /Important genealogy paragraph\./);
+  assert.doesNotMatch(clean, /Drop Me/);
+  assert.doesNotMatch(clean, /onerror/i);
+  assert.doesNotMatch(clean, /onclick/i);
+  assert.doesNotMatch(clean, /href\s*=\s*["']?\s*javascript:/i);
+  assert.match(clean, /https:\/\/example\.org\/\?q=javascript:ok/);
+
+  assert.equal(decodeHtmlEntities('A&#9999999;B&#x110000;C&#65;'), 'ABC' + 'A');
+});
+
+test('mergeDuplicateFamilies merges 3+ duplicate families without dropping earlier merged children, marriage, or divorce', () => {
+  const tree = makeSyntheticTree();
+  const c1 = createPerson(tree, { givenName: 'Child1', surname: 'Orlandi', sex: 'F' });
+  const c2 = createPerson(c1.data, { givenName: 'Child2', surname: 'Orlandi', sex: 'M' });
+  const c3 = createPerson(c2.data, { givenName: 'Child3', surname: 'Orlandi', sex: 'F' });
+  const d = c3.data;
+
+  d.families.F10 = {
+    id: 'F10',
+    husbandId: 'I2',
+    wifeId: 'I3',
+    childIds: [c1.personId],
+  };
+  d.families.F11 = {
+    id: 'F11',
+    husbandId: 'I2',
+    wifeId: 'I3',
+    childIds: [c2.personId],
+    marriage: { date: '10 Jun 1970', place: 'Turin, Italy' },
+  };
+  d.families.F12 = {
+    id: 'F12',
+    husbandId: 'I2',
+    wifeId: 'I3',
+    childIds: [c3.personId],
+    divorce: { date: '1985', place: 'Milan, Italy' },
+  };
+  d.people[c1.personId].familyAsChildIds = ['F10'];
+  d.people[c2.personId].familyAsChildIds = ['F11'];
+  d.people[c3.personId].familyAsChildIds = ['F12'];
+  d.people.I2.familyAsSpouseIds = [...d.people.I2.familyAsSpouseIds, 'F10', 'F11', 'F12'];
+  d.people.I3.familyAsSpouseIds = [...d.people.I3.familyAsSpouseIds, 'F10', 'F11', 'F12'];
+
+  const merged = mergeDuplicateFamilies(d);
+  assert.equal(merged.families.F10, undefined);
+  assert.equal(merged.families.F11, undefined);
+  assert.equal(merged.families.F12, undefined);
+  assert.ok(merged.families.F1.childIds.includes(c1.personId));
+  assert.ok(merged.families.F1.childIds.includes(c2.personId));
+  assert.ok(merged.families.F1.childIds.includes(c3.personId));
+  assert.equal(merged.families.F1.divorce?.date, '1985');
+  assert.deepEqual(merged.people[c2.personId].familyAsChildIds, ['F1']);
+});
+
+test('packGedcom and Cloudflare Worker serializeGedcom preserve structured notes, nickname, divorce, and multiline EVEN/REPO fields', async () => {
+  const tree = makeSyntheticTree();
+  tree.people.I1.nickname = 'Ellie';
+  tree.people.I1.notes = [{ title: 'Biography', body: 'Line one\nLine two' }];
+  tree.people.I1.events = [{ type: 'Occupation', description: 'First role\nSecond role', date: '1999' }];
+  tree.families.F1.divorce = { date: '1995', place: 'Rome, Italy' };
+  tree.repositories.R1 = {
+    id: 'R1',
+    name: 'State Archives',
+    address: '100 Archive Way\nSuite 2',
+    note: 'Open Mon-Fri\nCall ahead',
+  };
+
+  const ged = packGedcom(tree);
+  assert.match(ged, /2 NICK Ellie/);
+  assert.match(ged, /1 EVEN First role\n2 CONT Second role/);
+  assert.match(ged, /1 NOTE Line one\n2 CONT Line two\n2 _TITL Biography/);
+  assert.match(ged, /1 DIV\n2 DATE 1995\n2 PLAC Rome, Italy/);
+  assert.match(ged, /1 ADDR 100 Archive Way\n2 CONT Suite 2\n2 NOTE Open Mon-Fri\n3 CONT Call ahead/);
+
+  const roundTrip = unpackGedcom(ged);
+  assert.equal(roundTrip.people.I1.nickname, 'Ellie');
+  assert.deepEqual(roundTrip.people.I1.notes, [{ title: 'Biography', body: 'Line one\nLine two' }]);
+  assert.equal(roundTrip.people.I1.events[0]?.description, 'First role\nSecond role');
+  assert.equal(roundTrip.families.F1.divorce?.date, '1995');
+  assert.equal(roundTrip.repositories.R1.address, '100 Archive Way\nSuite 2');
+  assert.equal(roundTrip.repositories.R1.note, 'Open Mon-Fri\nCall ahead');
+
+  const workerMod = (await import('../cloudflare/worker.js')) as {
+    default: { fetch: (req: Request, env: Record<string, unknown>) => Promise<Response> };
+  };
+  const objects = new Map<string, { body: string; etag: string }>([
+    ['tree.json', { body: JSON.stringify(tree), etag: 'e-tree' }],
+    ['media/sample.jpg', { body: 'img-bytes', etag: 'e-img' }],
+    ['_visitors/log.json', { body: '{corrupt-json', etag: 'e-corrupt' }],
+  ]);
+  tree.media.M99 = {
+    id: 'M99',
+    file: 'media/sample.jpg',
+    filename: 'sample.jpg',
+    format: 'jpg',
+    type: 'PHOTO',
+    title: 'Sample',
+  };
+  objects.set('tree.json', { body: JSON.stringify(tree), etag: 'e-tree2' });
+
+  const putCalls: Array<{ key: string; options: unknown }> = [];
+  const bucket = {
+    get: async (key: string) => {
+      const rec = objects.get(key);
+      if (!rec) return null;
+      return {
+        etag: rec.etag,
+        httpEtag: `"${rec.etag}"`,
+        size: Buffer.byteLength(rec.body),
+        body: new ReadableStream({
+          start(c) {
+            c.enqueue(new TextEncoder().encode(rec.body));
+            c.close();
+          },
+        }),
+        text: async () => rec.body,
+        writeHttpMetadata: () => {},
+      };
+    },
+    head: async (key: string) => (objects.has(key) ? { etag: objects.get(key)!.etag } : null),
+    put: async (key: string, val: string, options: unknown) => {
+      putCalls.push({ key, options });
+      objects.set(key, { body: String(val), etag: `e-${putCalls.length}` });
+      return { etag: `e-${putCalls.length}` };
+    },
+  };
+
+  const env = { BUCKET: bucket, SITE_TITLE: 'Test Tree' };
+
+  const gedRes = await workerMod.default.fetch(new Request('https://example.test/api/export/gedcom'), env);
+  assert.equal(gedRes.status, 200);
+  const workerGed = await gedRes.text();
+  assert.doesNotMatch(workerGed, /\[object Object\]/);
+  assert.match(workerGed, /2 NICK Ellie/);
+  assert.match(workerGed, /1 NOTE Line one\n2 CONT Line two\n2 _TITL Biography/);
+  assert.match(workerGed, /1 DIV\n2 DATE 1995\n2 PLAC Rome, Italy/);
+
+  // /api/media/cached/:id strips leading media/ without double media/media/ lookup
+  const mediaRes = await workerMod.default.fetch(new Request('https://example.test/api/media/cached/M99'), env);
+  assert.equal(mediaRes.status, 200);
+  assert.equal(await mediaRes.text(), 'img-bytes');
+
+  // recordVisitInR2 must not wipe corrupt existing _visitors/log.json
+  const visitRes = await workerMod.default.fetch(
+    new Request('https://example.test/api/visit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ visitorId: 'v1', sessionId: 's1', page: 'Tree' }),
+    }),
+    env,
+  );
+  assert.equal(visitRes.status, 200);
+  assert.equal(putCalls.length, 0);
+  assert.equal(objects.get('_visitors/log.json')?.body, '{corrupt-json');
+
+  // When _visitors/log.json does not exist yet, put uses onlyIf: { etagDoesNotMatch: '*' }
+  objects.delete('_visitors/log.json');
+  const firstVisitRes = await workerMod.default.fetch(
+    new Request('https://example.test/api/visit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ visitorId: 'v1', sessionId: 's1', page: 'Tree' }),
+    }),
+    env,
+  );
+  assert.equal(firstVisitRes.status, 200);
+  assert.equal(putCalls.length, 1);
+  assert.deepEqual((putCalls[0].options as { onlyIf?: unknown }).onlyIf, { etagDoesNotMatch: '*' });
+});
+
+test('treeApi serves suffix byte ranges (bytes=-N) cleanly and rejects malformed URLs with 400', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fta-range-'));
+  try {
+    fs.mkdirSync(path.join(tmpDir, 'media'), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, 'data'), { recursive: true });
+    const content = '0123456789abcdefghijklmnopqrstuvwxyz';
+    fs.writeFileSync(path.join(tmpDir, 'media', 'clip.bin'), content);
+
+    const mw = createTreeMiddleware(tmpDir);
+    const server = http.createServer((req, res) => {
+      void mw(req, res, () => {
+        res.statusCode = 404;
+        res.end('Not found');
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    assert.ok(addr && typeof addr === 'object');
+    try {
+      const rangeRes = await fetch(`http://127.0.0.1:${addr.port}/media/clip.bin`, {
+        headers: { Range: 'bytes=-6' },
+      });
+      assert.equal(rangeRes.status, 206);
+      assert.equal(rangeRes.headers.get('content-range'), `bytes ${content.length - 6}-${content.length - 1}/${content.length}`);
+      assert.equal(await rangeRes.text(), 'uvwxyz');
+
+      // Malformed target URL returns 400 instead of throwing ERR_INVALID_URL
+      let status = 0;
+      const fakeReq = { url: '//bad:99999/x', method: 'GET', headers: {} } as http.IncomingMessage;
+      const fakeRes = {
+        statusCode: 200,
+        end: () => {
+          status = fakeRes.statusCode;
+        },
+      } as unknown as http.ServerResponse;
+      await mw(fakeReq, fakeRes, () => {});
+      assert.equal(status, 400);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('mergeTrees with null base preserves remoteChanged for changeLog/researchArchives and wiki rules guard g/zero-width regexes', () => {
+  const local = makeSyntheticTree();
+  const remote = structuredClone(local);
+  remote.changeLog = [
+    {
+      id: 'chg-1',
+      timestamp: '2026-12-25T10:00:00.000Z',
+      author: 'Alice',
+      action: 'edit_person',
+      entityKind: 'person',
+      entityId: 'I1',
+      entityLabel: 'Elena Orlandi',
+      summary: 'Updated birth place',
+    },
+  ];
+  const merged = mergeTrees(null, local, remote);
+  assert.equal(merged.summary.remoteChanged, true);
+  assert.equal(merged.merged.changeLog?.length, 1);
+
+  setActiveFamilyContent({
+    config: { slug: 'sample', title: 'Sample', theme: 'forest', historyTracks: [] },
+    documents: { plates: {}, headingRules: [] },
+    insetMaps: { lineColors: {}, maps: {}, headingRules: [] },
+    migration: { hubs: {}, placeRules: [], regions: [], eraBuckets: [], dashedFromHubs: [] },
+    wikiLinks: {
+      topics: {
+        Detroit: { slug: 'Detroit', title: 'Detroit', kind: 'location', summary: 'City.' },
+      },
+      autoLinkRules: [
+        { pattern: '(?:)', flags: 'g', slug: 'Detroit' },
+        { pattern: '\\bDetroit\\b', flags: 'gi', slug: 'Detroit' },
+      ],
+    },
+    narratives: {
+      all: 'Detroit and Detroit again.',
+    },
+  });
+  try {
+    const linked = linkWikipediaTopicsInMarkdown('Detroit and Detroit again.');
+    assert.equal((linked.match(/wikipedia\.org\/wiki\/Detroit/g) || []).length, 2);
+
+    const audit = auditHistoryLinks(local, {
+      config: { slug: 'sample', title: 'Sample', theme: 'forest', historyTracks: [] },
+      documents: { plates: {}, headingRules: [] },
+      insetMaps: { lineColors: {}, maps: {}, headingRules: [] },
+      migration: { hubs: {}, placeRules: [], regions: [], eraBuckets: [], dashedFromHubs: [] },
+      wikiLinks: {
+        topics: { Detroit: { slug: 'Detroit', title: 'Detroit', kind: 'location', summary: 'City.' } },
+        autoLinkRules: [{ pattern: '(?:)', flags: 'g', slug: 'Detroit' }],
+      },
+      narratives: { all: 'Detroit text.' },
+    });
+    assert.equal(audit.unlinkedWikiRuleMatches.length, 0);
   } finally {
     resetActiveFamilyContent();
   }

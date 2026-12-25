@@ -670,10 +670,6 @@ export function unpackGedcom(gedcomText: string, options: UnpackOptions = {}): F
   };
 }
 
-// ============================================================================
-// GEDCOM 5.5.1 Serializer (exports clean GEDCOM with ./media/ links)
-// ============================================================================
-
 function pushMultiline(lines: string[], level: number, tag: string, value: string): void {
   const parts = value.replace(/\r\n/g, '\n').split('\n');
   parts.forEach((part, idx) => {
@@ -836,7 +832,11 @@ export function packGedcom(data: FamilyTreeData, options: PackGedcomOptions = {}
     }
 
     for (const ev of p.events) {
-      lines.push(ev.description ? `1 EVEN ${ev.description}` : '1 EVEN');
+      if (ev.description) {
+        pushMultiline(lines, 1, 'EVEN', ev.description);
+      } else {
+        lines.push('1 EVEN');
+      }
       if (ev.type) lines.push(`2 TYPE ${ev.type}`);
       if (ev.date) lines.push(`2 DATE ${ev.date}`);
       if (ev.place) lines.push(`2 PLAC ${ev.place}`);
@@ -900,8 +900,8 @@ export function packGedcom(data: FamilyTreeData, options: PackGedcomOptions = {}
     lines.push(`0 @${r.id}@ REPO`);
     lines.push(`1 NAME ${r.name}`);
     if (r.address) {
-      lines.push(`1 ADDR ${r.address}`);
-      if (r.note) lines.push(`2 NOTE ${r.note}`);
+      pushMultiline(lines, 1, 'ADDR', r.address);
+      if (r.note) pushMultiline(lines, 2, 'NOTE', r.note);
     }
   }
 
